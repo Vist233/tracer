@@ -83,6 +83,16 @@ func ParseChat(body []byte) (*Chat, *Error) {
 			break
 		}
 		var perr *Error
+		// An optional field sent as null means "not set" (some SDKs send nulls for unset fields).
+		// model and messages are required, so null stays an error for them; stream_options handles
+		// null itself (it records the position so the usage rewrite replaces it in place).
+		if k := string(key); k != "model" && k != "messages" && k != "stream_options" && s.Peek() == jsonscan.Null {
+			if perr = dupNull(k, &seen); perr != nil {
+				return nil, perr
+			}
+			_ = s.Null()
+			continue
+		}
 		switch string(key) {
 		case "model":
 			if perr = dup(fModel, "model"); perr == nil {
@@ -150,6 +160,20 @@ func ParseChat(body []byte) (*Chat, *Error) {
 		c.MaxTokens, c.MaxTokensKey = maxTokens, "max_tokens"
 	}
 	return c, nil
+}
+
+// dupNull applies the duplicate rule to a null-valued field the gateway reads.
+func dupNull(key string, seen *int) *Error {
+	bit := map[string]int{"stream": fStream, "max_tokens": fMaxTokens,
+		"max_completion_tokens": fMaxCompletionTokens, "n": fN}[key]
+	if bit == 0 {
+		return nil
+	}
+	if *seen&bit != 0 {
+		return InvalidRequest("field "+key+" appears more than once", key)
+	}
+	*seen |= bit
+	return nil
 }
 
 func (c *Chat) parseModel(s *jsonscan.Scanner) *Error {

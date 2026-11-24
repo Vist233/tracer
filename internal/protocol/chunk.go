@@ -1,6 +1,8 @@
 package protocol
 
 import (
+	"strconv"
+
 	"llmgateway/internal/jsonscan"
 )
 
@@ -202,10 +204,20 @@ func members(s *jsonscan.Scanner, f func(key string) error) error {
 	}
 }
 
+// intOrSkip reads a token count. Some providers send counts as decimals ("10.0"); those are
+// accepted (truncated) instead of losing the whole usage record. Anything else counts as 0.
 func intOrSkip(s *jsonscan.Scanner) (int64, error) {
-	if s.Peek() == jsonscan.Number {
-		return s.Int()
+	if s.Peek() != jsonscan.Number {
+		_, _, err := s.Skip()
+		return 0, err
 	}
-	_, _, err := s.Skip()
-	return 0, err
+	a, b, err := s.Number()
+	if err != nil {
+		return 0, err
+	}
+	f, perr := strconv.ParseFloat(string(s.Bytes(a, b)), 64)
+	if perr != nil || f < 0 || f > 1<<53 {
+		return 0, nil
+	}
+	return int64(f), nil
 }

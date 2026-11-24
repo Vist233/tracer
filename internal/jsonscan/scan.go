@@ -71,6 +71,9 @@ func New(data []byte) *Scanner { return &Scanner{data: data} }
 // Reset reuses the scanner for new data.
 func (s *Scanner) Reset(data []byte) { s.data, s.pos, s.depth = data, 0, 0 }
 
+// Bytes returns data[a:b] (for spans returned by Str, Number and Skip).
+func (s *Scanner) Bytes(a, b int) []byte { return s.data[a:b] }
+
 // Pos is the current byte offset.
 func (s *Scanner) Pos() int { return s.pos }
 
@@ -303,7 +306,8 @@ func (s *Scanner) unescapeKey(raw []byte) ([]byte, error) {
 	return out, err
 }
 
-// Unescape appends the decoded form of a validated raw string body (between the quotes) to dst.
+// Unescape appends the decoded form of a raw string body (between the quotes) to dst. Malformed
+// escapes return an error, never a panic.
 // Invalid surrogates become U+FFFD, as encoding/json does.
 func Unescape(dst, raw []byte) ([]byte, error) {
 	for i := 0; i < len(raw); i++ {
@@ -313,6 +317,9 @@ func Unescape(dst, raw []byte) ([]byte, error) {
 			continue
 		}
 		i++
+		if i >= len(raw) {
+			return dst, errors.New("unterminated escape")
+		}
 		switch raw[i] {
 		case '"', '\\', '/':
 			dst = append(dst, raw[i])
@@ -327,10 +334,13 @@ func Unescape(dst, raw []byte) ([]byte, error) {
 		case 't':
 			dst = append(dst, '\t')
 		case 'u':
+			if i+4 >= len(raw) || !isHex(raw[i+1]) || !isHex(raw[i+2]) || !isHex(raw[i+3]) || !isHex(raw[i+4]) {
+				return dst, errors.New("bad \\u escape")
+			}
 			r := hex4(raw[i+1 : i+5])
 			i += 4
 			if utf16.IsSurrogate(r) {
-				if i+6 < len(raw) && raw[i+1] == '\\' && raw[i+2] == 'u' {
+				if i+6 < len(raw) && raw[i+1] == '\\' && raw[i+2] == 'u' && isHex(raw[i+3]) && isHex(raw[i+4]) && isHex(raw[i+5]) && isHex(raw[i+6]) {
 					if r2 := hex4(raw[i+3 : i+7]); utf16.DecodeRune(r, r2) != utf8.RuneError {
 						r = utf16.DecodeRune(r, r2)
 						i += 6

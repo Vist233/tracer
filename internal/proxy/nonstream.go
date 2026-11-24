@@ -18,10 +18,7 @@ import (
 func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext,
 	req *http.Request, bodyLen int, total time.Duration) error {
 
-	ka := &keepAlive{w: w, rcw: http.NewResponseController(w), every: s.T.KeepAliveEvery, write: s.T.ClientWrite}
-	ka.mu.Lock() // fire() takes the lock, so it cannot run before timer is assigned
-	ka.timer = time.AfterFunc(s.T.KeepAliveAfter, ka.fire)
-	ka.mu.Unlock()
+	ka := startKeepAlive(w, s.T, false)
 	resp, err := s.Up.client.Do(req)
 	started, spaces := ka.stop() // after this, only this goroutine writes
 	rc.Outcome.KeepAlive = started
@@ -96,19 +93,34 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 	return nil
 }
 
-// keepAlive sends status 200 and then one space every interval while a non-stream answer is
-// pending. It runs on the runtime timer (no goroutine of its own); a mutex makes stop() a barrier
-// after which the handler goroutine is the only writer.
+// keepAlive sends status 200 and then a filler every interval while an answer is pending: one
+// space for a non-stream JSON answer (JSON allows leading whitespace, D-44), an SSE comment line for
+// a stream (clients ignore comments, BUG-11). It runs on the runtime timer (no goroutine of its own);
+// a mutex makes stop() a barrier after which the handler goroutine is the only writer.
 type keepAlive struct {
 	mu      sync.Mutex
 	timer   *time.Timer
 	w       http.ResponseWriter
 	rcw     *http.ResponseController
+	stream  bool
 	every   time.Duration
 	write   time.Duration
 	stopped bool
 	started bool
 	spaces  int
+}
+
+var (
+	fillerJSON = []byte(" ")
+	fillerSSE  = []byte(": keep-alive\n\n")
+)
+
+func startKeepAlive(w http.ResponseWriter, t Timeouts, stream bool) *keepAlive {
+	k := &keepAlive{w: w, rcw: http.NewResponseController(w), stream: stream, every: t.KeepAliveEvery, write: t.ClientWrite}
+	k.mu.Lock() // fire() takes the lock, so it cannot run before timer is assigned (BUG-1)
+	k.timer = time.AfterFunc(t.KeepAliveAfter, k.fire)
+	k.mu.Unlock()
+	return k
 }
 
 func (k *keepAlive) fire() {
@@ -117,13 +129,21 @@ func (k *keepAlive) fire() {
 	if k.stopped {
 		return
 	}
+	filler := fillerJSON
+	if k.stream {
+		filler = fillerSSE
+	}
 	if !k.started {
-		k.w.Header().Set("Content-Type", "application/json")
+		if k.stream {
+			setStreamHeaders(k.w.Header())
+		} else {
+			k.w.Header().Set("Content-Type", "application/json")
+		}
 		k.w.WriteHeader(http.StatusOK)
 		k.started = true
 	}
 	_ = k.rcw.SetWriteDeadline(time.Now().Add(k.write))
-	if _, err := k.w.Write([]byte(" ")); err == nil && k.rcw.Flush() == nil {
+	if _, err := k.w.Write(filler); err == nil && k.rcw.Flush() == nil {
 		k.spaces++
 	}
 	k.timer.Reset(k.every)

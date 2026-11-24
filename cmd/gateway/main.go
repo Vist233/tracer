@@ -104,8 +104,13 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	if ready != nil {
 		ready(srv.Addrs())
 	}
-	<-ctx.Done()
-	return srv.Shutdown()
+	select {
+	case <-ctx.Done():
+		return srv.Shutdown()
+	case err := <-srv.Err():
+		_ = srv.Shutdown()
+		return fmt.Errorf("listener failed: %w", err)
+	}
 }
 
 // heapBytes reads live heap object bytes from runtime/metrics (no stop-the-world, unlike

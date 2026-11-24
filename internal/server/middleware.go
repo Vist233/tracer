@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"runtime/debug"
+	"time"
 
 	"llmgateway/internal/protocol"
 	"llmgateway/internal/reqctx"
@@ -81,7 +82,9 @@ func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
 		s.opt.OnDone(rc)
 	}()
 
-	deadline := now.Add(s.cfg.Timeouts.ClientBody.Std())
+	// Deadlines are wall-clock instants for the socket, so they come from real time, not the
+	// injectable clock (which only stamps marks).
+	deadline := time.Now().Add(s.cfg.Timeouts.ClientBody.Std())
 	body, taken, err := readBody(w, r, s.cfg.Limits.MaxBodyBytes, deadline, &s.budget)
 	if err != nil {
 		s.reject(tw, rc, err)

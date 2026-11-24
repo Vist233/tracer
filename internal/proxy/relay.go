@@ -19,29 +19,35 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 	timer.set(phaseHeader, s.T.UpstreamHeader)
 	defer timer.stop()
 
+	// Before the first event nothing is sent (a retry is still possible). If the wait is long, SSE
+	// comment lines keep Cloudflare's 100 s idle cut away (BUG-11; clients ignore comments).
+	r := relay{s: s, w: w, rc: rc, rcw: http.NewResponseController(w), timer: timer, cancel: cancel,
+		ka: startKeepAlive(w, s.T, true)}
+	defer r.stopKeepAlive()
+
 	resp, err := s.Up.client.Do(req)
 	if err != nil {
 		pe, ok := connectError(ctx, upCtx, err, s.T.UpstreamHeader, total)
 		if !ok {
 			return ctx.Err()
 		}
-		return pe
+		return r.failEarly(pe)
 	}
 	defer resp.Body.Close()
 	rc.Marks.Set(reqctx.UpFirst, s.Clock.Now())
 	if resp.StatusCode != http.StatusOK {
 		timer.stop()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return statusError(resp.StatusCode, b, s.Up)
+		return r.failEarly(statusError(resp.StatusCode, b, s.Up))
 	}
 	timer.set(phaseFirstContent, s.T.FirstContent)
 
 	s.M.OpenStreams.Add(1)
 	defer s.M.OpenStreams.Add(-1)
 
-	r := relay{s: s, w: w, rc: rc, rcw: http.NewResponseController(w), timer: timer, cancel: cancel,
-		clientWantsUsage: rc.Req.IncludeUsage}
+	r.clientWantsUsage = rc.Req.IncludeUsage
 	err = r.loop(resp.Body)
+	r.stopKeepAlive() // before deciding how to report: keep-alive may already have sent status 200
 	estimateUsage(rc, bodyLen, r.contentEvents, s.SettleBytesPerToken)
 	if err == nil {
 		return nil
@@ -73,8 +79,10 @@ type relay struct {
 	timer            *phaseTimer
 	cancel           context.CancelCauseFunc
 	clientWantsUsage bool
+	ka               *keepAlive // nil once stopped
 
-	started       bool // response headers and at least one event sent
+	started       bool // response headers sent (by the first event or by keep-alive)
+	wroteEvent    bool // at least one upstream event forwarded
 	gotContent    bool
 	contentEvents int
 	last          time.Time
@@ -93,6 +101,9 @@ func (r *relay) loop(body io.Reader) error {
 				return nil // some upstreams end without [DONE] after a finish reason
 			}
 			return streamCut
+		}
+		if errors.Is(err, protocol.ErrEventTooLarge) {
+			return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream sent an event larger than 1 MB"}
 		}
 		if err != nil {
 			return err
@@ -151,10 +162,37 @@ func (r *relay) loop(body io.Reader) error {
 
 var streamCut = errors.New("stream ended without [DONE]")
 
+// stopKeepAlive stops the keep-alive timer; afterwards only the relay writes. Idempotent.
+func (r *relay) stopKeepAlive() {
+	if r.ka == nil {
+		return
+	}
+	started, spaces := r.ka.stop()
+	r.ka = nil
+	if started {
+		r.started = true
+		r.rc.Outcome.KeepAlive = true
+		r.s.M.KeepAlive.Inc()
+		r.s.M.KeepAliveSpaces.Add(uint64(spaces))
+	}
+}
+
+// failEarly reports an error that happened before the first event: as a normal error response if
+// nothing was sent, as an SSE error event if keep-alive already sent status 200.
+func (r *relay) failEarly(pe *protocol.Error) error {
+	r.stopKeepAlive()
+	if r.started {
+		r.s.M.LateErrors.Inc()
+		_ = r.write(func() error { return protocol.StreamError(r.w, pe) })
+	}
+	return pe
+}
+
 // forward writes one event and flushes it.
 func (r *relay) forward(raw []byte, content bool) error {
-	first := !r.started
-	if first {
+	first := !r.wroteEvent
+	r.stopKeepAlive()
+	if !r.started {
 		setStreamHeaders(r.w.Header())
 		r.w.WriteHeader(http.StatusOK)
 		r.started = true
@@ -162,6 +200,7 @@ func (r *relay) forward(raw []byte, content bool) error {
 	if err := r.write(func() error { _, err := r.w.Write(raw); return err }); err != nil {
 		return err
 	}
+	r.wroteEvent = true
 	now := r.s.Clock.Now()
 	if first {
 		r.rc.Marks.Set(reqctx.ClFirst, now)

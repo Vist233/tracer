@@ -144,19 +144,9 @@ func (s *Server) Addrs() (public, admin, ops string) {
 	return s.lnPublic.Addr().String(), s.lnAdmin.Addr().String(), s.lnOps.Addr().String()
 }
 
-// Run starts the server and blocks until ctx is cancelled (then drains) or a listener fails.
-func (s *Server) Run(ctx context.Context) error {
-	if err := s.Start(); err != nil {
-		return err
-	}
-	select {
-	case <-ctx.Done():
-		return s.Shutdown()
-	case err := <-s.serveErr:
-		_ = s.Shutdown()
-		return err
-	}
-}
+// Err reports a listener that stopped serving on its own (not by Shutdown). The composition root
+// watches it, so a dead listener stops the process instead of leaving it up and deaf.
+func (s *Server) Err() <-chan error { return s.serveErr }
 
 // cancelGrace is how long cancelled handlers get to return after the drain deadline.
 const cancelGrace = 2 * time.Second
