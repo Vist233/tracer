@@ -1,0 +1,51 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+// Load reads the JSON file at path over the defaults (path "" means defaults only), fills
+// secrets from the environment through getenv, derives dependent values and validates.
+// Unknown fields are errors, so a typo cannot silently fall back to a default.
+func Load(path string, getenv func(string) string) (Config, error) {
+	cfg := Default()
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: %w", err)
+		}
+		if err := Decode(b, &cfg); err != nil {
+			return Config{}, fmt.Errorf("config %s: %w", path, err)
+		}
+	}
+	if cfg.Upstream.APIKeyEnv != "" {
+		cfg.Upstream.APIKey = getenv(cfg.Upstream.APIKeyEnv)
+	}
+	cfg.derive()
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Decode overlays JSON onto cfg, rejecting unknown fields and trailing data.
+func Decode(b []byte, cfg *Config) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(cfg); err != nil {
+		return err
+	}
+	if dec.More() {
+		return fmt.Errorf("unexpected data after the config object")
+	}
+	return nil
+}
+
+func (c *Config) derive() {
+	if c.Limits.MaxBodyBytes == 0 {
+		c.Limits.MaxBodyBytes = c.Limits.MaxContextTokens * BytesPerTokenBound
+	}
+}

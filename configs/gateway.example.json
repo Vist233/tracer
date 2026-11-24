@@ -1,0 +1,57 @@
+{
+  "listen": {
+    "public": ":8080",
+    "admin": "127.0.0.1:8081",
+    "ops": "127.0.0.1:9090"
+  },
+  "timeouts": {
+    "client_header": "10s",
+    "client_body": "30s",
+    "upstream_connect": "3s",
+    "upstream_header": "15s",
+    "first_token": "120s",
+    "idle_gap": "60s",
+    "client_write": "30s",
+    "stream_total": "30m",
+    "non_stream_total": "10m",
+    "client_idle": "120s",
+    "drain": "30s"
+  },
+  "limits": {
+    "max_context_tokens": 1000000,
+    "max_header_bytes": 65536,
+    "max_open_requests": 10000,
+    "body_budget_bytes": 268435456
+  },
+  "trusted_proxies": [
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+    "2400:cb00::/32",
+    "2606:4700::/32",
+    "2803:f800::/32",
+    "2405:b500::/32",
+    "2405:8100::/32",
+    "2a06:98c0::/29",
+    "2c0f:f248::/32"
+  ],
+  "upstream": {
+    "name": "mock",
+    "base_url": "http://127.0.0.1:18001",
+    "api_key_env": "LLMGW_UPSTREAM_KEY",
+    "max_idle_conns": 1024,
+    "idle_conn_timeout": "90s"
+  }
+}

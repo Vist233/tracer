@@ -1,0 +1,81 @@
+# Highlights: the system explained from first principles
+
+A running record, kept for explaining the project in an interview. Each entry is one key or elegant
+part of the system: the problem from first principles, the design, why it is right, and the number
+that proves it (once measured). Updated at the end of every step. Source documents:
+[first-principles.md](first-principles.md), [module-design.md](module-design.md),
+[decisions.md](decisions.md).
+
+## 0. The one-paragraph story
+
+The gateway is a **resource allocator**: it shares GPU time on self-hosted GPUs and money for
+third-party APIs among many clients, under a service promise (every stream ≥ 30 tok/s, TTFT p99
+< 2 s). The measure of success is **goodput**, requests per second that keep the promise, not
+throughput. Seen as data flow it moves three things at three scales: bytes (microseconds), shared
+state (hundreds of microseconds per round trip) and GPU compute (seconds). So the design removes GPU
+work first (cache affinity, cancellation, admission), then state round trips (memory on the hot path,
+databases only where needed, batched), then byte work (each byte touched once).
+
+## 1. The core principles, in one table
+
+| Principle | Meaning in this system | Where |
+|---|---|---|
+| Resource allocator, goodput | every feature answers who / how much / where / when / what happened | first-principles §2 |
+| Cheapest work is work not done | compute > state > bytes, in that order of savings | first-principles §7 |
+| One record per request | a single `RequestContext` is built once as the request moves; metrics, logs, journal, ledger are all derived from it, nothing computed twice | module-design §3 |
+| Take and give back | whatever a stage takes (limit slot, credit, backend slot) registers a finalizer; finalizers always run, in reverse order | module-design §3 |
+| Databases off the hot path | the request path touches memory; PostgreSQL and Redis are used only when a shared fact is needed, and batched where possible (O-21) | first-principles §7.2 |
+| Every decision is a knob | core policies have a baseline and alternatives, compared on the same trace and seed | design.md §4 |
+| Protect yourself first | hard caps on open requests and on buffered body memory; overload returns 503, never an out-of-memory crash | hop 1 below |
+
+## 2. Entries, in data-flow order
+
+### 2.1 The mock upstream is a model, not a sleep (phase 0)
+
+- **Problem**: experiments on routing and admission need a GPU server that behaves like one under
+  load, on a laptop, in seconds.
+- **Design**: an engine-step model of vLLM: continuous batching, chunked prefill under a token budget,
+  KV reservation, a prefix cache. Step time = base + per-sequence + per-context-token +
+  per-prefill-token. Pure core (`engine`), clock injected; the same engine runs in real time behind
+  HTTP and in virtual time inside the simulator.
+- **Evidence**: fitted to A100 measurements, 14 of 16 p50 values within ±20%; real-time run matches
+  virtual time (TTFT 278 vs 275 ms, TPOT 9.41 vs 9.41 ms).
+
+### 2.2 Hop 1, the front door: request id that is also the ledger key (step 1.5)
+
+- **Problem**: one id must follow a request through logs, metrics, the journal and the money ledger;
+  it must be unique (idempotency) and cheap to index.
+- **Design**: the gateway generates the id at the door, never trusting the client's (the client's
+  id is echoed back separately). 128 bits = 48-bit millisecond timestamp + 80 random bits, written as
+  32 hex characters (the UUIDv7 idea).
+- **Why**:
+  - *Unique* → every write keyed by it is idempotent: replaying the journal or retrying a settlement
+    after a database blip applies once (`INSERT … ON CONFLICT (request_id) DO NOTHING`).
+  - *Time-ordered* → new ledger rows go to the right end of the B-tree index instead of random pages
+    (no page splits scattered across the index); sorting by id is sorting by time; a time range is an
+    id range.
+  - *80 random bits* → collisions are negligible even at millions of ids per millisecond.
+
+### 2.3 Hop 1: memory is bounded by design, not by hope (step 1.5)
+
+- **Problem**: the body must be held in memory (it is parsed and forwarded as received). The size
+  limit is 8 MB per request; 10,000 open requests × 8 MB = 80 GB in the worst case, which only an
+  attacker would produce, but a single attacker is enough.
+- **Facts**: 200K tokens of text ≈ 0.8–1 MB of JSON (about 4 bytes per token, more when non-ASCII
+  text is escaped); a typical agent request is 50–400 KB; a chat request is a few KB. The 8 MB
+  limit leaves room for images later.
+- **Design**: two caps. Open requests per instance (an atomic counter; provisional, set from
+  experiment E2 just below the measured knee), and a global budget for buffered body bytes
+  (256 MB). Over either cap → 503 `overloaded`. A body is released as soon as the upstream sends its
+  first byte (until then it is kept so a failed attempt can be retried elsewhere), so the budget
+  covers only requests not yet answered.
+- **Why**: normal traffic never touches the caps; abnormal traffic gets a clean 503 instead of an
+  out-of-memory crash that would drop every stream.
+
+### 2.4 Hop 1: graceful shutdown that never cuts a stream it could finish (step 1.5)
+
+- **Problem**: deploying a new version must not cut the agent answers in flight.
+- **Design**: on SIGTERM, `/readyz` turns 503 first (the load balancer stops sending new
+  requests), then the listener stops accepting, open streams get up to 30 s to finish, then the
+  rest are cancelled (which cancels their upstream requests, so GPUs stop working for them).
+- **Evidence**: test with open streams during shutdown (step 1.5).
