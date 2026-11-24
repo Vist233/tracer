@@ -37,9 +37,9 @@ Order follows the request path. "Writes" = who writes the code (D-37: the AI wri
 | # | Module (package) | One responsibility | Writes | Phase | Approval |
 |---|---|---|---|---|---|
 | M0 | `engine` + `mockllm` (tool) | behave like a vLLM server under load: prefill cost ∝ input tokens, decode slows with batch size, queueing | AI | 0 | done 2026-11-23 (`tools/mockllm`, D-38) |
-| M1 | `server` | listeners (public, admin, ops), timeouts, size limits, Cloudflare trust, graceful shutdown, open-request and body-memory caps (D-41) | AI | 1 | built 2026-11-24 (step 1.5); walk-through: walkthroughs/server.md |
-| M2 | `protocol` + `jsonscan` | one-pass validating scan of the request (fields and positions), byte-splice rewrite, SSE reader, structural event classification, error format (D-42) | AI | 1 | built 2026-11-24 (step 1.3); walk-through: walkthroughs/protocol.md |
-| M3 | `proxy` (+ `parse` stage, `cmd/gateway`) | stream relay, flush, one cancellation tree, usage interception and estimate, non-stream keep-alive (D-43, D-44); retry before first byte in phase 3 | AI | 1 | built 2026-11-24 (step 1.6); walk-through: walkthroughs/proxy.md, foundation.md |
+| M1 | `server` | listeners (public, admin, ops), timeouts, size limits, Cloudflare trust, graceful shutdown, open-request and body-memory caps (D-41) | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/server.md) |
+| M2 | `protocol` + `jsonscan` | one-pass validating scan of the request (fields and positions), byte-splice rewrite, SSE reader, structural event classification, error format (D-42) | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/protocol.md) |
+| M3 | `proxy` (+ `parse` stage, `cmd/gateway`) | stream relay, flush, one cancellation tree, usage interception and estimate, non-stream keep-alive (D-43, D-44); retry before first byte in phase 3 | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/proxy.md, foundation.md) |
 | M4 | `loadgen` (tool) | open-loop load with real length distributions, many keys and IPs, abusive profiles | AI | 2 | pending |
 | M5 | `upstream` | one client per channel: vLLM and cloud providers, parameter and model mapping, key pools, health | AI | 3 | pending |
 | M6 | `control` | background loops: scrape vLLM `/metrics`, health checks, config reload; publish snapshots | AI | 3 | pending |
@@ -51,7 +51,7 @@ Order follows the request path. "Writes" = who writes the code (D-37: the AI wri
 | M12 | `admin` + agent port | admin REST API (also the agent interface, D-33), CLI, audit log | AI | 6 | pending |
 | M13 | `guard` | identity (key + IP), abuse signals and scores, banned words, content sampling, actions with reason codes (fair queuing lives in the router) | AI | 7 | pending |
 | M14 | `journal` | full record per request, async append-only segments, never lost, encrypted | AI | 8 | pending |
-| M15 | `telemetry` + `observe` | live metrics in memory, exposition, request log (basic, built 2026-11-24); hourly rollups (D-34) later | AI | 1 (basic), 9 | basic built; walk-through: walkthroughs/telemetry.md |
+| M15 | `telemetry` + `observe` | live metrics in memory, exposition, request log (basic, built 2026-11-24); hourly rollups (D-34) later | AI | 1 (basic), 9 | basic form **approved by the owner 2026-11-24** (walkthroughs/telemetry.md); rollups later |
 | M16 | `compare` (tool) | new-api head-to-head harness on the same mock and load | AI | 10 | pending |
 
 ## 4. Rules every module follows

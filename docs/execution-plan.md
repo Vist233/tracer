@@ -67,7 +67,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Numbers (first look)**: added TTFT p50/p99 vs direct (`instant` profile); memory per stream.
 - **Exit**: phase 1 done; walk-through of server, protocol, proxy.
 
-### Step 2 · Load generator and experiment runner (phase 2) ← next (after the phase-1 walk-through)
+### Step 2 · Load generator and experiment runner (phase 2) ← next (phase-1 walk-through done 2026-11-24)
 - **Owner decides**: the standard workloads (short chat, long input, mixed, agent sessions) and
   their length distributions; open-loop arrival rates.
 - **Build**: `cmd/loadgen` (open loop, Poisson and bursty arrivals, length distributions, many keys
@@ -119,7 +119,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Experiment**: **E8** (overshoot at window edges, huge requests, added latency).
 
 ### Step 4.3 · Billing v1 (phase 4)
-- **Owner decides**: money unit, default `max_tokens` cap, price list (official prices, D-23),
+- **Owner decides**: money unit, the reservation cap (D-42), price list (official prices, D-23),
   store-down behaviour (fail closed recommended).
 - **Build**: `billing` (`estimate.go`, `price.go`, `money.go`, `strategy.go`, `rowlock.go`,
   `ledger.go`, `stage.go`), billing accuracy checker.
@@ -195,7 +195,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 
 | Decision | Needed before | Recommendation |
 |---|---|---|
-| P1-5 error after the first byte | step 1.3 | SSE error event, then close |
+| ~~P1-5 error after the first byte~~ | step 1.3 | decided (D-42) |
 | Standard workloads | step 2 | short, long, mixed, agent sessions |
 | O-2 cloud providers and budgets | step 3.1 | to choose |
 | O-3 capacity thresholds | step 3.1 (provisional), step 4.4 (from 4090 runs) | prefill-token based |
@@ -203,7 +203,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 | Affinity margin | end of step 3.3 | from E4 |
 | Schema, key format, default limits | step 4.1 | in the step 4.1 brief |
 | O-21 state on the hot path | step 4.2 | per-request Redis baseline first, then leases |
-| Money unit, `max_tokens` cap, store-down policy | step 4.3 | integers; fail closed |
+| Money unit, reservation cap (D-42), store-down policy | step 4.3 | integers; fail closed |
 | Gateway server size, GPU server date | step 4.4 | — |
 | Production billing / limiter strategy | end of step 5 | from E7/E8 |
 | Admin endpoint list | step 6 | in the step 6 brief |

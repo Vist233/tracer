@@ -69,6 +69,6 @@ O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 **Resume here.** Phase 1 is built, reviewed and hardened (2026-11-24): a working gateway with
 `make full` green (132 tests, 5 fuzz targets, race runs on 1/4/8 CPUs, ShareGPT corpus, e2e with the
 real binaries); results in `docs/phases/step-1.6-proxy.md` §11, defects in `docs/bugs.md` (BUG-1..15).
-Next: the owner's phase-1 walk-through (`docs/walkthroughs/README.md`, in reading order), approval of
-each module in `docs/modules.md`, then step 2 of `docs/execution-plan.md` (load generator, E1 and E2).
+The owner walked through and approved every phase-1 module (2026-11-24, `docs/modules.md`).
+Next: step 2 of `docs/execution-plan.md` (load generator and experiment runner, E1 and E2).
 Work proceeds hop by hop along the data path: discuss → build → test → commit, one commit per step.
