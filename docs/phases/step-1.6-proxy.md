@@ -1,6 +1,6 @@
 # Step 1.6 plan: hops 9–10 (proxy), basic telemetry, the first gateway binary
 
-Status: planned 2026-11-24; decisions D-43 recorded; two questions open (§9). Builds on hops 1–2
+Status: planned 2026-11-24; decisions D-43 and D-44 recorded (§9 resolved). Builds on hops 1–2
 (server, jsonscan, protocol). Wire contract (every header in and out): [../wire-contract.md](../wire-contract.md).
 
 ## 1. What this step must achieve
@@ -131,7 +131,7 @@ reason, TTFT, first byte, TPOT, total, overhead, stage times, bytes in and out. 
 text (optional full-content recording is the journal's job, phase 8, off by default). Daily file
 `requests-YYYY-MM-DD.jsonl`, gzip, 14 days (D-40).
 
-## 9. Open questions for the owner
+## 9. Resolved questions (D-44)
 
 1. **Non-stream keep-alive.** A non-stream answer sends nothing until it is complete; behind
    Cloudflare a request silent for 100 s is cut. JSON allows leading whitespace, so the gateway can

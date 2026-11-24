@@ -14,11 +14,26 @@ import (
 
 // Config is the whole static configuration.
 type Config struct {
-	Listen         Listen   `json:"listen"`
-	Timeouts       Timeouts `json:"timeouts"`
-	Limits         Limits   `json:"limits"`
-	TrustedProxies []string `json:"trusted_proxies"` // CIDRs whose CF-Connecting-IP is believed
-	Upstream       Upstream `json:"upstream"`
+	Listen         Listen     `json:"listen"`
+	Timeouts       Timeouts   `json:"timeouts"`
+	Limits         Limits     `json:"limits"`
+	TrustedProxies []string   `json:"trusted_proxies"` // CIDRs whose CF-Connecting-IP is believed
+	Upstream       Upstream   `json:"upstream"`
+	Estimate       Estimate   `json:"estimate"`
+	RequestLog     RequestLog `json:"request_log"`
+}
+
+// Estimate holds the token-estimate divisors (D-42, D-43): reserve high, settle low when unsure.
+type Estimate struct {
+	ReserveBytesPerToken float64 `json:"reserve_bytes_per_token"` // 3.8: reservations and limits
+	SettleBytesPerToken  float64 `json:"settle_bytes_per_token"`  // 4: settlement without exact usage
+}
+
+// RequestLog configures the one-line-per-request log (D-40, D-43).
+type RequestLog struct {
+	Dir       string `json:"dir"`        // "" disables the file (tests, local runs)
+	QueueSize int    `json:"queue_size"` // lines buffered before new ones are dropped (and counted)
+	KeepDays  int    `json:"keep_days"`  // 14
 }
 
 // Listen holds the three listener addresses.
@@ -41,6 +56,8 @@ type Timeouts struct {
 	NonStreamTotal  Duration `json:"non_stream_total"`
 	ClientIdle      Duration `json:"client_idle"` // keep-alive connection with no request
 	Drain           Duration `json:"drain"`
+	KeepAliveAfter  Duration `json:"keep_alive_after"` // non-stream: start sending spaces (D-44)
+	KeepAliveEvery  Duration `json:"keep_alive_every"` // non-stream: interval between spaces
 }
 
 // Limits protect the gateway itself (hop 1).
@@ -49,8 +66,10 @@ type Limits struct {
 	// is the router's; this only sizes the front-door body limit.
 	MaxContextTokens int64 `json:"max_context_tokens"`
 	// MaxBodyBytes defaults to MaxContextTokens × BytesPerTokenBound when zero.
-	MaxBodyBytes   int64 `json:"max_body_bytes"`
-	MaxHeaderBytes int   `json:"max_header_bytes"`
+	MaxBodyBytes int64 `json:"max_body_bytes"`
+	// MaxResponseBytes bounds a buffered non-stream response; same derivation (D-44).
+	MaxResponseBytes int64 `json:"max_response_bytes"`
+	MaxHeaderBytes   int   `json:"max_header_bytes"`
 	// MaxOpenRequests caps requests in progress per instance (provisional until experiment E2).
 	MaxOpenRequests int64 `json:"max_open_requests"`
 	// BodyBudgetBytes caps the bytes of request bodies held in memory at once, over all requests.
@@ -65,6 +84,7 @@ const BytesPerTokenBound = 8
 type Upstream struct {
 	Name            string   `json:"name"`
 	BaseURL         string   `json:"base_url"`
+	Models          []string `json:"models"`      // listed by /v1/models; phase 1 forwards any model name
 	APIKeyEnv       string   `json:"api_key_env"` // name of the environment variable holding the key
 	APIKey          string   `json:"-"`           // filled from APIKeyEnv by Load, never serialized
 	MaxIdleConns    int      `json:"max_idle_conns"`
@@ -87,6 +107,8 @@ func Default() Config {
 			NonStreamTotal:  D(10 * time.Minute),
 			ClientIdle:      D(120 * time.Second),
 			Drain:           D(30 * time.Second),
+			KeepAliveAfter:  D(30 * time.Second),
+			KeepAliveEvery:  D(20 * time.Second),
 		},
 		Limits: Limits{
 			MaxContextTokens: 1_000_000,
@@ -100,6 +122,8 @@ func Default() Config {
 			MaxIdleConns:    1024,
 			IdleConnTimeout: D(90 * time.Second),
 		},
+		Estimate:   Estimate{ReserveBytesPerToken: 3.8, SettleBytesPerToken: 4},
+		RequestLog: RequestLog{QueueSize: 8192, KeepDays: 14},
 	}
 }
 

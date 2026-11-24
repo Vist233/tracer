@@ -16,6 +16,8 @@ package reqctx
 import (
 	"net/netip"
 	"time"
+
+	"llmgateway/internal/protocol"
 )
 
 // MaxStages bounds the pipeline length so stage timings fit in a fixed array (no allocation).
@@ -31,9 +33,11 @@ type RequestContext struct {
 	Marks     Marks
 	StageTime [MaxStages]time.Duration
 
-	Body     []byte   // the request body as received; released at the upstream's first byte
-	Response Response // what has been sent to the client so far
-	Outcome  Outcome  // how the request ended
+	Body     []byte         // the request body as received; released at the first byte to the client
+	Req      *protocol.Chat // what the parse stage learned from Body
+	Upstream string         // name of the upstream that served the request
+	Response Response       // what has been sent to the client so far
+	Outcome  Outcome        // how the request ended
 
 	finalizers  []func(*RequestContext)
 	finished    bool
@@ -71,6 +75,12 @@ type Outcome struct {
 	ErrorCode  string // protocol error code, empty on success
 	ErrorClass string // coarse class for metrics: client_gone, upstream, internal, rejected
 	Stage      string // the stage that ended the request, empty if the pipeline completed
+
+	Usage        protocol.Usage
+	UsageSource  string // "upstream" (exact) or "estimated" (D-43), empty if nothing was generated
+	FinishReason string
+	Events       int  // stream events received from the upstream
+	KeepAlive    bool // non-stream keep-alive spaces were sent (D-44)
 }
 
 // New returns a record whose marks are measured from start.

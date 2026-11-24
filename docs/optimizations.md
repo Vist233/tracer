@@ -8,3 +8,17 @@ and how to prove it. Baselines live in `bench/` (`make bench NAME=...`).
 | # | Where | Found | Cost today | Candidate change | Proof needed | Status |
 |---|---|---|---|---|---|---|
 | OPT-1 | `protocol.ClassifyChunk` (runs once per stream event) | step 1.3 benchmark, bench/step-1.3.txt | 288 ns and **5 small heap allocations per event** (the per-object callbacks capture the scanner and escape to the heap); a 2,000-token answer makes about 10,000 allocations | replace the callback walkers with plain loops over the scanner, scanner kept on the stack | `BenchmarkClassifyChunk` allocs → 0, ns/op not worse; in the E2 load test (many long streams) GC CPU share and p99 inter-token gap before/after | waiting: decide after E2 shows whether GC matters at our stream counts |
+
+### OPT-1 in detail (owner's note, 2026-11-24)
+
+Streams carry several kinds of chunk: content deltas, reasoning deltas, tool calls, usage, and the
+finish signal. The gateway must tell which kind each chunk is, to count, forward or (later) convert
+protocols. Today one classification takes 0.291 µs, so one core could classify about 3.44 million
+chunks per second; it still makes 5 heap allocations per chunk. Because this runs on every chunk of
+every stream (the hot path), reaching zero allocations is worth studying.
+
+Complexity estimate: small to medium. The allocations come from the closures passed to the
+`members` helper (they capture the scanner and the result and escape to the heap). Rewriting
+`readUsage`, `readChoices` and `readError` as explicit loops over `Key()` removes them without
+changing behaviour; the existing table tests and the structural-decoy tests guard the change.
+Decision deferred by the owner: revisit after step 1.6, or after E2 if it is not trivial.

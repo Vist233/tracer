@@ -34,6 +34,8 @@ type Chat struct {
 	MaxTokens    int64 // 0 when the client set no limit
 	MaxTokensKey string
 
+	Logprobs bool // logprobs requested (non-stream with logprobs is refused, D-44)
+
 	Messages int // number of messages
 	Close    int // offset of the body's closing '}'
 }
@@ -112,6 +114,12 @@ func ParseChat(body []byte) (*Chat, *Error) {
 				} else if n != 1 {
 					perr = InvalidRequest("only n = 1 is supported; send one request per answer", "n")
 				}
+			}
+		case "logprobs":
+			if s.Peek() == jsonscan.True || s.Peek() == jsonscan.False {
+				c.Logprobs, _ = s.Bool()
+			} else if _, _, err := s.Skip(); err != nil {
+				return nil, invalidJSON(err)
 			}
 		case "messages":
 			if perr = dup(fMessages, "messages"); perr == nil {

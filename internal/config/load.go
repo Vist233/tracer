@@ -48,4 +48,7 @@ func (c *Config) derive() {
 	if c.Limits.MaxBodyBytes == 0 {
 		c.Limits.MaxBodyBytes = c.Limits.MaxContextTokens * BytesPerTokenBound
 	}
+	if c.Limits.MaxResponseBytes == 0 {
+		c.Limits.MaxResponseBytes = c.Limits.MaxContextTokens * BytesPerTokenBound
+	}
 }

@@ -40,7 +40,7 @@ func TestMarksAndDerived(t *testing.T) {
 	var m Marks
 	m.Start = start
 	m.Set(Recv, start) // same instant still counts as reached
-	m.Set(ClFirst, start.Add(200*time.Millisecond))
+	m.Set(ClContent, start.Add(200*time.Millisecond))
 	m.Set(ClLast, start.Add(200*time.Millisecond+99*10*time.Millisecond))
 	if d, ok := m.TTFT(); !ok || d != 200*time.Millisecond-1 {
 		t.Fatalf("TTFT = %v %v", d, ok)

@@ -47,6 +47,7 @@ func (c *Config) Validate() error {
 		{"first_token", t.FirstToken}, {"idle_gap", t.IdleGap}, {"client_write", t.ClientWrite},
 		{"stream_total", t.StreamTotal}, {"non_stream_total", t.NonStreamTotal},
 		{"client_idle", t.ClientIdle}, {"drain", t.Drain},
+		{"keep_alive_after", t.KeepAliveAfter}, {"keep_alive_every", t.KeepAliveEvery},
 	} {
 		if f.v <= 0 {
 			bad("timeouts."+f.name, "must be positive, got %s", f.v.Std())
@@ -54,6 +55,9 @@ func (c *Config) Validate() error {
 	}
 	if t.IdleGap.Std() >= cloudflareIdle {
 		bad("timeouts.idle_gap", "must be under Cloudflare's %s idle cut, got %s", cloudflareIdle, t.IdleGap.Std())
+	}
+	if t.KeepAliveAfter.Std() >= cloudflareIdle || t.KeepAliveEvery.Std() >= cloudflareIdle {
+		bad("timeouts.keep_alive_after", "keep-alive must start and repeat within Cloudflare's %s idle cut", cloudflareIdle)
 	}
 	if t.FirstToken > t.StreamTotal {
 		bad("timeouts.first_token", "longer than stream_total")
@@ -65,6 +69,9 @@ func (c *Config) Validate() error {
 	}
 	if l.MaxBodyBytes <= 0 {
 		bad("limits.max_body_bytes", "must be positive")
+	}
+	if l.MaxResponseBytes <= 0 {
+		bad("limits.max_response_bytes", "must be positive")
 	}
 	if l.MaxHeaderBytes < 4<<10 {
 		bad("limits.max_header_bytes", "must be at least 4096, got %d", l.MaxHeaderBytes)
@@ -80,6 +87,16 @@ func (c *Config) Validate() error {
 		if _, err := netip.ParsePrefix(cidr); err != nil {
 			bad(fmt.Sprintf("trusted_proxies[%d]", i), "not a CIDR: %q", cidr)
 		}
+	}
+
+	e := c.Estimate
+	if e.ReserveBytesPerToken < 1 || e.SettleBytesPerToken < 1 {
+		bad("estimate", "bytes per token must be at least 1")
+	} else if e.ReserveBytesPerToken > e.SettleBytesPerToken {
+		bad("estimate.reserve_bytes_per_token", "larger than settle_bytes_per_token: reservations would estimate fewer tokens than settlement")
+	}
+	if c.RequestLog.QueueSize <= 0 || c.RequestLog.KeepDays <= 0 {
+		bad("request_log", "queue_size and keep_days must be positive")
 	}
 
 	u := c.Upstream

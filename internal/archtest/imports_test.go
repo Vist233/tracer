@@ -32,10 +32,12 @@ var allowed = map[string][]string{
 	"limiter":  stageDeps,
 	"billing":  stageDeps,
 	"router":   stageDeps,
+	"parse":    stageDeps,
 	"proxy":    stageDeps,
 	"upstream": stageDeps,
 	// background and side modules
 	"control": {"reqctx", "protocol", "telemetry", "clock", "config", "store"},
+	"observe": {"reqctx", "protocol", "telemetry", "clock"},
 	"journal": {"reqctx", "protocol", "telemetry", "clock", "config"},
 	"store":   {"reqctx", "telemetry", "clock", "config"},
 	"admin":   {"reqctx", "protocol", "telemetry", "clock", "config", "store"},

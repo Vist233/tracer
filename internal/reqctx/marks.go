@@ -6,24 +6,26 @@ import "time"
 type Mark uint8
 
 const (
-	Recv     Mark = iota // request headers read
-	BodyRead             // body fully read
-	Parsed               // body parsed and validated
-	Authed               // key checked
-	Limited              // limits and reservation done
-	Routed               // decision made
-	Admitted             // left the admission queue
-	UpConn               // upstream connection ready
-	UpFirst              // first byte from upstream
-	ClFirst              // first byte flushed to client
-	UpLast               // last byte from upstream
-	ClLast               // last byte to client
-	Done                 // settled and recorded
+	Recv      Mark = iota // request headers read
+	BodyRead              // body fully read
+	Parsed                // body parsed and validated
+	Authed                // key checked
+	Limited               // limits and reservation done
+	Routed                // decision made
+	Admitted              // left the admission queue
+	UpConn                // upstream connection ready
+	UpFirst               // first byte from upstream
+	UpContent             // first event with content from upstream
+	ClFirst               // first byte flushed to client
+	ClContent             // first content flushed to client: the client-view TTFT point
+	UpLast                // last byte from upstream
+	ClLast                // last byte to client
+	Done                  // settled and recorded
 	NumMarks
 )
 
 var markNames = [NumMarks]string{"recv", "body_read", "parsed", "authed", "limited", "routed",
-	"admitted", "up_conn", "up_first", "cl_first", "up_last", "cl_last", "done"}
+	"admitted", "up_conn", "up_first", "up_content", "cl_first", "cl_content", "up_last", "cl_last", "done"}
 
 func (m Mark) String() string {
 	if m < NumMarks {
@@ -64,15 +66,18 @@ func (m *Marks) Between(from, to Mark) (time.Duration, bool) {
 	return b - a, true
 }
 
-// TTFT is the client-view time to first token: ClFirst − Recv.
-func (m *Marks) TTFT() (time.Duration, bool) { return m.Between(Recv, ClFirst) }
+// TTFT is the client-view time to first token: the first content flushed, ClContent − Recv (D-43).
+func (m *Marks) TTFT() (time.Duration, bool) { return m.Between(Recv, ClContent) }
+
+// TTFB is the time to the first byte flushed to the client: ClFirst − Recv (kept for analysis).
+func (m *Marks) TTFB() (time.Duration, bool) { return m.Between(Recv, ClFirst) }
 
 // QueueWait is time spent in the admission queue: Admitted − Routed.
 func (m *Marks) QueueWait() (time.Duration, bool) { return m.Between(Routed, Admitted) }
 
-// TPOT is the mean time per output token after the first: (ClLast − ClFirst) / (n − 1).
+// TPOT is the mean time per output token after the first: (ClLast − ClContent) / (n − 1).
 func (m *Marks) TPOT(outputTokens int) (time.Duration, bool) {
-	d, ok := m.Between(ClFirst, ClLast)
+	d, ok := m.Between(ClContent, ClLast)
 	if !ok || outputTokens < 2 {
 		return 0, false
 	}
