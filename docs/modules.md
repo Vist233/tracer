@@ -1,0 +1,65 @@
+# Modules and approval
+
+The gateway is split into modules with one responsibility each. **No module is coded before the
+owner approves it.** Approval means the owner can explain, without notes, what the module does,
+why it is designed that way, which alternatives were rejected, and how it is measured.
+Full design of every module: [module-design.md](module-design.md). Survey behind the choices: [survey.md](survey.md). Architecture: [architecture.md](architecture.md).
+
+## 1. Approval process (per module)
+
+1. **Brief** (AI, one page): problem, the two or three ideas it needs, options found in existing
+   products (survey.md), recommendation, interface, failure modes, how it is tested and measured.
+2. **Walk-through** (owner asks, AI answers) until the owner can explain it back.
+3. **Owner decides**: approve, change, or reject. Recorded as a `D-` entry in decisions.md.
+4. **Build**: the AI writes the code (D-37), following design.md (knobs with baselines, pure policies,
+   ports at the edges); the owner reviews the result against the brief.
+5. **Verify**: tests, `-race`, and the module's numbers in scorecard.md; the measured value replaces
+   the estimate.
+
+## 2. The three levels of "scheduling"
+
+The phrase covers three different jobs; only two are ours.
+
+| Level | Who does it | Example |
+|---|---|---|
+| Inside one GPU | vLLM (continuous batching, chunked prefill, KV-cache paging) | which tokens run in the next step |
+| Across our GPUs | **gateway: router + admission** | which of the three 4090s gets the request, or whether it waits |
+| Across providers | **gateway: spill-over** | self-hosted vs a paid cloud API, under a budget |
+
+The gateway steers the GPUs from outside: it reads their metrics, counts in-flight prefill tokens,
+and admits only as much work as keeps every stream above the 30 tok/s floor (D-29). Tuning inside the
+GPU belongs to `inference-serving/docs/tuning-plan.md`.
+
+## 3. Modules
+
+Order follows the request path. "Writes" = who writes the code (D-37: the AI writes all code). Knobs per module: design.md §4. "Phase" = roadmap.md.
+
+| # | Module (package) | One responsibility | Writes | Phase | Approval |
+|---|---|---|---|---|---|
+| M0 | `engine` + `mockllm` (tool) | behave like a vLLM server under load: prefill cost ∝ input tokens, decode slows with batch size, queueing | AI | 0 | done 2026-11-23 (`tools/mockllm`, D-38) |
+| M1 | `server` | listeners (public, admin, ops), timeouts, size limits, Cloudflare trust, graceful shutdown | AI | 1 | pending |
+| M2 | `protocol` | OpenAI request/response types, SSE reader and writer, error format | AI | 1 | pending |
+| M3 | `proxy` | stream relay, flush, cancel upstream on disconnect, retry only before first byte | AI | 1 | pending |
+| M4 | `loadgen` (tool) | open-loop load with real length distributions, many keys and IPs, abusive profiles | AI | 2 | pending |
+| M5 | `upstream` | one client per channel: vLLM and cloud providers, parameter and model mapping, key pools, health | AI | 3 | pending |
+| M6 | `control` | background loops: scrape vLLM `/metrics`, health checks, config reload; publish snapshots | AI | 3 | pending |
+| M7 | `router` | self-hosted vs third-party split, load score (prefill tokens) → P2C, prefix-cache affinity, admission queue, spill-over under budget (D-36) | AI | 3 | pending |
+| M8 | `auth` | key lookup by hash, account, key settings; in-memory snapshot | AI | 4 | pending |
+| M9 | `limiter` | RPM / TPM / concurrency per key, IP and model; reserve before, correct after; Redis + local fallback | AI | 4, 7 | pending |
+| M10 | `billing` | prices, token estimate, reserve → settle, append-only ledger; three strategies | AI | 4–5 | pending |
+| M11 | `store` | PostgreSQL schema and migrations, Redis scripts | AI | 4 | pending |
+| M12 | `admin` + agent port | admin REST API (also the agent interface, D-33), CLI, audit log | AI | 6 | pending |
+| M13 | `guard` | identity (key + IP), abuse signals and scores, banned words, content sampling, actions with reason codes (fair queuing lives in the router) | AI | 7 | pending |
+| M14 | `journal` | full record per request, async append-only segments, never lost, encrypted | AI | 8 | pending |
+| M15 | `telemetry` | live metrics in memory, exposition, hourly rollups (D-34) | AI | 1 (basic), 9 | pending |
+| M16 | `compare` (tool) | new-api head-to-head harness on the same mock and load | AI | 10 | pending |
+
+## 4. Rules every module follows
+
+- **The hot path does no disk or database I/O** (exception: the row-lock billing baseline, module-design.md M10). Allowed per request: memory, one pipelined Redis
+  round trip (limits / reservation), the upstream call. Everything else is asynchronous
+  (survey §2.2: LiteLLM's synchronous spend logs are its known bottleneck).
+- **Each module owns its state**; others read snapshots (`atomic.Pointer`) or call its interface.
+- **Every decision a module makes is a metric and a journal field** (route chosen and why, limit hit,
+  guard action), so the project's numbers come from the system itself, live.
+- **Dependencies**: standard library + `pgx` + `go-redis` only (D-32).

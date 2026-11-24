@@ -1,0 +1,61 @@
+# llm-gateway (working name)
+
+A private, high-performance gateway in Go for OpenAI-compatible chat traffic. Self-hosted inference
+(three RTX 4090s running vLLM, sibling repository `inference-serving`) carries the main load;
+third-party APIs fill in under a budget. Deployed at `llm.<domain>` and used daily by the owner's agents.
+
+At its core the gateway is a **resource allocator**: it shares GPU time and third-party money among
+many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it proves what happened.
+
+## Goal and roles
+
+- **Goal (D-17)**: a signature portfolio project: real, hard for recognised reasons, every claim
+  measured against a fair baseline, every decision explainable by the owner.
+- **Roles (D-37)**: the AI writes all code, tests and tools; the owner makes the core decisions and
+  approves each module only after it can explain it.
+
+## Reading order
+
+| # | Document | What it answers |
+|---|---|---|
+| 1 | [first-principles.md](docs/first-principles.md) | what the owner wants, what the system is, why it is hard, experiments E1–E12 |
+| 2 | [controls.md](docs/controls.md) | every limit, quota, billing rule, cache, timer and metric; order of checks |
+| 3 | [design.md](docs/design.md) | design principles, what each module hides, knobs and baselines for ablation |
+| 4 | [module-design.md](docs/module-design.md) | every module: responsibility, what it hides, interface, inside, concurrency, knobs, failure, tests |
+| 4a | [code-map.md](docs/code-map.md) | every planned code file: its module and what it encapsulates |
+| 4b | [modules.md](docs/modules.md) | module list, status and the approval process |
+| 4c | [blueprint.md](docs/blueprint.md) | every capability; per module: abstraction, isolated tests, performance; bottleneck method; backups, retention, logs |
+| 5 | [master-plan.md](docs/master-plan.md) | practices, testing, invariants, failure policies, budgets, milestones A–D |
+| 5b | [execution-plan.md](docs/execution-plan.md) | every step from now to the end: decisions, files, tests, numbers, exit criteria, decision calendar |
+| 6 | [roadmap.md](docs/roadmap.md) | phases 0–13 with decisions, experiments and milestones |
+| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-40), open questions, AI defaults |
+
+Reference:
+[architecture.md](docs/architecture.md) (layers, request lifecycle, scheduling, abuse detection, journal),
+[product.md](docs/product.md) (surfaces, domain model, billing, deployment),
+[features.md](docs/features.md) (feature catalog with priorities),
+[scorecard.md](docs/scorecard.md) (target numbers),
+[survey.md](docs/survey.md) (how existing products work and where they break),
+[learning.md](docs/learning.md) (what the owner learns per phase),
+[phases/](docs/phases/) (phase briefs: phase-0.md done, phase-1.md),
+[tools/mockllm](tools/mockllm/README.md) (mock upstream, calibration).
+
+## Status (2026-11-24)
+
+Design complete and documented; phase 0 done (mock upstream); no gateway code yet. Serving model
+confirmed (Qwen3.6-35B-A3B, D-31); the GPU server is not ready, so development runs against the mock.
+
+Decided 2026-11-23: standard library + `pgx` + `go-redis` (D-32); agents use the REST admin API
+(D-33); metrics in memory + Prometheus, journal, PostgreSQL rollups (D-34); no status page yet (D-35);
+routing = self-hosted vs API split + load-aware GPU choice + prefix-cache affinity (D-36); AI writes
+all code, owner decides (D-37); mock is a standalone tool (D-38); phase 1 contracts: error format,
+timeouts, limits, request ids, forced usage, connection pool (D-39); backups local first, request log
+14 days (D-40).
+
+Open, with the step that needs each (execution-plan.md §5): P1-5 (step 1.3), O-2 and O-3 (step 3.1),
+O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
+
+**Resume here.** Next: **step 1.1** of `docs/execution-plan.md` (repository skeleton: `go.mod`,
+`go.work`, `Makefile`, `archtest`, `clock`, `config`), then steps 1.2–1.6 (phase 1, brief in
+`docs/phases/phase-1.md`, files in `docs/code-map.md`). Nothing is committed yet; commits only when
+the owner asks.

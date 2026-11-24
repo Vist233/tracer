@@ -1,0 +1,23 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+*.prof
+
+# Local configuration and secrets (upstream API keys never enter the repository)
+.env
+.env.*
+!.env.example
+config.local.yaml
+secrets/
+
+# Runtime data: request logs and traces from real traffic stay outside the repository
+/data/
+/logs/
+*.log
+
+.DS_Store
+.idea/
+.vscode/

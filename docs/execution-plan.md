@@ -1,0 +1,216 @@
+# Execution plan
+
+Every step from now to the end of the project, in order. It turns the design (first-principles,
+controls, design, module-design, code-map, blueprint) and the survey into concrete work.
+Written 2026-11-24. Phase 0 is done (mock upstream, D-38).
+
+## 0. The loop every step follows
+
+```
+brief (AI) → owner decisions → build (AI) → tests (unit, contract, -race, fuzz)
+→ e2e against the mock + invariant checks → numbers (benchmarks, experiment) → walk-through
+→ owner can explain it in two minutes → record (decisions.md, scorecard.md, status) → next step
+```
+
+A step is finished only when all of these are true: tests pass with `-race`; invariants hold after
+the e2e run; its numbers are recorded; the owner has approved. Each step ends in a small set of
+commits (when the owner asks for commits; none are made automatically).
+
+Hard rules carried through every step: standard library + `pgx` + `go-redis` only (D-32); hot path
+does no disk or database I/O except the row-lock baseline; every core decision is a knob with a
+baseline; every optimization is the owner's decision with numbers before and after.
+
+## 1. Milestone A — works on the owner's domain
+
+### Step 1.1 · Repository skeleton
+- **Build**: `go.mod` (`llmgateway`), `go.work` (gateway + `tools/mockllm`), `Makefile` (`test`,
+  `it`, `e2e`, `bench`, `load`), `internal/archtest`, `internal/clock`, `internal/config`,
+  `configs/gateway.example.json`, package `doc.go` files.
+- **Tests**: archtest enforces import rules; config validation table.
+- **Exit**: `make test` green on an empty skeleton.
+
+### Step 1.2 · Shared record and skeleton (phase 1)
+- **Build**: `reqctx` (`context.go`, `marks.go`, `facts.go`), `pipeline`.
+- **Tests**: finalizers run on error, panic and cancel, in reverse order; stage times sum to total.
+- **Bench**: pipeline overhead per stage ≤ 0.2 µs.
+
+### Step 1.3 · Protocol (phase 1)
+- **Owner decides**: P1-5 (error event after the first byte; recommended).
+- **Build**: `protocol` (`chat.go`, `rewrite.go`, `sse.go`, `errors.go`, `models.go`).
+- **Tests**: table tests (events split across reads, CRLF, long lines, `[DONE]`, usage, error
+  events); golden error JSON; fuzz both parsers.
+- **Bench**: `ParseChat` on an 8K-token body ≤ 50 µs; SSE `Next` ≤ 1 µs per event, 0 allocations.
+
+### Step 1.4 · Telemetry basics (phase 1)
+- **Build**: `telemetry` (`metric.go`, `histogram.go`, `expose.go`, `requestlog.go`, `slog.go`).
+- **Tests**: exposition golden file; concurrent observe under `-race`; request log has no prompt text.
+- **Bench**: `Observe` ≤ 20 ns, 0 allocations.
+
+### Step 1.5 · Server (phase 1)
+- **Build**: `server` (`server.go`, `middleware.go`, `clientip.go`, `ops.go`).
+- **Tests**: slow headers, huge body (413), panic → 500 for that request only, drain with open
+  streams, client IP trusted only from configured ranges.
+
+### Step 1.6 · Proxy and the first gateway binary (phase 1)
+- **Build**: `proxy` (`stage.go`, `transport.go`, `headers.go`, `relay.go`, `usage.go`),
+  `cmd/gateway/main.go` (one upstream from config).
+- **Tests**: e2e against `mockllm`: stream, non-stream, upstream 5xx, cut, stall, timeouts (P1-2),
+  usage forced and hidden (P1-7), client cancel at random points → mock counts 100% cancelled;
+  2,000 concurrent streams then all closed → goroutines back to baseline.
+- **Numbers (first look)**: added TTFT p50/p99 vs direct (`instant` profile); memory per stream.
+- **Exit**: phase 1 done; walk-through of server, protocol, proxy.
+
+### Step 2 · Load generator and experiment runner (phase 2)
+- **Owner decides**: the standard workloads (short chat, long input, mixed, agent sessions) and
+  their length distributions; open-loop arrival rates.
+- **Build**: `cmd/loadgen` (open loop, Poisson and bursty arrivals, length distributions, many keys
+  and IPs, report with percentiles), trace format, `cmd/experiment` (variants, same trace and seed,
+  result folder with config copy and commit).
+- **Tests**: two identical runs agree within a stated spread; coordinated omission check (an
+  artificial stall shows up in open loop, not hidden).
+- **Experiments**: **E1** (added latency, stage by stage) and **E2** (streams per instance, memory per
+  stream) properly measured. First entries in `scorecard.md`.
+
+### Step 3.1 · Channels and control (phase 3)
+- **Owner decides**: O-2 (which cloud providers, budget per hour and per run); initial capacity
+  limits per backend from A100 data (O-3 provisional, re-set after the 4090 runs).
+- **Build**: `upstream` (channels, mapping, thinking normalization, key pools, discovery),
+  `control` (scrape, Prometheus text parser, health, breakers, capacity, snapshot), cloud cost and
+  budget counters (`billing/cloudcost.go`).
+- **Tests**: golden request bodies per provider (thinking flags too); parser on real vLLM metric text;
+  staleness; key cooldown with a fake clock.
+
+### Step 3.2 · Router and simulator (phase 3)
+- **Build**: `router` (filter, split, pick, ledger, admission, stage), retry before first byte in
+  `proxy/retry.go`, `cmd/sim` (router policies + the mock's engine in virtual time).
+- **Tests**: policies as pure-function tables; ledger returns to zero after every e2e; queue cancel;
+  SSE keep-alive while queued.
+- **Experiments**: **E3** (four pick policies), **E5** (admission on/off under overload), **E6**
+  (spill-over vs cost) — simulator sweep first, then on three mock backends.
+- **Owner decides**: production default for `split`, `pick`, `admission` from the data.
+- **Exit**: four-policy chart (sim + mock).
+
+### Step 3.3 · Prefix-cache affinity (phase 3b)
+- **Build**: `router/affinity.go`; mock with prefix caching on (`4090-35b` profile).
+- **Experiment**: **E4** on agent-session workloads: hit rate, TTFT, load imbalance;
+  bounded vs unbounded affinity.
+- **Owner decides**: affinity margin and prefix length.
+
+### Step 4.1 · Store, keys, auth (phase 4)
+- **Owner decides**: schema, key format, default limits for new keys (controls.md §10).
+- **Build**: `migrations/`, `store` (PostgreSQL, Redis, migrate), `auth`, `cmd/migrate`,
+  `deploy/compose.yaml` (PostgreSQL + Redis for development and tests), `/v1/models` per key.
+- **Tests**: integration against real PostgreSQL and Redis; migrations up/down; revocation timing;
+  keys never in logs (grep test).
+
+### Step 4.2 · Limiter (phase 4)
+- **Owner decides**: O-21 (per-request Redis first as baseline, then local-first leases;
+  recommended); algorithm per limit (sliding window RPM, token bucket TPM); Redis-down behaviour.
+- **Build**: `limiter` (`redis.go` + `scripts/redis/limits.lua`, `local.go`, `stage.go`), estimate stage.
+- **Tests**: contract tests run on both Redis and local implementations; 500-goroutine contention;
+  Redis killed mid-run.
+- **Experiment**: **E8** (overshoot at window edges, huge requests, added latency).
+
+### Step 4.3 · Billing v1 (phase 4)
+- **Owner decides**: money unit, default `max_tokens` cap, price list (official prices, D-23),
+  store-down behaviour (fail closed recommended).
+- **Build**: `billing` (`estimate.go`, `price.go`, `money.go`, `strategy.go`, `rowlock.go`,
+  `ledger.go`, `stage.go`), billing accuracy checker.
+- **Tests**: hot key with 500 concurrent requests billed exactly; settle twice = once; ledger sum =
+  balance after every e2e.
+- **Experiment**: **E7** first row (row lock).
+
+### Step 4.4 · Deploy basics — **Milestone A done**
+- **Owner decides**: gateway server size; when the GPU server is ready.
+- **Build**: `deploy/llm-gateway.service`, `deploy/backup.sh` (daily dump + WAL to local disk,
+  weekly restore test, D-40), `deploy/logrotate.conf` (request log 14 days), Cloudflare origin rules
+  (only Cloudflare ranges, Authenticated Origin Pulls), runtime file layout (blueprint §5.4).
+- **Serving side**: deploy vLLM on the 3 × 4090 and run `inference-serving/docs/tuning-plan.md`
+  T0–T3; recalibrate the mock (`go run ./cmd/calibrate`) with the 4090 numbers; set O-3.
+- **Exit**: the owner's own agents use `llm.<domain>` daily; restore test passed once.
+
+## 2. Milestone B — correct under concurrency
+
+### Step 5 · Billing v2 and v3 (phase 5)
+- **Build**: `billing/redislua.go` + `scripts/redis/reserve.lua`, `billing/lease.go`, `limiter/lease.go`.
+- **Tests**: the same contract tests as v1; Redis AOF restart test for v2; lease overspend bound.
+- **Experiment**: **E7** complete (row lock vs Redis Lua vs lease; hot key and 10,000 cold keys);
+  **E8** with local-first limits.
+- **Owner decides**: production billing and limiter strategy (O-21 closed).
+
+### Step 6 · Admin API, CLI, reconciliation (phase 6)
+- **Owner decides**: endpoint list (written before code), admin auth.
+- **Build**: `admin`, `cmd/gatewayctl`, audit log, `/me` endpoints, hourly rollups, reconciliation
+  report, banned-word list management.
+- **Tests**: every endpoint scripted; audit log complete; reconciliation finds an injected drift.
+
+### Step 8 · Journal and resilience (phase 8) — **Milestone B done**
+- **Owner decides**: O-7 (journal retention), store-down policies confirmed, kill switches.
+- **Build**: `journal` (record, writer, segment with gzip + AES-GCM, overflow), circuit breakers,
+  retry budget, graceful shutdown, kill switches.
+- **Tests (chaos)**: kill -9 under load (every acknowledged request in the journal); Redis down;
+  PostgreSQL down; one backend killed; journal disk full; slow clients.
+- **Experiments**: **E10** (failures confined), **E11** (cost of full recording).
+
+## 3. Milestone C — smart
+
+### Step 7 · Guard, fairness, content safety (phase 7) — **Milestone C done**
+- **Owner decides**: O-4 (observe vs enforce for the open run), thresholds, actions, banned-word
+  list, priority classes.
+- **Build**: `guard` (identity, signals, SimHash, banned words, score, stage), IP and subnet limits,
+  `router/fair.go` (deficit round robin), priority classes, abusive profiles in `loadgen`.
+- **Experiment**: **E9** (noisy neighbour: normal clients' TTFT p99 with and without fair queuing);
+  abuse detection > 95% caught, < 1% false positives.
+
+## 4. Milestone D — proven
+
+### Step 9 · Profiling and tuning (phase 9)
+- **Procedure**: blueprint §4.2 (stage timers → ablation ladder → USE → scaling curve → pprof →
+  hypothesis → owner decides → benchstat). Each change one entry in `docs/perf-log.md`.
+- **Build**: Grafana dashboards, alerts, full metric set.
+
+### Step 10 · Head-to-head with new-api (phase 10)
+- **Owner decides**: the comparison method, written before running (survey §4 failure modes).
+- **Build**: comparison harness; both at default production settings; configs and raw results kept.
+- **Experiment**: **E12**.
+
+### Step 11 · Real backends (phase 11)
+- **Build**: real vLLM channels and cloud channels, vision input, Responses API, zero-downtime restart.
+- **Experiments**: **E3–E6** repeated on the real GPUs; simulator vs reality gap reported.
+
+### Step 12 · Open run and scaling (phase 12) — **Milestone D done**
+- **Owner decides**: O-5 (date, window, success criteria), budget for the run, observe/enforce.
+- **Checklist**: architecture §10 preconditions; 8-hour soak at 70% passed; restore test passed.
+- **Run**: 8 hours of public traffic; then the report (scorecard §7).
+- **Then**: two gateway instances sharing PostgreSQL and Redis; repeat E7/E8 across instances.
+
+## 5. Decision calendar (when each open decision is needed)
+
+| Decision | Needed before | Recommendation |
+|---|---|---|
+| P1-5 error after the first byte | step 1.3 | SSE error event, then close |
+| Standard workloads | step 2 | short, long, mixed, agent sessions |
+| O-2 cloud providers and budgets | step 3.1 | to choose |
+| O-3 capacity thresholds | step 3.1 (provisional), step 4.4 (from 4090 runs) | prefill-token based |
+| Router defaults (split, pick, admission) | end of step 3.2 | from E3/E5/E6 |
+| Affinity margin | end of step 3.3 | from E4 |
+| Schema, key format, default limits | step 4.1 | in the step 4.1 brief |
+| O-21 state on the hot path | step 4.2 | per-request Redis baseline first, then leases |
+| Money unit, `max_tokens` cap, store-down policy | step 4.3 | integers; fail closed |
+| Gateway server size, GPU server date | step 4.4 | — |
+| Production billing / limiter strategy | end of step 5 | from E7/E8 |
+| Admin endpoint list | step 6 | in the step 6 brief |
+| O-7 journal retention | step 8 | 30 days on the server |
+| O-4 guard mode for the open run | step 7 | observe + act on very high scores |
+| Comparison method | step 10 | written first |
+| O-5 open-run date and success | step 12 | report with the scorecard numbers |
+| O-6 final names | any time | — |
+
+## 6. Work that runs alongside
+
+- **Serving side**: when the GPU server is ready, `inference-serving/docs/tuning-plan.md` T0–T6;
+  results feed O-3 and the mock's `4090-35b` profile.
+- **Docs**: after every step, `README.md` status, `modules.md` status, `code-map.md` (files created),
+  `scorecard.md` (measured values), `decisions.md`, `memo/projects-map.md`.
+- **Learning**: each step's brief lists the two or three ideas it needs (learning.md); the owner's
+  two-minute explanation closes the step.
