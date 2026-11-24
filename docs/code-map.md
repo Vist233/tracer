@@ -79,6 +79,18 @@ files next to the code they test. "Phase" = when the file is first written.
 
 ## Request-path stages
 
+### `internal/parse` (phase 1)
+
+| File | Encapsulates |
+|---|---|
+| `stage.go` | the parse stage: `ParseChat` → `rc.Req`; non-stream logprobs refused (D-44) |
+
+### `internal/observe` (phase 1)
+
+| File | Encapsulates |
+|---|---|
+| `observe.go` | the one place that turns a finished request into metrics and a request-log line |
+
 ### `internal/proxy` (phase 1; retry in 3)
 
 | File | Encapsulates |
@@ -87,7 +99,9 @@ files next to the code they test. "Phase" = when the file is first written.
 | `transport.go` | one `http.Transport` per upstream: dial 3 s, header timeout 15 s, 1,024 idle, 90 s idle (P1-8) |
 | `headers.go` | header hygiene: drop hop-by-hop and client auth, add upstream auth, `x-request-id` upstream |
 | `relay.go` | the relay loop: read event, write, flush; write deadline; idle and first-token timers; client gone |
-| `usage.go` | usage interception (forced upstream, hidden if not asked, P1-7); fallback token counting |
+| `usage.go` | usage from the upstream, or the estimate in the client's favour when absent (D-43) |
+| `nonstream.go` | buffered non-stream answers under the derived limit; keep-alive spaces after 30 s (D-44) |
+| `errors.go` | causes on the upstream context; mapping of connect, status and stream failures; sanitizing |
 | `retry.go` | retry before the first byte over `Route.Fallbacks`, retry budget (phase 3) |
 
 ### `internal/auth` (phase 4)

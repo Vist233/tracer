@@ -40,7 +40,8 @@ Reference:
 [learning.md](docs/learning.md) (what the owner learns per phase),
 [phases/](docs/phases/) (phase briefs: phase-0.md done, phase-1.md, step-1.6-proxy.md),
 [tools/mockllm](tools/mockllm/README.md) (mock upstream, calibration),
-[walkthroughs/](docs/walkthroughs/) (plain-language explanations per module: protocol.md),
+[walkthroughs/](docs/walkthroughs/) (plain-language explanations per module: protocol.md, proxy.md),
+[bugs.md](docs/bugs.md) (every defect and race found, cause, fix, guarding test),
 [wire-contract.md](docs/wire-contract.md) (every header in and out),
 [optimizations.md](docs/optimizations.md) (measured optimizations waiting for the owner),
 `bench/` (saved benchmark baselines per step).
@@ -50,7 +51,7 @@ fuzz targets, the ShareGPT corpus from `../datasets`, saved benchmarks).
 
 ## Status (2026-11-24)
 
-Design complete and documented; phase 0 done (mock upstream); phase 1 in progress: hops 1–2 built (server, jsonscan, protocol). Serving model
+Design complete and documented; phase 0 done (mock upstream); phase 1 built (2026-11-24): a working gateway (server, jsonscan, protocol, parse, proxy, telemetry, observe, cmd/gateway), `make e2e` against the mock binary. Serving model
 confirmed (Qwen3.6-35B-A3B, D-31); the GPU server is not ready, so development runs against the mock.
 
 Decided 2026-11-23: standard library + `pgx` + `go-redis` (D-32); agents use the REST admin API
@@ -65,6 +66,6 @@ O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
 **Resume here.** Work proceeds hop by hop along the data path (discuss → build → test → commit,
 one commit per step, D-41 for hop 1). Done: steps 1.1 (skeleton), 1.2 (`reqctx`, `pipeline`,
-`protocol/errors.go`), 1.5 (`server`, hop 1), 1.3 (`jsonscan` + `protocol`, hop 2, D-42). Next: step 1.6
-(plan: `docs/phases/step-1.6-proxy.md`, D-43, D-44): proxy, basic telemetry,
-`cmd/gateway` — the first runnable gateway. Corpus: 93,595 ShareGPT requests pass (`make corpus`). Interview notes grow in `docs/highlights.md` with every step.
+`protocol/errors.go`), 1.5 (`server`, hop 1), 1.3 (`jsonscan` + `protocol`, hop 2, D-42). Step 1.6 done
+(proxy, telemetry, `cmd/gateway`; results in `docs/phases/step-1.6-proxy.md` §11). Next: the owner's
+walk-through of phase 1, then step 2 (load generator, E1/E2). Interview notes grow in `docs/highlights.md` with every step.

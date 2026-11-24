@@ -37,14 +37,15 @@ fuzz:
 	$(GO) test -run '^$$' -fuzz '^FuzzSSE$$' -fuzztime $(FUZZTIME) ./internal/protocol
 
 ## full: the release / end-of-module check: everything above, all modules together
-full: test fuzz corpus
+full: test fuzz corpus e2e
 	scripts/bench.sh $(NAME)
 
 it:
 	@echo "make it: integration tests with PostgreSQL and Redis arrive in step 4.1"; exit 1
 
+## e2e: real gateway + mockllm binaries over TCP (ports 18100-18190)
 e2e:
-	@echo "make e2e: gateway + mockllm scenarios arrive in step 1.6"; exit 1
+	scripts/e2e.sh
 
 load:
 	@echo "make load: the load generator arrives in step 2"; exit 1

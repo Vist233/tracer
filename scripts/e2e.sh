@@ -1,0 +1,38 @@
+#!/bin/sh
+# End-to-end check (make e2e): the real gateway and mockllm binaries as separate processes over TCP.
+# Mock: one backend with the calibrated A100 engine profile. Ports 18100-18190 must be free.
+set -eu
+cd "$(dirname "$0")/.."
+work=bin/e2e
+mkdir -p "$work/logs"
+go build -o "$work/gateway" ./cmd/gateway
+(cd tools/mockllm && go build -o "../../$work/mockllm" ./cmd/mockllm)
+
+cat > "$work/gateway.json" <<JSON
+{
+  "listen": {"public": "127.0.0.1:18180", "admin": "127.0.0.1:18181", "ops": "127.0.0.1:18190"},
+  "timeouts": {"drain": "20s"},
+  "upstream": {"name": "mock", "base_url": "http://127.0.0.1:18101", "models": ["qwen3.6"], "max_idle_conns": 2048},
+  "limits": {"max_context_tokens": 200000},
+  "request_log": {"dir": "$work/logs", "queue_size": 8192, "keep_days": 14}
+}
+JSON
+
+"$work/mockllm" -port 18101 -admin-port 18100 -backends 1 -profile a100-35b >"$work/mock.log" 2>&1 &
+mock=$!
+"$work/gateway" -config "$work/gateway.json" >"$work/gateway.log" 2>&1 &
+gw=$!
+trap 'kill $gw $mock 2>/dev/null || true' EXIT
+
+for i in $(seq 1 100); do
+  if curl -fs http://127.0.0.1:18190/healthz >/dev/null && curl -fs http://127.0.0.1:18100/mock/stats >/dev/null; then break; fi
+  sleep 0.1
+done
+
+LLMGW_E2E_PUBLIC=127.0.0.1:18180 LLMGW_E2E_OPS=127.0.0.1:18190 LLMGW_E2E_MOCK_ADMIN=127.0.0.1:18100 \
+LLMGW_E2E_GATEWAY_PID=$gw \
+  go test -tags e2e -run E2E -v -count=1 -timeout 10m ./cmd/gateway
+
+# The drain test sent SIGTERM; the gateway must have exited cleanly.
+wait $gw
+echo "gateway exited with status $?"

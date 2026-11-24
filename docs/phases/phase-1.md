@@ -1,6 +1,6 @@
 # Phase 1 brief: pass-through proxy (modules M1 server, M2 protocol, M3 proxy, M15 basic telemetry)
 
-Status: **decisions in progress** (2026-11-23). Decided: P1-1 (OpenAI error format), P1-2 (timeouts,
+Status: **built** (2026-11-24): steps 1.1–1.6 done; walk-throughs pending. Was: decisions in progress (2026-11-23). Decided: P1-1 (OpenAI error format), P1-2 (timeouts,
 checked against other products in §7), P1-3 (provisional), P1-4, P1-6 (client id kept, gateway id is
 the internal and idempotency key), P1-7, P1-8. P1-5 decided 2026-11-24 (D-42: SSE error event, then close). Full module design first: module-design.md.
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/metrics"
 	"syscall"
 	"time"
 
@@ -95,6 +96,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	reg.GaugeFunc("llmgw_open_requests", "Requests in progress.", func() float64 { return float64(srv.OpenRequests()) })
 	reg.GaugeFunc("llmgw_body_bytes", "Request-body bytes held in memory (budget D-41).", func() float64 { return float64(srv.BodyBytes()) })
 	reg.GaugeFunc("llmgw_goroutines", "Goroutines.", func() float64 { return float64(runtime.NumGoroutine()) })
+	reg.GaugeFunc("llmgw_heap_objects_bytes", "Bytes of live heap objects (memory per stream = delta / streams).", heapBytes)
 
 	if err := srv.Start(); err != nil {
 		return err
@@ -104,4 +106,15 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	}
 	<-ctx.Done()
 	return srv.Shutdown()
+}
+
+// heapBytes reads live heap object bytes from runtime/metrics (no stop-the-world, unlike
+// runtime.ReadMemStats), so scraping it is cheap.
+func heapBytes() float64 {
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	metrics.Read(sample)
+	if sample[0].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return float64(sample[0].Value.Uint64())
 }

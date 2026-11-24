@@ -126,3 +126,22 @@ databases only where needed, batched), then byte work (each byte touched once).
   so this corpus does not test the 3.8 divisor; real traffic will.)
 - **Measured candidate, not applied** (optimizations are the owner's call): `ClassifyChunk` makes 5
   small allocations per event (closures); removing them would cut GC work on long streams.
+
+### 2.6 Hops 9–10: one cancellation tree, events forwarded as received (step 1.6, D-43, D-44)
+
+- **Problem**: the GPU must stop the moment nobody wants its tokens, every token must reach the client
+  as soon as it exists, and every request must leave exact facts behind (usage, timings), whatever way
+  it ends.
+- **Design**: five end causes (client gone, shutdown, total time, upstream silence, client not reading)
+  all cancel one context that the upstream request carries; one runtime timer per stream moves through
+  three phases (headers, first content, idle) with `Reset` per event, so no goroutine waits per
+  stream; events are forwarded as received with a flush each; the forced usage event is dropped; usage
+  missing from the upstream is estimated in the client's favour and marked; non-stream answers get
+  JSON-legal keep-alive spaces after 30 s; one recorder turns the finished request into metrics and a
+  log line, so they cannot disagree.
+- **Evidence**: added time to first byte p50 41 µs, p99 50 µs (budget 0.5 / 2 ms); 63 KB heap per open
+  stream (target 100 KB); 100% of client disconnects cancelled upstream (40/40 fake, 30/30 real mock
+  process); 2,000 streams open at once with half abandoned, nothing left afterwards; shutdown lets an
+  open stream finish, then exits 0. Defects found on the way, each now guarded by a test: a timer race,
+  a misclassified slow client, a timeout that would have killed long non-stream answers, a restart that
+  could overwrite a day of logs (docs/bugs.md).

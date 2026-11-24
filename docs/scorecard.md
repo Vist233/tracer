@@ -9,14 +9,14 @@ measured value when its phase ends. Project goal: strong measured data and a def
 Measured with the Go load generator (phase 2) against the mock upstream (phase 0) on the gateway
 server size chosen for deployment; the mock runs on another machine so it does not share CPU.
 
-| Metric | Target | How | Phase |
-|---|---|---|---|
-| Added latency (gateway vs direct to mock), p50 / p99 | < 0.5 ms / < 2 ms | same request through the gateway and directly; difference of TTFT | 1, re-measured at 9 |
-| Concurrent streaming connections per instance | ≥ 10,000 on 4 vCPU / 4 GB | open-loop ramp until p99 added latency doubles or memory runs out | 1, 9 |
-| Memory per open stream | < 100 KB | heap and RSS at N streams ÷ N | 1, 9 |
-| Non-streaming throughput with auth + limits + billing | several thousand to 10,000 req/s | closed loop, mock answers at once | 5, 9 |
-| No goroutine leak | 0 extra goroutines after 2,000 streams close or clients disconnect | `runtime.NumGoroutine` before and after | 1 |
-| Client disconnect cancels upstream | 100% | mock counts cancelled requests | 1 |
+| Metric | Target | How | Phase | First look (step 1.6, laptop, not yet the load generator) |
+|---|---|---|---|---|
+| Added latency (gateway vs direct to mock), p50 / p99 | < 0.5 ms / < 2 ms | same request through the gateway and directly; difference of TTFT | 1, re-measured at 9 | **41 µs / 50 µs** (sequential, instant upstream, `TestAddedLatency`) |
+| Concurrent streaming connections per instance | ≥ 10,000 on 4 vCPU / 4 GB | open-loop ramp until p99 added latency doubles or memory runs out | 1, 9 | 2,000 held at once in the leak test; the ramp is phase 2 (E2) |
+| Memory per open stream | < 100 KB | heap and RSS at N streams ÷ N | 1, 9 | **63 KB heap**, 4 goroutines (all net/http) at 500 streams (`make e2e`); RSS in phase 2 |
+| Non-streaming throughput with auth + limits + billing | several thousand to 10,000 req/s | closed loop, mock answers at once | 5, 9 | — |
+| No goroutine leak | 0 extra goroutines after 2,000 streams close or clients disconnect | `runtime.NumGoroutine` before and after | 1 | **pass**: 2,000 at once, half abandoned, back to baseline |
+| Client disconnect cancels upstream | 100% | mock counts cancelled requests | 1 | **100%** (40/40 fake upstream, 30/30 real mockllm) |
 
 ## 2. Billing under concurrency (the hot-account problem)
 

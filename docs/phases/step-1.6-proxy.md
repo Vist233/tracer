@@ -1,6 +1,6 @@
 # Step 1.6 plan: hops 9–10 (proxy), basic telemetry, the first gateway binary
 
-Status: planned 2026-11-24; decisions D-43 and D-44 recorded (§9 resolved). Builds on hops 1–2
+Status: **built 2026-11-24**; decisions D-43 and D-44; results in §11. Builds on hops 1–2
 (server, jsonscan, protocol). Wire contract (every header in and out): [../wire-contract.md](../wire-contract.md).
 
 ## 1. What this step must achieve
@@ -156,3 +156,20 @@ text (optional full-content recording is the journal's job, phase 8, off by defa
   CPU; saved to `bench/step-1.6.txt`; `make full` at the end (all modules together).
 - Telemetry: exposition golden file; concurrent observations under `-race`; the request log contains
   no message text; a full queue drops and counts instead of blocking.
+
+## 11. Results (2026-11-24)
+
+| Check | Result |
+|---|---|
+| proxy component tests (fake upstream) | 16 pass under `-race`, 3 runs |
+| whole gateway (`cmd/gateway` tests) | end to end, metrics, request log (no message text), models: pass |
+| client disconnects cancel upstream | 40/40 (fake), 30/30 (real mockllm process) |
+| 2,000 concurrent streams, half abandoned | peak 2,000 open; goroutines, body budget, open streams back to baseline |
+| added time to first byte vs direct | p50 41 µs, p99 50 µs (budget 0.5 / 2 ms) |
+| memory per open stream (`make e2e`, 500 streams) | 63 KB heap, 4 goroutines (all net/http) |
+| graceful shutdown (SIGTERM with an open stream) | stream finishes, new connections refused, exit 0 |
+| defects found | BUG-1, BUG-2, BUG-3, BUG-8 (docs/bugs.md) |
+
+Deployment note: a burst of thousands of new connections in the same instant overflows the OS accept
+queue (`kern.ipc.somaxconn` = 128 on macOS; `net.core.somaxconn` defaults to 4096 on current Linux).
+Check it on the server before load tests (phase 2) and the deployment (step 4.4).
