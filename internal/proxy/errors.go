@@ -1,0 +1,91 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"llmgateway/internal/protocol"
+)
+
+// Causes recorded on the upstream context when the gateway itself ends a request.
+var (
+	errHeaderTimeout = errors.New("upstream sent no response headers in time")
+	errFirstContent  = errors.New("upstream sent no content in time")
+	errIdle          = errors.New("upstream stream went silent")
+	errTotal         = errors.New("request exceeded its total time")
+	errClientWrite   = errors.New("client stopped reading")
+)
+
+// connectError maps a failure of the upstream call itself (before any response) to the error to
+// send; ok is false when the client left (nothing to send).
+func connectError(clientCtx, upCtx context.Context, err error, header, total time.Duration) (*protocol.Error, bool) {
+	if clientCtx.Err() != nil {
+		return nil, false
+	}
+	switch context.Cause(upCtx) {
+	case errHeaderTimeout:
+		return timeout("upstream sent no response within " + header.String()), true
+	case errTotal:
+		return timeout("request exceeded " + total.String()), true
+	}
+	// Dial errors, resets, refused connections: never echo the address or the error text.
+	return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream unreachable"}, true
+}
+
+// streamError maps a failure while reading the stream.
+func streamError(upCtx context.Context, idle, first, total time.Duration) *protocol.Error {
+	switch context.Cause(upCtx) {
+	case errFirstContent:
+		return timeout("upstream sent no content within " + first.String())
+	case errIdle:
+		return timeout("upstream stream silent for " + idle.String())
+	case errTotal:
+		return timeout("request exceeded " + total.String())
+	}
+	return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream closed the stream early"}
+}
+
+func timeout(msg string) *protocol.Error {
+	return &protocol.Error{Status: http.StatusGatewayTimeout, Code: protocol.CodeUpstreamTimeout, Message: msg}
+}
+
+// statusError maps a non-200 upstream answer. Client errors are passed through with the upstream's
+// message, sanitized, in our format; errors the client cannot fix become 502 (D-43).
+func statusError(status int, body []byte, up *Upstream) *protocol.Error {
+	msg := ""
+	if c, err := protocol.ClassifyChunk(body); err == nil && c.Err != nil {
+		msg = c.Err.Message
+	}
+	if msg == "" {
+		msg = http.StatusText(status)
+	}
+	msg = sanitize(msg, up)
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return &protocol.Error{Status: status, Code: protocol.CodeInvalidRequest, Message: msg}
+	case http.StatusNotFound:
+		return &protocol.Error{Status: status, Code: protocol.CodeModelNotFound, Message: msg}
+	case http.StatusRequestEntityTooLarge:
+		return &protocol.Error{Status: status, Code: protocol.CodeRequestTooLarge, Message: msg}
+	case http.StatusTooManyRequests:
+		return &protocol.Error{Status: status, Code: protocol.CodeRateLimited, Message: msg, RetryAfter: 1}
+	}
+	// 401/403 mean our upstream credentials are wrong; 5xx is the upstream's fault.
+	return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream error (" + http.StatusText(status) + ")"}
+}
+
+// sanitize removes the upstream's address and key from a message and bounds its length.
+func sanitize(msg string, up *Upstream) string {
+	for _, secret := range []string{up.APIKey, up.BaseURL, up.host} {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[upstream]")
+		}
+	}
+	if len(msg) > 500 {
+		msg = msg[:500] + "…"
+	}
+	return msg
+}

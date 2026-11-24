@@ -24,6 +24,7 @@ const (
 	CodeUpstream            = "upstream_error"
 	CodeOverloaded          = "overloaded"
 	CodeUpstreamTimeout     = "upstream_timeout"
+	CodeClientTimeout       = "client_timeout" // recorded only: the client stopped reading mid-stream
 )
 
 // Error is a request-ending error in the OpenAI format. A stage returns *Error to end a request

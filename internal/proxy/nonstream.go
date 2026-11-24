@@ -1,0 +1,138 @@
+package proxy
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"llmgateway/internal/protocol"
+	"llmgateway/internal/reqctx"
+)
+
+// nonStream handles a request without stream: wait for the whole answer (bounded), read its usage,
+// write it once. If the answer takes longer than KeepAliveAfter, spaces keep the connection alive
+// (D-44).
+func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext,
+	req *http.Request, bodyLen int, total time.Duration) error {
+
+	ka := &keepAlive{w: w, rcw: http.NewResponseController(w), every: s.T.KeepAliveEvery, write: s.T.ClientWrite}
+	ka.mu.Lock() // fire() takes the lock, so it cannot run before timer is assigned
+	ka.timer = time.AfterFunc(s.T.KeepAliveAfter, ka.fire)
+	ka.mu.Unlock()
+	resp, err := s.Up.client.Do(req)
+	started, spaces := ka.stop() // after this, only this goroutine writes
+	rc.Outcome.KeepAlive = started
+	if started {
+		s.M.KeepAlive.Inc()
+		s.M.KeepAliveSpaces.Add(uint64(spaces))
+	}
+
+	fail := func(pe *protocol.Error) error {
+		if started { // status 200 is already out: report inside the body
+			s.M.LateErrors.Inc()
+			_, _ = w.Write(pe.JSON())
+		}
+		return pe
+	}
+
+	if err != nil {
+		pe, ok := connectError(ctx, upCtx, err, s.T.UpstreamHeader, total)
+		if !ok {
+			return ctx.Err()
+		}
+		return fail(pe)
+	}
+	defer resp.Body.Close()
+	rc.Marks.Set(reqctx.UpFirst, s.Clock.Now())
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return fail(statusError(resp.StatusCode, b, s.Up))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, s.MaxResponseBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fail(streamError(upCtx, s.T.IdleGap, s.T.FirstContent, total))
+	}
+	if int64(len(data)) > s.MaxResponseBytes {
+		return fail(&protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream,
+			Message: "upstream response exceeds " + strconv.FormatInt(s.MaxResponseBytes, 10) + " bytes"})
+	}
+	now := s.Clock.Now()
+	rc.Marks.Set(reqctx.UpLast, now)
+
+	chunk, cerr := protocol.ClassifyChunk(data)
+	if cerr == nil {
+		rc.Outcome.FinishReason = chunk.FinishReason
+		if chunk.HasUsage {
+			recordUsage(rc, chunk.Usage)
+		}
+		if chunk.HasContent {
+			rc.Marks.Set(reqctx.UpContent, now)
+		}
+	}
+	estimateUsage(rc, bodyLen, 0, s.SettleBytesPerToken)
+
+	if !started {
+		h := w.Header()
+		h.Set("Content-Type", "application/json")
+		h.Set("Content-Length", strconv.Itoa(len(data)))
+		w.WriteHeader(http.StatusOK)
+	}
+	rcw := http.NewResponseController(w)
+	_ = rcw.SetWriteDeadline(time.Now().Add(s.T.ClientWrite))
+	if _, err := w.Write(data); err != nil {
+		return &protocol.Error{Status: http.StatusRequestTimeout, Code: protocol.CodeClientTimeout, Message: "client stopped reading"}
+	}
+	now = s.Clock.Now()
+	rc.Marks.Set(reqctx.ClFirst, now)
+	rc.Marks.Set(reqctx.ClContent, now)
+	rc.Marks.Set(reqctx.ClLast, now)
+	rc.ReleaseBody()
+	return nil
+}
+
+// keepAlive sends status 200 and then one space every interval while a non-stream answer is
+// pending. It runs on the runtime timer (no goroutine of its own); a mutex makes stop() a barrier
+// after which the handler goroutine is the only writer.
+type keepAlive struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	w       http.ResponseWriter
+	rcw     *http.ResponseController
+	every   time.Duration
+	write   time.Duration
+	stopped bool
+	started bool
+	spaces  int
+}
+
+func (k *keepAlive) fire() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.stopped {
+		return
+	}
+	if !k.started {
+		k.w.Header().Set("Content-Type", "application/json")
+		k.w.WriteHeader(http.StatusOK)
+		k.started = true
+	}
+	_ = k.rcw.SetWriteDeadline(time.Now().Add(k.write))
+	if _, err := k.w.Write([]byte(" ")); err == nil && k.rcw.Flush() == nil {
+		k.spaces++
+	}
+	k.timer.Reset(k.every)
+}
+
+func (k *keepAlive) stop() (started bool, spaces int) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.stopped = true
+	k.timer.Stop()
+	return k.started, k.spaces
+}
