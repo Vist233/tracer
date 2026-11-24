@@ -24,7 +24,7 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	if cfg.Upstream.APIKeyEnv != "" {
 		cfg.Upstream.APIKey = getenv(cfg.Upstream.APIKeyEnv)
 	}
-	cfg.derive()
+	cfg.Derive()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -44,7 +44,8 @@ func Decode(b []byte, cfg *Config) error {
 	return nil
 }
 
-func (c *Config) derive() {
+// Derive fills values computed from others when they are zero (idempotent).
+func (c *Config) Derive() {
 	if c.Limits.MaxBodyBytes == 0 {
 		c.Limits.MaxBodyBytes = c.Limits.MaxContextTokens * BytesPerTokenBound
 	}

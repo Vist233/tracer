@@ -72,14 +72,13 @@ func (l *RequestLog) run() {
 		tick = time.NewTicker(time.Second)
 	)
 	defer tick.Stop()
+	// closeFile only closes: today's file stays plain so a restart on the same day keeps appending
+	// to it. Finished days are compressed by compressOld (at the first line of each new day).
 	closeFile := func() {
 		if f != nil {
 			bw.Flush()
 			f.Close()
-			name := f.Name()
 			f = nil
-			l.gzipWait.Add(1)
-			go func() { defer l.gzipWait.Done(); gzipFile(name) }()
 		}
 	}
 	defer closeFile()
@@ -107,6 +106,7 @@ func (l *RequestLog) run() {
 				}
 				bw = bufio.NewWriterSize(f, 64<<10)
 				l.prune()
+				l.compressOld(day)
 			}
 			bw.Write(line)
 			bw.WriteByte('\n')
@@ -139,14 +139,33 @@ func (l *RequestLog) prune() {
 	}
 }
 
-// gzipFile compresses a finished day file and removes the original.
+// compressOld gzips every plain day file older than today in the background (finished days, and
+// files left behind by a restart or a crash).
+func (l *RequestLog) compressOld(today string) {
+	entries, _ := os.ReadDir(l.dir)
+	for _, e := range entries {
+		n := e.Name()
+		if !strings.HasPrefix(n, "requests-") || !strings.HasSuffix(n, ".jsonl") {
+			continue
+		}
+		if strings.TrimSuffix(strings.TrimPrefix(n, "requests-"), ".jsonl") >= today {
+			continue
+		}
+		name := filepath.Join(l.dir, n)
+		l.gzipWait.Add(1)
+		go func() { defer l.gzipWait.Done(); gzipFile(name) }()
+	}
+}
+
+// gzipFile compresses a finished day file and removes the original. If the .gz already exists it
+// appends a new gzip member (gzip readers read concatenated members), so nothing is overwritten.
 func gzipFile(name string) {
 	in, err := os.Open(name)
 	if err != nil {
 		return
 	}
 	defer in.Close()
-	out, err := os.OpenFile(name+".gz", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
+	out, err := os.OpenFile(name+".gz", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		return
 	}

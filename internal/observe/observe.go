@@ -1,0 +1,179 @@
+// Package observe turns a finished RequestContext into numbers: metrics and one request-log line
+// (hop 12, basic form). It is the single place that decides what is recorded about a request, so
+// metrics, the log and (later) the journal never disagree.
+//
+// Hides: metric names and labels, derived durations, the log line format.
+// Invariants: no message text is ever recorded (D-43); label values come from small fixed sets
+// (status class, error code, token kind), never from keys or models typed by clients.
+package observe
+
+import (
+	"encoding/json"
+	"strconv"
+	"time"
+
+	"llmgateway/internal/clock"
+	"llmgateway/internal/reqctx"
+	"llmgateway/internal/telemetry"
+)
+
+// Recorder records finished requests.
+type Recorder struct {
+	clock      clock.Clock
+	log        *telemetry.RequestLog
+	stageNames []string
+
+	requests telemetry.CounterVec
+	tokens   telemetry.CounterVec
+	ttft     *telemetry.Histogram
+	ttfb     *telemetry.Histogram
+	tpot     *telemetry.Histogram
+	overhead *telemetry.Histogram
+	duration *telemetry.Histogram
+	stages   []*telemetry.Histogram
+}
+
+// New registers the request metrics. stageNames are the pipeline's stages in order.
+func New(reg *telemetry.Registry, log *telemetry.RequestLog, c clock.Clock, stageNames []string) *Recorder {
+	r := &Recorder{
+		clock: c, log: log, stageNames: stageNames,
+		requests: reg.CounterVec("llmgw_requests_total", "Finished requests by status class and error code.", "class", "code"),
+		tokens:   reg.CounterVec("llmgw_tokens_total", "Tokens by kind and source (upstream = exact, estimated = no usage reported).", "kind", "source"),
+		ttft:     reg.Histogram("llmgw_ttft_seconds", "Client-view time to first content (promise: 2 s).", telemetry.BucketsTTFT),
+		ttfb:     reg.Histogram("llmgw_ttfb_seconds", "Time to the first byte sent to the client.", telemetry.BucketsTTFT),
+		tpot:     reg.Histogram("llmgw_tpot_seconds", "Mean time per output token after the first (promise: 33 ms).", telemetry.BucketsTPOT),
+		overhead: reg.Histogram("llmgw_overhead_seconds", "Gateway's own time: body read to upstream connection, plus upstream first byte to client first byte.", telemetry.BucketsOverhead),
+		duration: reg.Histogram("llmgw_request_duration_seconds", "Whole request, headers received to last byte.", telemetry.BucketsDuration),
+	}
+	stage := reg.HistogramVec("llmgw_stage_seconds", "Time spent in each pipeline stage.", telemetry.BucketsOverhead, "stage")
+	for _, n := range stageNames {
+		r.stages = append(r.stages, stage.With(n))
+	}
+	return r
+}
+
+// Done records one finished request. It runs after the response is complete, so its cost is never
+// on the client's critical path.
+func (r *Recorder) Done(rc *reqctx.RequestContext) {
+	rc.Marks.Set(reqctx.Done, r.clock.Now())
+	o := rc.Outcome
+	code := o.ErrorCode
+	if code == "" {
+		code = "ok"
+	}
+	r.requests.With(statusClass(o.Status), code).Inc()
+
+	if o.UsageSource != "" {
+		u := o.Usage
+		r.tokens.With("prompt", o.UsageSource).Add(uint64(max(u.PromptTokens, 0)))
+		r.tokens.With("completion", o.UsageSource).Add(uint64(max(u.CompletionTokens, 0)))
+		r.tokens.With("cached", o.UsageSource).Add(uint64(max(u.CachedTokens, 0)))
+	}
+
+	m := &rc.Marks
+	if d, ok := m.TTFT(); ok {
+		r.ttft.Observe(d)
+	}
+	if d, ok := m.TTFB(); ok {
+		r.ttfb.Observe(d)
+	}
+	if d, ok := m.TPOT(int(o.Usage.CompletionTokens)); ok {
+		r.tpot.Observe(d)
+	}
+	if d, ok := overhead(m); ok {
+		r.overhead.Observe(d)
+	}
+	if d, ok := m.Between(reqctx.Recv, reqctx.ClLast); ok {
+		r.duration.Observe(d)
+	}
+	for i, h := range r.stages {
+		if rc.StageTime[i] > 0 {
+			h.Observe(rc.StageTime[i])
+		}
+	}
+	if r.log != nil {
+		r.log.Write(r.line(rc))
+	}
+}
+
+// overhead is the gateway's own time on the way in (body read → upstream connection ready) and on
+// the way out (upstream first byte → client first byte). It includes dialing a new connection.
+func overhead(m *reqctx.Marks) (time.Duration, bool) {
+	in, ok1 := m.Between(reqctx.BodyRead, reqctx.UpConn)
+	out, ok2 := m.Between(reqctx.UpFirst, reqctx.ClFirst)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return in + out, true
+}
+
+func statusClass(s int) string {
+	if s == 0 {
+		return "none" // the client left before any response
+	}
+	return strconv.Itoa(s/100) + "xx"
+}
+
+// logLine is the request log record. Field names are a contract with whatever reads the log.
+type logLine struct {
+	Time         string             `json:"time"`
+	ID           string             `json:"id"`
+	ClientID     string             `json:"client_id,omitempty"`
+	ClientIP     string             `json:"client_ip"`
+	Model        string             `json:"model,omitempty"`
+	Stream       bool               `json:"stream"`
+	Status       int                `json:"status"`
+	ErrorCode    string             `json:"error_code,omitempty"`
+	EndedIn      string             `json:"ended_in,omitempty"`
+	Upstream     string             `json:"upstream,omitempty"`
+	Prompt       int64              `json:"prompt_tokens"`
+	Completion   int64              `json:"completion_tokens"`
+	Cached       int64              `json:"cached_tokens"`
+	UsageSource  string             `json:"usage_source,omitempty"`
+	FinishReason string             `json:"finish_reason,omitempty"`
+	Events       int                `json:"events"`
+	KeepAlive    bool               `json:"keep_alive,omitempty"`
+	BytesIn      int                `json:"bytes_in"`
+	BytesOut     int64              `json:"bytes_out"`
+	MS           map[string]float64 `json:"ms"`
+}
+
+func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
+	o := rc.Outcome
+	l := logLine{
+		Time: rc.Marks.Start.UTC().Format(time.RFC3339Nano), ID: rc.ID, ClientID: rc.ClientID,
+		Status: o.Status, ErrorCode: o.ErrorCode, EndedIn: o.Stage, Upstream: rc.Upstream,
+		Prompt: o.Usage.PromptTokens, Completion: o.Usage.CompletionTokens, Cached: o.Usage.CachedTokens,
+		UsageSource: o.UsageSource, FinishReason: o.FinishReason, Events: o.Events, KeepAlive: o.KeepAlive,
+		BytesOut: rc.Response.Bytes, MS: map[string]float64{},
+	}
+	if rc.ClientIP.IsValid() {
+		l.ClientIP = rc.ClientIP.String() // full address, kept 14 days (D-43)
+	}
+	if rc.Req != nil {
+		l.Model, l.Stream, l.BytesIn = rc.Req.Model, rc.Req.Stream, len(rc.Req.Body)
+	}
+	ms := func(name string, d time.Duration, ok bool) {
+		if ok {
+			l.MS[name] = float64(d.Microseconds()) / 1000
+		}
+	}
+	m := &rc.Marks
+	d, ok := m.TTFT()
+	ms("ttft", d, ok)
+	d, ok = m.TTFB()
+	ms("ttfb", d, ok)
+	d, ok = m.TPOT(int(o.Usage.CompletionTokens))
+	ms("tpot", d, ok)
+	d, ok = overhead(m)
+	ms("overhead", d, ok)
+	d, ok = m.Between(reqctx.Recv, reqctx.Done)
+	ms("total", d, ok)
+	for i, n := range r.stageNames {
+		if rc.StageTime[i] > 0 {
+			l.MS["stage_"+n] = float64(rc.StageTime[i].Microseconds()) / 1000
+		}
+	}
+	b, _ := json.Marshal(l)
+	return b
+}
