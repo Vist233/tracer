@@ -1,0 +1,94 @@
+// Package reqctx defines the one record a request carries through the gateway: ids, timestamps,
+// and the facts each stage adds. Stages communicate only through it, so they never import each
+// other (module-design.md §2–3).
+//
+// Invariants:
+//   - a RequestContext is owned by its request's goroutine and never shared, so it has no locks;
+//   - every finalizer registered with OnFinish runs exactly once, in reverse order of
+//     registration, however the request ends (error, panic, client gone);
+//   - metrics, the request log, the journal and the ledger are all built from this record,
+//     so no fact is computed twice.
+//
+// Fact types for later stages (principal, estimate, limits, credit, route) are added with the
+// step that introduces each stage.
+package reqctx
+
+import (
+	"net/netip"
+	"time"
+)
+
+// MaxStages bounds the pipeline length so stage timings fit in a fixed array (no allocation).
+const MaxStages = 12
+
+// RequestContext is everything known about one request.
+type RequestContext struct {
+	ID       string     // gateway-generated, time-ordered 128-bit hex: trace, idempotency and ledger key
+	ClientID string     // the client's x-request-id, echoed as x-client-request-id
+	ClientIP netip.Addr // CF-Connecting-IP when the peer is a trusted proxy, else the peer
+	Variant  string     // experiment variant id (design.md P7)
+
+	Marks     Marks
+	StageTime [MaxStages]time.Duration
+
+	Body     []byte   // the request body as received; released at the upstream's first byte
+	Response Response // what has been sent to the client so far
+	Outcome  Outcome  // how the request ended
+
+	finalizers []func(*RequestContext)
+	finished   bool
+}
+
+// Response tracks bytes already sent: once Status is set, an error can no longer change it.
+type Response struct {
+	Status int
+	Bytes  int64
+}
+
+// Started reports whether the response status line has been sent.
+func (r Response) Started() bool { return r.Status != 0 }
+
+// Outcome is how the request ended.
+type Outcome struct {
+	Status     int    // final HTTP status (0 if the client left before any response)
+	ErrorCode  string // protocol error code, empty on success
+	ErrorClass string // coarse class for metrics: client_gone, upstream, internal, rejected
+	Stage      string // the stage that ended the request, empty if the pipeline completed
+}
+
+// New returns a record whose marks are measured from start.
+func New(id string, start time.Time) *RequestContext {
+	rc := &RequestContext{ID: id}
+	rc.Marks.Start = start
+	return rc
+}
+
+// OnFinish registers f to run when the request ends. Stages call it right after they take a
+// resource, so the give-back is registered before anything can fail.
+func (rc *RequestContext) OnFinish(f func(*RequestContext)) {
+	rc.finalizers = append(rc.finalizers, f)
+}
+
+// Finish runs the finalizers in reverse order, once. A panicking finalizer does not stop the
+// others; the first panic is re-raised after all have run, so it is still reported.
+func (rc *RequestContext) Finish() {
+	if rc.finished {
+		return
+	}
+	rc.finished = true
+	var first any
+	for i := len(rc.finalizers) - 1; i >= 0; i-- {
+		func() {
+			defer func() {
+				if p := recover(); p != nil && first == nil {
+					first = p
+				}
+			}()
+			rc.finalizers[i](rc)
+		}()
+	}
+	rc.finalizers = nil
+	if first != nil {
+		panic(first)
+	}
+}

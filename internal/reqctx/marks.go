@@ -1,0 +1,80 @@
+package reqctx
+
+import "time"
+
+// Mark names a moment in a request's life (controls.md §8).
+type Mark uint8
+
+const (
+	Recv     Mark = iota // request headers read
+	BodyRead             // body fully read
+	Parsed               // body parsed and validated
+	Authed               // key checked
+	Limited              // limits and reservation done
+	Routed               // decision made
+	Admitted             // left the admission queue
+	UpConn               // upstream connection ready
+	UpFirst              // first byte from upstream
+	ClFirst              // first byte flushed to client
+	UpLast               // last byte from upstream
+	ClLast               // last byte to client
+	Done                 // settled and recorded
+	NumMarks
+)
+
+var markNames = [NumMarks]string{"recv", "body_read", "parsed", "authed", "limited", "routed",
+	"admitted", "up_conn", "up_first", "cl_first", "up_last", "cl_last", "done"}
+
+func (m Mark) String() string {
+	if m < NumMarks {
+		return markNames[m]
+	}
+	return "unknown"
+}
+
+// Marks holds monotonic offsets from Start. An offset of zero means "not reached" (Start itself is
+// Recv, which is set to one nanosecond at the least so it is distinguishable).
+type Marks struct {
+	Start time.Time
+	at    [NumMarks]time.Duration
+}
+
+// Set records m at now. now must come from the same monotonic clock as Start.
+func (m *Marks) Set(k Mark, now time.Time) {
+	d := now.Sub(m.Start)
+	if d <= 0 {
+		d = 1
+	}
+	m.at[k] = d
+}
+
+// Get returns the offset of k and whether it was reached.
+func (m *Marks) Get(k Mark) (time.Duration, bool) {
+	d := m.at[k]
+	return d, d != 0
+}
+
+// Between returns to − from when both were reached.
+func (m *Marks) Between(from, to Mark) (time.Duration, bool) {
+	a, ok1 := m.Get(from)
+	b, ok2 := m.Get(to)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	return b - a, true
+}
+
+// TTFT is the client-view time to first token: ClFirst − Recv.
+func (m *Marks) TTFT() (time.Duration, bool) { return m.Between(Recv, ClFirst) }
+
+// QueueWait is time spent in the admission queue: Admitted − Routed.
+func (m *Marks) QueueWait() (time.Duration, bool) { return m.Between(Routed, Admitted) }
+
+// TPOT is the mean time per output token after the first: (ClLast − ClFirst) / (n − 1).
+func (m *Marks) TPOT(outputTokens int) (time.Duration, bool) {
+	d, ok := m.Between(ClFirst, ClLast)
+	if !ok || outputTokens < 2 {
+		return 0, false
+	}
+	return d / time.Duration(outputTokens-1), true
+}
