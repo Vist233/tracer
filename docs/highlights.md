@@ -61,6 +61,8 @@ databases only where needed, batched), then byte work (each byte touched once).
 - **Problem**: the body must be held in memory (it is parsed and forwarded as received). The size
   limit is 8 MB per request; 10,000 open requests × 8 MB = 80 GB in the worst case, which only an
   attacker would produce, but a single attacker is enough.
+- **Deployment**: code default sized for a 1M context (8 MB); our deployment config uses the
+  200K context of the self-hosted model (1.6 MB).
 - **Facts**: 200K tokens of text ≈ 0.8–1 MB of JSON (about 4 bytes per token, more when non-ASCII
   text is escaped); a typical agent request is 50–400 KB; a chat request is a few KB. The 8 MB
   limit leaves room for images later.
@@ -69,8 +71,19 @@ databases only where needed, batched), then byte work (each byte touched once).
   (256 MB). Over either cap → 503 `overloaded`. A body is released as soon as the upstream sends its
   first byte (until then it is kept so a failed attempt can be retried elsewhere), so the budget
   covers only requests not yet answered.
+- **Why release at the first byte** (Little's law: memory held = arrival rate × bytes per request ×
+  holding time): the body is needed only until the upstream has accepted the request, and until the
+  first byte a failed attempt may be retried elsewhere. After the first byte no retry is possible, so
+  holding the body for the rest of the stream (tens of seconds to minutes) buys nothing. At 100
+  requests/s of 200 KB, holding for a 60 s stream costs 100 × 200 KB × 60 s = 1.2 GB; holding until a
+  0.5 s first byte costs 10 MB: the same traffic with about 100× less memory.
+- **Why a global budget, not just a per-request limit**: the per-request limit bounds one request;
+  only a shared counter bounds the sum, which is what decides whether the process survives.
 - **Why**: normal traffic never touches the caps; abnormal traffic gets a clean 503 instead of an
   out-of-memory crash that would drop every stream.
+- **Known follow-up (phase 8)**: the journal records every request in full, so at the first byte the
+  body is handed to the journal's bounded queue instead of being dropped; the journal's own budget
+  and spill rules then own that memory.
 
 ### 2.4 Hop 1: graceful shutdown that never cuts a stream it could finish (step 1.5)
 
