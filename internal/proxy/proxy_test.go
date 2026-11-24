@@ -567,3 +567,72 @@ func TestConnectionsAreReused(t *testing.T) {
 		t.Fatalf("new %d reused %d", h.stage.M.ConnNew.Value(), h.stage.M.ConnReused.Value())
 	}
 }
+
+// TestKeepAliveRaceStress: the answer arrives at about the same moment the keep-alive timer fires,
+// over and over with random timing. Every response must be one valid JSON document (spaces, then
+// exactly one body), never two writers interleaved, never a race report.
+func TestKeepAliveRaceStress(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(time.Duration(rand.IntN(4000)) * time.Microsecond)
+		io.WriteString(w, nonStream)
+	}, func(s *Stage) { s.T.KeepAliveAfter = 2 * time.Millisecond; s.T.KeepAliveEvery = time.Millisecond })
+	for i := 0; i < 300; i++ {
+		resp := h.post(plainReq)
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		h.result()
+		if resp.StatusCode != 200 || strings.TrimLeft(string(b), " ") != nonStream {
+			t.Fatalf("round %d: status %d body %q", i, resp.StatusCode, b)
+		}
+	}
+	t.Logf("keep-alive used in %d of 300 rounds", h.stage.M.KeepAlive.Value())
+}
+
+// TestPhaseTimerRaceStress: events arrive with gaps right around the idle limit, so the timer
+// firing and an event arriving race constantly. Each stream must end either complete or with one
+// error event, and the upstream must always be released.
+func TestPhaseTimerRaceStress(t *testing.T) {
+	var active atomic.Int64
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		active.Add(1)
+		defer active.Add(-1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := 0; i < 4; i++ {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(time.Duration(3000+rand.IntN(2500)) * time.Microsecond): // 3–5.5 ms around the 5 ms limit
+			}
+			fmt.Fprintf(w, "data: %s\n\n", evContent("x"))
+			w.(http.Flusher).Flush()
+		}
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+	}, func(s *Stage) { s.T.IdleGap = 5 * time.Millisecond; s.T.FirstContent = 5 * time.Millisecond })
+	completed, timedOut := 0, 0
+	for i := 0; i < 200; i++ {
+		events := readEvents(t, h.post(streamReq))
+		rc := h.result()
+		switch {
+		case len(events) > 0 && events[len(events)-1] == "[DONE]":
+			completed++
+		case rc.Outcome.ErrorCode == "upstream_timeout":
+			timedOut++
+			if len(events) > 0 && lastEventError(t, events) != "upstream_timeout" {
+				t.Fatalf("round %d: timed out without one error event: %q", i, events)
+			}
+		default:
+			t.Fatalf("round %d: neither complete nor timed out: %+v %q", i, rc.Outcome, events)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for active.Load() != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if active.Load() != 0 {
+		t.Fatalf("%d upstream handlers still running", active.Load())
+	}
+	if completed == 0 || timedOut == 0 {
+		t.Fatalf("both outcomes must occur to exercise the race: completed %d, timed out %d", completed, timedOut)
+	}
+	t.Logf("completed %d, timed out %d", completed, timedOut)
+}

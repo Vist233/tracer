@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: test fmt-check vet unit bench corpus fuzz full it e2e load
+.PHONY: test fmt-check vet unit race bench corpus fuzz full it e2e load
 
 ## test: formatting, vet, and every unit/contract/component test with the race detector
 test: fmt-check vet unit
@@ -17,6 +17,12 @@ vet:
 unit:
 	$(GO) test -race ./...
 	cd tools/mockllm && $(GO) test -race ./...
+
+## race: the concurrency-heavy packages again and again under the race detector, on 1, 4 and 8
+## CPUs (different thread counts reshuffle scheduling and expose timing-dependent races)
+RACECOUNT ?= 5
+race:
+	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./cmd/gateway
 
 ## bench: every microbenchmark, saved as bench/$(NAME).txt (default: latest) for later comparison
 NAME ?= latest
@@ -37,7 +43,7 @@ fuzz:
 	$(GO) test -run '^$$' -fuzz '^FuzzSSE$$' -fuzztime $(FUZZTIME) ./internal/protocol
 
 ## full: the release / end-of-module check: everything above, all modules together
-full: test fuzz corpus e2e
+full: test race fuzz corpus e2e
 	scripts/bench.sh $(NAME)
 
 it:

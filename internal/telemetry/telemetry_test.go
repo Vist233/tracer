@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -206,5 +207,74 @@ func BenchmarkCounterInc(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		c.Inc()
+	}
+}
+
+// TestRequestLogWriteAfterClose: requests still finishing while the gateway shuts down (after the
+// drain deadline) may write a line after Close. That must be dropped, never panic.
+func TestRequestLogWriteAfterClose(t *testing.T) {
+	for round := 0; round < 50; round++ {
+		l, err := NewRequestLog("", 64, 14, time.Now, NewRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for g := 0; g < 8; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 200; i++ {
+					l.Write([]byte(`{"x":1}`))
+				}
+			}()
+		}
+		l.Close()
+		wg.Wait()
+	}
+}
+
+// TestConcurrentLabelCreation: new label sets are created by many goroutines at once while the
+// registry is being exposed; every increment must be counted exactly once, in exactly one series.
+func TestConcurrentLabelCreation(t *testing.T) {
+	r := NewRegistry()
+	v := r.CounterVec("c", "x", "code")
+	h := r.HistogramVec("h", "x", BucketsGap, "stage")
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				var b bytes.Buffer
+				r.WriteText(&b)
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 2000; i++ {
+				code := "c" + strconv.Itoa(i%50) // 50 label sets, created concurrently
+				v.With(code).Inc()
+				h.With(code).Observe(time.Millisecond)
+			}
+		}()
+	}
+	wg.Wait()
+	close(stop)
+	var total uint64
+	for i := 0; i < 50; i++ {
+		total += v.With("c" + strconv.Itoa(i)).Value()
+	}
+	if total != 16*2000 {
+		t.Fatalf("counted %d, want %d", total, 16*2000)
+	}
+	var b bytes.Buffer
+	r.WriteText(&b)
+	if n := strings.Count(b.String(), "\nc{code="); n != 50 {
+		t.Fatalf("%d series exposed, want 50 (a duplicate series would mean a lost race)", n)
 	}
 }

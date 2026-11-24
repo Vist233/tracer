@@ -220,6 +220,12 @@ func TestTwoThousandStreamsNoLeaks(t *testing.T) {
 	if testing.Short() {
 		t.Skip("load test")
 	}
+	if runtime.GOMAXPROCS(0) < 2 {
+		// One CPU under the race detector accepts fewer than 2,000 connects/s, so macOS's
+		// 128-entry accept queue overflows and the OS resets connections: a capacity limit of the
+		// test machine, not a gateway defect. The other concurrency tests still run on one CPU.
+		t.Skip("capacity test: needs at least 2 CPUs")
+	}
 	up := fakeUpstream(t, 80*time.Millisecond, 25) // ~2 s streams
 	g := start(t, up.URL, func(c *config.Config) { c.Upstream.MaxIdleConns = 4096 })
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 4096, MaxConnsPerHost: 0}}
@@ -356,4 +362,86 @@ func TestAddedLatency(t *testing.T) {
 	t.Logf("time to first event, direct: p50 %v p99 %v", p(direct, 0.5), p(direct, 0.99))
 	t.Logf("time to first event, gateway: p50 %v p99 %v", p(via, 0.5), p(via, 0.99))
 	t.Logf("added: p50 %v p99 %v (budget P1-3: 0.5 ms / 2 ms)", p(via, 0.5)-p(direct, 0.5), p(via, 0.99)-p(direct, 0.99))
+}
+
+// TestShutdownUnderLoad: 300 long streams are open when the gateway is stopped with a drain
+// deadline far shorter than the streams. Shutdown must cut them (cancelling every upstream), return
+// without panicking (requests finishing after the request log closed: BUG-9), and leave nothing
+// running.
+func TestShutdownUnderLoad(t *testing.T) {
+	if testing.Short() {
+		t.Skip("load test")
+	}
+	var active atomic.Int64
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		active.Add(1)
+		defer active.Add(-1)
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for {
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", `{"choices":[{"delta":{"content":"tok"}}]}`); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}))
+	defer up.Close()
+	g := start(t, up.URL, func(c *config.Config) {
+		c.Timeouts.Drain = config.D(300 * time.Millisecond)
+		c.Upstream.MaxIdleConns = 1024
+	})
+	runtime.GC()
+	base := runtime.NumGoroutine()
+
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 512}}
+	var wg sync.WaitGroup
+	var cut atomic.Int64
+	for i := 0; i < 300; i++ {
+		time.Sleep(500 * time.Microsecond)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := client.Post("http://"+g.public+"/v1/chat/completions", "application/json", strings.NewReader(streamBody()))
+			if err != nil {
+				return
+			}
+			io.Copy(io.Discard, resp.Body) // ends when the gateway cuts the stream
+			resp.Body.Close()
+			cut.Add(1)
+		}()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for metric(t, g.ops, "llmgw_open_streams") != "300" {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %s streams open", metric(t, g.ops, "llmgw_open_streams"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	t0 := time.Now()
+	g.stop() // run() returns only after Shutdown; a panic would fail the whole test binary
+	took := time.Since(t0)
+	wg.Wait()
+	client.CloseIdleConnections()
+	up.CloseClientConnections()
+
+	deadline = time.Now().Add(5 * time.Second)
+	for (active.Load() != 0 || runtime.NumGoroutine() > base+20) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if active.Load() != 0 {
+		t.Fatalf("%d upstream streams still running after shutdown", active.Load())
+	}
+	if runtime.NumGoroutine() > base+20 {
+		t.Fatalf("goroutines %d (base %d) after shutdown", runtime.NumGoroutine(), base)
+	}
+	if cut.Load() != 300 || took > 3*time.Second {
+		t.Fatalf("cut %d of 300, shutdown took %v", cut.Load(), took)
+	}
+	t.Logf("300 open streams: shutdown in %v (drain 300 ms + cancel), all upstreams released", took.Round(time.Millisecond))
 }

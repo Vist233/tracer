@@ -47,8 +47,7 @@ func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
 		protocol.WriteError(w, protocol.Overloaded("server is shutting down", 1))
 		return
 	}
-	if s.open.Add(1) > s.cfg.Limits.MaxOpenRequests {
-		s.open.Add(-1)
+	if !casAdd(&s.open, 1, s.cfg.Limits.MaxOpenRequests) { // CAS: no false refusals at the cap (BUG-10)
 		protocol.WriteError(w, protocol.Overloaded("too many open requests", 1))
 		return
 	}

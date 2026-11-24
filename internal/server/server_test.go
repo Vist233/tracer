@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -463,4 +464,133 @@ func TestDrainDeadlineCancelsStragglers(t *testing.T) {
 		t.Fatalf("shutdown took %v, want about the 500ms drain", d)
 	}
 	waitFor(t, func() bool { return h.s.OpenRequests() == 0 })
+}
+
+// TestBudgetUnderChaos: many clients at once, random body sizes, chunked and sized uploads, some
+// disconnecting halfway through the body. The shared counters must never exceed their limits,
+// never go negative, and return to zero.
+func TestBudgetUnderChaos(t *testing.T) {
+	cfg := testConfig()
+	cfg.Limits.MaxBodyBytes = 64 << 10
+	cfg.Limits.BodyBudgetBytes = 256 << 10 // a handful of large bodies at once
+	cfg.Limits.MaxOpenRequests = 50
+	h := start(t, cfg, handlerFunc(func(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) {
+		select { // hold the body a little so requests overlap
+		case <-time.After(time.Duration(len(rc.Body)%7) * time.Millisecond):
+		case <-ctx.Done():
+		}
+		rc.Finish()
+		w.Write([]byte("ok"))
+	}))
+
+	var maxSeen, minSeen atomic.Int64
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			b := h.s.BodyBytes()
+			if b > maxSeen.Load() {
+				maxSeen.Store(b)
+			}
+			if b < minSeen.Load() {
+				minSeen.Store(b)
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	var codes sync.Map
+	for i := 0; i < 200; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			size := 1 + (i*7919)%(70<<10) // some over the 64 KB limit
+			body := strings.Repeat("x", size)
+			switch i % 4 {
+			case 0: // abandon halfway through the upload
+				c, err := net.Dial("tcp", h.public)
+				if err != nil {
+					return
+				}
+				fmt.Fprintf(c, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s", size, body[:size/2])
+				time.Sleep(time.Millisecond)
+				c.Close()
+				return
+			case 1: // chunked, length unknown in advance
+				pr, pw := io.Pipe()
+				go func() { pw.Write([]byte(body)); pw.Close() }()
+				resp, err := http.Post("http://"+h.public+pathChat, "application/json", pr)
+				if err == nil {
+					codes.Store(resp.StatusCode, true)
+					io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+				}
+			default:
+				resp, err := http.Post("http://"+h.public+pathChat, "application/json", strings.NewReader(body))
+				if err == nil {
+					codes.Store(resp.StatusCode, true)
+					io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	waitFor(t, func() bool { return h.s.BodyBytes() == 0 && h.s.OpenRequests() == 0 })
+	close(stop)
+
+	if maxSeen.Load() > cfg.Limits.BodyBudgetBytes || minSeen.Load() < 0 {
+		t.Fatalf("budget left its bounds: max %d (limit %d), min %d", maxSeen.Load(), cfg.Limits.BodyBudgetBytes, minSeen.Load())
+	}
+	for _, c := range []int{200, 413, 503} {
+		if _, ok := codes.Load(c); !ok {
+			t.Errorf("never saw status %d: the test did not exercise that path", c)
+		}
+	}
+	t.Logf("peak body bytes %d of %d", maxSeen.Load(), cfg.Limits.BodyBudgetBytes)
+}
+
+// TestCasAddNeverOvershoots hammers the shared counter directly: it must never read above the
+// limit, and every successful add must be matched by exactly the bytes accounted.
+func TestCasAddNeverOvershoots(t *testing.T) {
+	var v atomic.Int64
+	const limit = 1000
+	var granted atomic.Int64
+	stop := make(chan struct{})
+	var bad atomic.Bool
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if v.Load() > limit {
+					bad.Store(true)
+				}
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 20000; i++ {
+				n := int64(1 + (i*g)%300)
+				if casAdd(&v, n, limit) {
+					granted.Add(1)
+					v.Add(-n)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(stop)
+	if bad.Load() || v.Load() != 0 || granted.Load() == 0 {
+		t.Fatalf("overshoot %v, final %d, granted %d", bad.Load(), v.Load(), granted.Load())
+	}
 }

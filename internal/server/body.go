@@ -18,12 +18,24 @@ type budget struct {
 	used  atomic.Int64
 }
 
+// take reserves n bytes if they fit. A compare-and-swap loop, not "add then undo": with add-then-
+// undo the counter briefly exceeds the limit, so concurrent requests that would fit are refused and
+// the gauge reports more than the limit (BUG-10). With CAS the counter never passes the limit.
 func (b *budget) take(n int64) bool {
-	if b.used.Add(n) > b.limit {
-		b.used.Add(-n)
-		return false
+	return casAdd(&b.used, n, b.limit)
+}
+
+// casAdd adds n to v unless the result would exceed limit.
+func casAdd(v *atomic.Int64, n, limit int64) bool {
+	for {
+		cur := v.Load()
+		if cur+n > limit {
+			return false
+		}
+		if v.CompareAndSwap(cur, cur+n) {
+			return true
+		}
 	}
-	return true
 }
 
 func (b *budget) give(n int64) { b.used.Add(-n) }

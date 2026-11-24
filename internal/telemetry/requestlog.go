@@ -24,7 +24,8 @@ type RequestLog struct {
 	dropped  *Counter
 	written  *Counter
 	done     chan struct{}
-	closeMu  sync.Once
+	mu       sync.RWMutex // Write holds it shared, Close exclusively: no send after close
+	closed   bool
 	gzipWait sync.WaitGroup
 }
 
@@ -47,8 +48,15 @@ func NewRequestLog(dir string, queue, keepDays int, now func() time.Time, reg *R
 	return l, nil
 }
 
-// Write queues one line (without the trailing newline). Never blocks.
+// Write queues one line (without the trailing newline). Never blocks. A line written after Close
+// (a request still finishing past the drain deadline) is dropped and counted (BUG-9).
 func (l *RequestLog) Write(line []byte) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.closed {
+		l.dropped.Inc()
+		return
+	}
 	select {
 	case l.ch <- line:
 	default:
@@ -56,9 +64,14 @@ func (l *RequestLog) Write(line []byte) {
 	}
 }
 
-// Close flushes queued lines and stops the writer.
+// Close flushes queued lines and stops the writer. Safe to call more than once.
 func (l *RequestLog) Close() {
-	l.closeMu.Do(func() { close(l.ch) })
+	l.mu.Lock()
+	if !l.closed {
+		l.closed = true
+		close(l.ch)
+	}
+	l.mu.Unlock()
 	<-l.done
 	l.gzipWait.Wait()
 }

@@ -34,6 +34,33 @@ know it is correct?").
   (context cancelled).
 - **Guard**: `TestSlowClientIsCutAndUpstreamCancelled`.
 
+### BUG-9 · Shutdown could crash: a log line written after the request log closed · step 1.6
+
+- **Found by**: a new stress test written to look for it (`TestRequestLogWriteAfterClose`: 8 writers
+  racing `Close`, 50 rounds) — `panic: send on closed channel`.
+- **Where**: `internal/telemetry/requestlog.go`.
+- **What happened**: `Close` closed the queue channel; `Write` sent on it. When shutdown passes its
+  drain deadline it cancels the remaining requests and returns, then the request log closes; a
+  request that finishes a moment later still records its line, and sending on a closed channel
+  panics in Go, so the process would crash while shutting down.
+- **Fix**: `Write` holds a read lock and checks a `closed` flag; `Close` takes the write lock, sets the
+  flag and closes the channel. A late line is dropped and counted; `Close` is idempotent.
+- **Guard**: `TestRequestLogWriteAfterClose`, `TestShutdownUnderLoad` (300 open streams, drain 300 ms).
+
+### BUG-10 · Shared caps used "add, then undo": false refusals and an over-limit gauge · step 1.6
+
+- **Found by**: a new chaos test (`TestBudgetUnderChaos`: 200 clients, random sizes, chunked and
+  abandoned uploads) — the body budget read 325 KB against a 256 KB limit.
+- **Where**: `internal/server/body.go` (body budget) and `middleware.go` (open-request cap).
+- **What happened**: `used.Add(n); if used > limit { used.Add(-n) }`. Memory never really exceeded
+  the limit (the undo comes before any allocation), but between the add and the undo other goroutines
+  saw the inflated value: requests that would have fit were refused with 503, and `/metrics` could
+  show more than the limit. Near the open-request cap the same pattern refused requests needlessly.
+- **Fix**: a compare-and-swap loop (`casAdd`): read, refuse if it would exceed, otherwise swap only if
+  nobody changed the value meanwhile, else retry. The counter never passes the limit.
+- **Guard**: `TestBudgetUnderChaos` (peak stays ≤ limit; 200, 413 and 503 all exercised),
+  `TestCasAddNeverOvershoots` (16 goroutines × 20,000 operations with a watcher).
+
 ### Avoided in review · Unlocked map read during metric exposition · step 1.6
 
 - **Where**: first draft of `internal/telemetry/expose.go`.
@@ -65,6 +92,22 @@ know it is correct?").
   `.gz` exists, never truncates.
 - **Guard**: `TestRequestLogRotatesGzipsAndPrunes` (restart on the same day appends),
   `TestGzipAppendsInsteadOfOverwriting`, `TestEndToEnd`.
+
+## Concurrency test inventory
+
+| Test | Shared state under attack | Run |
+|---|---|---|
+| `server.TestBudgetUnderChaos`, `TestCasAddNeverOvershoots` | body budget, open-request cap | `make race` |
+| `server.TestDrain*`, `cmd/gateway.TestShutdownUnderLoad` | shutdown vs open streams, request log close | `make race` |
+| `proxy.TestKeepAliveRaceStress` | keep-alive timer vs the answer arriving (300 rounds) | `make race` |
+| `proxy.TestPhaseTimerRaceStress` | phase timer vs events arriving at the limit (200 streams) | `make race` |
+| `proxy.TestClientCancelAlwaysCancelsUpstream`, `TestSlowClientIsCutAndUpstreamCancelled` | cancellation from two sides | `make race` |
+| `telemetry.TestConcurrentObserve`, `TestConcurrentLabelCreation` | metric registry, label creation during exposition | `make race` |
+| `telemetry.TestRequestLogWriteAfterClose` | request log queue vs close | `make race` |
+| `cmd/gateway.TestTwoThousandStreamsNoLeaks` | everything at 2,000 concurrent streams | `make race` |
+
+`make race` runs these packages 5 times on 1, 4 and 8 CPUs under the race detector; it is part of
+`make full`.
 
 ## Logic and tooling
 
