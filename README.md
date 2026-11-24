@@ -18,6 +18,7 @@ many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it 
 
 | # | Document | What it answers |
 |---|---|---|
+| 0 | [highlights.md](docs/highlights.md) | interview notes: each key or elegant part from first principles, updated every step |
 | 1 | [first-principles.md](docs/first-principles.md) | what the owner wants, what the system is, why it is hard, experiments E1–E12 |
 | 2 | [controls.md](docs/controls.md) | every limit, quota, billing rule, cache, timer and metric; order of checks |
 | 3 | [design.md](docs/design.md) | design principles, what each module hides, knobs and baselines for ablation |
@@ -28,7 +29,7 @@ many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it 
 | 5 | [master-plan.md](docs/master-plan.md) | practices, testing, invariants, failure policies, budgets, milestones A–D |
 | 5b | [execution-plan.md](docs/execution-plan.md) | every step from now to the end: decisions, files, tests, numbers, exit criteria, decision calendar |
 | 6 | [roadmap.md](docs/roadmap.md) | phases 0–13 with decisions, experiments and milestones |
-| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-40), open questions, AI defaults |
+| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-41), open questions, AI defaults |
 
 Reference:
 [architecture.md](docs/architecture.md) (layers, request lifecycle, scheduling, abuse detection, journal),
@@ -50,12 +51,12 @@ Decided 2026-11-23: standard library + `pgx` + `go-redis` (D-32); agents use the
 routing = self-hosted vs API split + load-aware GPU choice + prefix-cache affinity (D-36); AI writes
 all code, owner decides (D-37); mock is a standalone tool (D-38); phase 1 contracts: error format,
 timeouts, limits, request ids, forced usage, connection pool (D-39); backups local first, request log
-14 days (D-40).
+14 days (D-40); hop 1 caps, derived body limit, time-ordered ids, HTTP/1.1 (D-41).
 
 Open, with the step that needs each (execution-plan.md §5): P1-5 (step 1.3), O-2 and O-3 (step 3.1),
 O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here.** Next: **step 1.1** of `docs/execution-plan.md` (repository skeleton: `go.mod`,
-`go.work`, `Makefile`, `archtest`, `clock`, `config`), then steps 1.2–1.6 (phase 1, brief in
-`docs/phases/phase-1.md`, files in `docs/code-map.md`). Nothing is committed yet; commits only when
-the owner asks.
+**Resume here.** Work proceeds hop by hop along the data path (discuss → build → test → commit,
+one commit per step, D-41 for hop 1). Done: steps 1.1 (skeleton), 1.2 (`reqctx`, `pipeline`,
+`protocol/errors.go`), 1.5 (`server`, hop 1). Next: hop 2, step 1.3 `protocol` (needs P1-5), then
+1.4 telemetry and 1.6 proxy. Interview notes grow in `docs/highlights.md` with every step.

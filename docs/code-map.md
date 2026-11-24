@@ -64,7 +64,9 @@ files next to the code they test. "Phase" = when the file is first written.
 | File | Encapsulates |
 |---|---|
 | `server.go` | three `http.Server`s (public, admin, ops), their timeouts and limits, `Run` and graceful drain |
-| `middleware.go` | request id generation (128-bit hex), `x-client-request-id`, panic recovery, body size limit |
+| `middleware.go` | hop 1 order: route → open-request cap → id and client IP → body → handler; panic recovery; `trackingWriter` (what was already sent) |
+| `id.go` | time-ordered 128-bit request id (48-bit ms + 80 random bits, D-41); client id sanitizing |
+| `body.go` | body read under the size limit, the read deadline and the global body-memory budget (D-41) |
 | `clientip.go` | client IP from `CF-Connecting-IP` only when the peer is in Cloudflare's ranges (list loaded from config) |
 | `ops.go` | `/healthz`, `/readyz`, `/metrics`, `/debug/pprof/` on the ops listener |
 

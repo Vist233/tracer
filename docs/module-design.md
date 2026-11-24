@@ -42,7 +42,8 @@ stage packages (auth, guard, limiter, billing, router, proxy)  ──►  reqctx
 pipeline  ──►  reqctx, protocol, telemetry
 control   ──►  reqctx (snapshot types), store, telemetry
 adapters (store, upstream)  implement ports; imported only by cmd/*
-leaf packages: reqctx, protocol, telemetry, config, clock  (import nothing internal)
+leaf packages: protocol, telemetry, config, clock  (import nothing internal); reqctx imports only protocol
+exact table: internal/archtest/imports_test.go (a new package must be added there)
 ```
 
 - **Stages never import each other.** They communicate only through `RequestContext` fields, whose
@@ -89,7 +90,7 @@ package pipeline
 
 type Stage interface {
     Name() string
-    Run(ctx context.Context, rc *reqctx.RequestContext) error // *protocol.Error ends the request
+    Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) error // *protocol.Error ends the request
 }
 
 type Pipeline struct{ stages []Stage }               // order fixed in cmd/gateway

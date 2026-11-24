@@ -35,8 +35,25 @@ type RequestContext struct {
 	Response Response // what has been sent to the client so far
 	Outcome  Outcome  // how the request ended
 
-	finalizers []func(*RequestContext)
-	finished   bool
+	finalizers  []func(*RequestContext)
+	finished    bool
+	bodyRelease func()
+}
+
+// SetBody stores the body and the function that returns its memory to the body budget.
+func (rc *RequestContext) SetBody(b []byte, release func()) {
+	rc.Body = b
+	rc.bodyRelease = release
+}
+
+// ReleaseBody drops the body and returns its memory to the budget. Idempotent. The proxy calls it
+// at the upstream's first byte (no retry is possible after that); Finish calls it at the latest.
+func (rc *RequestContext) ReleaseBody() {
+	rc.Body = nil
+	if f := rc.bodyRelease; f != nil {
+		rc.bodyRelease = nil
+		f()
+	}
 }
 
 // Response tracks bytes already sent: once Status is set, an error can no longer change it.
@@ -88,6 +105,7 @@ func (rc *RequestContext) Finish() {
 		}()
 	}
 	rc.finalizers = nil
+	rc.ReleaseBody()
 	if first != nil {
 		panic(first)
 	}

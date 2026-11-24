@@ -46,7 +46,7 @@ the context.
 ```go
 type Stage interface {
     Name() string
-    Run(ctx context.Context, rc *RequestContext) error // error ends the request with a typed code
+    Run(ctx context.Context, w http.ResponseWriter, rc *RequestContext) error // error ends the request with a typed code
 }
 ```
 

@@ -16,6 +16,7 @@ const (
 	CodeMethodNotAllowed    = "method_not_allowed"
 	CodeModelNotFound       = "model_not_found"
 	CodeRequestTooLarge     = "request_too_large"
+	CodeRequestTimeout      = "request_timeout"
 	CodeInvalidAPIKey       = "invalid_api_key"
 	CodeInsufficientBalance = "insufficient_balance"
 	CodeRateLimited         = "rate_limited"
@@ -102,6 +103,10 @@ func MethodNotAllowed(method string) *Error {
 func RequestTooLarge(limit int64) *Error {
 	return &Error{Status: http.StatusRequestEntityTooLarge, Code: CodeRequestTooLarge,
 		Message: "request body exceeds " + strconv.FormatInt(limit, 10) + " bytes"}
+}
+
+func RequestTimeout() *Error {
+	return &Error{Status: http.StatusRequestTimeout, Code: CodeRequestTimeout, Message: "request body not received in time"}
 }
 
 func Overloaded(msg string, retryAfter int) *Error {

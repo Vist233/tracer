@@ -37,7 +37,7 @@ Order follows the request path. "Writes" = who writes the code (D-37: the AI wri
 | # | Module (package) | One responsibility | Writes | Phase | Approval |
 |---|---|---|---|---|---|
 | M0 | `engine` + `mockllm` (tool) | behave like a vLLM server under load: prefill cost ∝ input tokens, decode slows with batch size, queueing | AI | 0 | done 2026-11-23 (`tools/mockllm`, D-38) |
-| M1 | `server` | listeners (public, admin, ops), timeouts, size limits, Cloudflare trust, graceful shutdown | AI | 1 | pending |
+| M1 | `server` | listeners (public, admin, ops), timeouts, size limits, Cloudflare trust, graceful shutdown, open-request and body-memory caps (D-41) | AI | 1 | built 2026-11-24 (step 1.5), walk-through pending |
 | M2 | `protocol` | OpenAI request/response types, SSE reader and writer, error format | AI | 1 | pending |
 | M3 | `proxy` | stream relay, flush, cancel upstream on disconnect, retry only before first byte | AI | 1 | pending |
 | M4 | `loadgen` (tool) | open-loop load with real length distributions, many keys and IPs, abusive profiles | AI | 2 | pending |
