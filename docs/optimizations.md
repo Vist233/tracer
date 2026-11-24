@@ -9,6 +9,7 @@ and how to prove it. Baselines live in `bench/` (`make bench NAME=...`).
 |---|---|---|---|---|---|---|
 | OPT-1 | `protocol.ClassifyChunk` (runs once per stream event) | step 1.3 benchmark, bench/step-1.3.txt | 288 ns and **5 small heap allocations per event** (the per-object callbacks capture the scanner and escape to the heap); a 2,000-token answer makes about 10,000 allocations | replace the callback walkers with plain loops over the scanner, scanner kept on the stack | `BenchmarkClassifyChunk` allocs → 0, ns/op not worse; in the E2 load test (many long streams) GC CPU share and p99 inter-token gap before/after | waiting: decide after E2 shows whether GC matters at our stream counts |
 | OPT-2 | memory per open stream (proxy relay buffer) | step 1.6 `make e2e` | 63 KB heap per stream; the pooled relay buffer is 32 KB of it while a typical event is 200 bytes | start the SSE buffer at 8 KB (it already grows to 1 MB when an event needs it) | heap per stream at 500 and at 10,000 streams before/after; SSE benchmark ns/event not worse | waiting: E2 (phase 2) decides |
+| OPT-3 | `observe.Done` (once per request) | concurrency review, 2026-11-24 | `CounterVec.With` joins label values into a key: one small allocation per request (not per event) | keep the `*Counter` handles for the fixed label sets (status class × error code) in an array | allocs per request in a pipeline benchmark; E1 throughput | waiting: E1 |
 
 ### OPT-1 in detail (owner's note, 2026-11-24)
 
