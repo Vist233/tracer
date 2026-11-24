@@ -50,7 +50,9 @@ type SyntaxError struct {
 	Msg    string
 }
 
-func (e *SyntaxError) Error() string { return fmt.Sprintf("invalid JSON at byte %d: %s", e.Offset, e.Msg) }
+func (e *SyntaxError) Error() string {
+	return fmt.Sprintf("invalid JSON at byte %d: %s", e.Offset, e.Msg)
+}
 
 // ErrTooDeep is returned when nesting exceeds MaxDepth.
 var ErrTooDeep = errors.New("JSON nested too deeply")
@@ -73,6 +75,15 @@ func (s *Scanner) Reset(data []byte) { s.data, s.pos, s.depth = data, 0, 0 }
 func (s *Scanner) Pos() int { return s.pos }
 
 func (s *Scanner) fail(msg string) error { return &SyntaxError{Offset: s.pos, Msg: msg} }
+
+// mismatch reports a value of the wrong type, or broken JSON when there is no value at all, so
+// callers can tell "valid JSON, wrong type" (a field error) from "not JSON".
+func (s *Scanner) mismatch(want string) error {
+	if s.Peek() == Invalid {
+		return s.fail("expected a value")
+	}
+	return s.fail(want)
+}
 
 func (s *Scanner) ws() {
 	for s.pos < len(s.data) {
@@ -114,7 +125,7 @@ func (s *Scanner) Peek() Kind {
 // Object consumes '{'. Then call Key until it returns ok == false.
 func (s *Scanner) Object() error {
 	if s.Peek() != ObjectKind {
-		return s.fail("expected an object")
+		return s.mismatch("expected an object")
 	}
 	return s.open()
 }
@@ -122,7 +133,7 @@ func (s *Scanner) Object() error {
 // Array consumes '['. Then call Elem until it returns false.
 func (s *Scanner) Array() error {
 	if s.Peek() != ArrayKind {
-		return s.fail("expected an array")
+		return s.mismatch("expected an array")
 	}
 	return s.open()
 }
@@ -234,7 +245,7 @@ func (s *Scanner) afterValue() bool {
 // decoded) and whether it contains escapes.
 func (s *Scanner) Str() (start, end int, escaped bool, err error) {
 	if s.Peek() != String {
-		return 0, 0, false, s.fail("expected a string")
+		return 0, 0, false, s.mismatch("expected a string")
 	}
 	start = s.pos
 	escaped, err = s.str()
@@ -362,13 +373,13 @@ func (s *Scanner) Bool() (bool, error) {
 	case False:
 		return false, s.lit("false")
 	}
-	return false, s.fail("expected true or false")
+	return false, s.mismatch("expected true or false")
 }
 
 // Null reads null.
 func (s *Scanner) Null() error {
 	if s.Peek() != Null {
-		return s.fail("expected null")
+		return s.mismatch("expected null")
 	}
 	return s.lit("null")
 }
@@ -384,7 +395,7 @@ func (s *Scanner) lit(word string) error {
 // Number reads a number and returns its span.
 func (s *Scanner) Number() (start, end int, err error) {
 	if s.Peek() != Number {
-		return 0, 0, s.fail("expected a number")
+		return 0, 0, s.mismatch("expected a number")
 	}
 	d := s.data
 	start = s.pos

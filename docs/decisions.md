@@ -18,7 +18,6 @@ This is the owner's first high-concurrency project, so the important calls are a
 | O-5 | Date and window of the 8-hour open run; what counts as success | proposal: success = report with peak concurrency, latency percentiles, billing accuracy, detector results (see project goal) |
 | O-6 | Final project names | working names `llm-gateway`, `inference-serving` |
 | O-7 | Retention period of the request journal, and where copies are kept | to choose; journal is encrypted and stays outside the repositories |
-| ~~P1-5~~ (decided, D-42) | Error after the first byte of a stream (phase 1, needed at execution-plan step 1.3) | recommendation: send an SSE `data: {"error":...}` event, then close |
 | O-21 | State on the hot path: per-request Redis / PostgreSQL calls, or local-first leases with batched coordination (first-principles.md §7.2) | recommendation: build per-request Redis first as the baseline (simpler, learning), then local-first leases; make the winner of E7/E8 the default |
 
 ## Decided

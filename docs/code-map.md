@@ -16,13 +16,20 @@ files next to the code they test. "Phase" = when the file is first written.
 | `facts.go` | the fact types stages exchange: `Request`, `Principal`, `Identity`, `Verdict`, `Estimate`, `LimitResult`, `CreditHold`, `Decision`, `Outcome`, `Usage` |
 | `snapshot.go` | `WorldSnapshot`: backends, channels, keys, prices, routes as published by `control` |
 
+### `internal/jsonscan` — the scanner (phase 1, D-42)
+
+| File | Encapsulates |
+|---|---|
+| `scan.go` | single-pass validating JSON scanner (pull style): full grammar check, values and byte positions on request, escaped keys unescaped, depth bound; `Valid`, `Unescape` |
+
 ### `internal/protocol` — wire formats (phase 1)
 
 | File | Encapsulates |
 |---|---|
-| `chat.go` | `ParseChat`: one pass over the body for `model`, `stream`, `stream_options`, `max_tokens`, `max_completion_tokens`, `n`; keeps the original bytes; byte-length token estimate input |
-| `rewrite.go` | minimal body edits without re-encoding everything: model id, `stream_options.include_usage`, thinking flags (for `upstream`) |
-| `sse.go` | `SSEReader` (event boundaries, size bound, `[DONE]`, usage and error detection, pooled buffer) and SSE writing helpers |
+| `chat.go` | `ParseChat`: one scan validates the whole body and records `model`, `stream`, `stream_options`, `max_tokens`/`max_completion_tokens`, `n`, message structure, and the byte positions needed for edits; duplicate fields rejected |
+| `rewrite.go` | `Apply`: splice edits at recorded positions (replace if the key exists, insert if not); no copy when nothing changes |
+| `sse.go` | `SSEReader` (event boundaries only, any line ending, size bound, `[DONE]`, raw bytes kept for forwarding), `StreamError` (P1-5) |
+| `chunk.go` | `ClassifyChunk`: structural scan of an event's (or a response's) top-level `usage`, `choices`, `error` |
 | `errors.go` | `Error{Status, Code, Message, Param}`, the stable code list (P1-1), `WriteError`, `StreamError` |
 | `models.go` | `/v1/models` response shape |
 

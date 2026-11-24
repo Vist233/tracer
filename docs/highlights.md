@@ -92,3 +92,34 @@ databases only where needed, batched), then byte work (each byte touched once).
   requests), then the listener stops accepting, open streams get up to 30 s to finish, then the
   rest are cancelled (which cancels their upstream requests, so GPUs stop working for them).
 - **Evidence**: test with open streams during shutdown (step 1.5).
+
+### 2.5 Hop 2: one pass reads, validates and locates (step 1.3, D-42)
+
+- **Problem**: the gateway forwards the client's bytes and needs only a handful of facts from them
+  (model, stream, output limit, message structure). Decoding the body costs time and a second copy;
+  skipping it unchecked forwards garbage and opens parser-differential holes.
+- **First principles**: start from the data. The bytes are already in memory and must leave
+  unchanged, so the cheapest correct work is to touch each byte once: check the grammar as we walk,
+  and at the members we care about, read the value or record its position. Validation is not
+  decoding; it needs no allocation.
+- **Design**: `internal/jsonscan`, an independent pull-style scanner (its own package, fuzzed against
+  `encoding/json`). `protocol.ParseChat` drives it once over the body: full JSON check, the fields,
+  the structure of every message (text never decoded), and byte positions of the values that may be
+  edited. Edits (model alias, forcing usage in streams) splice bytes at those positions: replace if
+  the key exists, insert before the closing brace if not, return the original slice when nothing
+  changes. Fields the gateway does not know, number formats and key order pass through exactly.
+- **Security (parser differential)**: JSON allows escaped key names, so `"mod\u0065l"` is `model` to
+  every decoder. If the gateway compared raw bytes, `{"model":"cheap","mod\u0065l":"expensive"}`
+  would be billed as cheap and served as expensive (Python keeps the last key). The scanner unescapes
+  keys before comparison and any field the gateway reads may appear only once; a fuzz test checks
+  that whatever ParseChat accepts, `encoding/json` reads the same values.
+- **Stream events**: classified by a structural scan of each event's top-level members (`usage`,
+  `choices`, `error`), not by searching for a substring, so neither model text nor a `usage` key nested
+  in some provider object can be mistaken for the usage record.
+- **Evidence** (Apple M3): an 8K-token request (32 KB) parses in **22 µs**, 4 small allocations, vs
+  113 µs and a 33 KB copy with `encoding/json` (5.2×; budget 50 µs). SSE splitting **85 ns per event,
+  0 allocations**; classifying a token event **290 ns** (budget 1 µs per event for both). The SSE
+  reader returns the same events however the stream is split, down to one byte per read (tested at
+  every split point and fuzzed).
+- **Measured candidate, not applied** (optimizations are the owner's call): `ClassifyChunk` makes 5
+  small allocations per event (closures); removing them would cut GC work on long streams.
