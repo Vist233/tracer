@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: test fmt-check vet unit bench it e2e load
+.PHONY: test fmt-check vet unit bench corpus fuzz full it e2e load
 
 ## test: formatting, vet, and every unit/contract/component test with the race detector
 test: fmt-check vet unit
@@ -14,7 +14,24 @@ vet:
 	$(GO) vet ./...
 	cd tools/mockllm && $(GO) vet ./...
 
-unit:
+un## corpus: every ShareGPT conversation through the parser (dataset kept outside the repository)
+DATASETS ?= ../datasets
+corpus:
+	LLMGW_DATASET_DIR=$(abspath $(DATASETS)) $(GO) test -run Corpus -v -count=1 ./internal/protocol
+
+## fuzz: every fuzz target for FUZZTIME each (default 30s)
+FUZZTIME ?= 30s
+fuzz:
+	$(GO) test -run '^$$' -fuzz '^FuzzValid$$' -fuzztime $(FUZZTIME) ./internal/jsonscan
+	$(GO) test -run '^$$' -fuzz '^FuzzKeys$$' -fuzztime $(FUZZTIME) ./internal/jsonscan
+	$(GO) test -run '^$$' -fuzz '^FuzzParseChat$$' -fuzztime $(FUZZTIME) ./internal/protocol
+	$(GO) test -run '^$$' -fuzz '^FuzzSSE$$' -fuzztime $(FUZZTIME) ./internal/protocol
+
+## full: the release / end-of-module check: everything above, all modules together
+full: test fuzz corpus
+	scripts/bench.sh $(NAME)
+
+it:
 	$(GO) test -race ./...
 	cd tools/mockllm && $(GO) test -race ./...
 

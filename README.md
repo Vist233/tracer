@@ -39,11 +39,17 @@ Reference:
 [survey.md](docs/survey.md) (how existing products work and where they break),
 [learning.md](docs/learning.md) (what the owner learns per phase),
 [phases/](docs/phases/) (phase briefs: phase-0.md done, phase-1.md),
-[tools/mockllm](tools/mockllm/README.md) (mock upstream, calibration).
+[tools/mockllm](tools/mockllm/README.md) (mock upstream, calibration),
+[walkthroughs/](docs/walkthroughs/) (plain-language explanations per module: protocol.md),
+[optimizations.md](docs/optimizations.md) (measured optimizations waiting for the owner),
+`bench/` (saved benchmark baselines per step).
+
+Checks: `make test` (every change), `make full` (end of a module and before a release: tests, all
+fuzz targets, the ShareGPT corpus from `../datasets`, saved benchmarks).
 
 ## Status (2026-11-24)
 
-Design complete and documented; phase 0 done (mock upstream); no gateway code yet. Serving model
+Design complete and documented; phase 0 done (mock upstream); phase 1 in progress: hops 1–2 built (server, jsonscan, protocol). Serving model
 confirmed (Qwen3.6-35B-A3B, D-31); the GPU server is not ready, so development runs against the mock.
 
 Decided 2026-11-23: standard library + `pgx` + `go-redis` (D-32); agents use the REST admin API

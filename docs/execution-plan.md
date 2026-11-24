@@ -9,7 +9,8 @@ Written 2026-11-24. Phase 0 is done (mock upstream, D-38).
 ```
 brief (AI) → owner decisions → build (AI) → tests (unit, contract, -race, fuzz)
 → e2e against the mock + invariant checks → numbers (benchmarks, experiment) → walk-through
-→ owner can explain it in two minutes → record (decisions.md, scorecard.md, status) → next step
+→ owner can explain it in two minutes (walkthroughs/) → record (decisions.md, scorecard.md, status,
+bench/<step>.txt, optimizations.md for measured candidates) → `make full` at the end of a module → next step
 ```
 
 A step is finished only when all of these are true: tests pass with `-race`; invariants hold after

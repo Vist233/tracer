@@ -198,7 +198,9 @@ guards its speed, with its budget (share of the < 0.5 ms p50 total).
 - `make test` → `go vet`, `go test -race ./...` (unit, contract, component).
 - `make it` → `docker compose` (PostgreSQL, Redis) + integration tests.
 - `make e2e` → builds the gateway and `mockllm`, runs scenario scripts, checks invariants.
-- `make bench` → `go test -bench . -benchmem -count 10` saved per commit; `benchstat` compares.
+- `make bench NAME=...` → every microbenchmark saved to `bench/NAME.txt` (CPU line dropped) for comparison between steps.
+- `make fuzz` → every fuzz target (`FUZZTIME`, default 30 s); `make corpus` → real ShareGPT requests through the parser (dataset outside the repository, test skipped without it).
+- `make full` → `test` + `fuzz` + `corpus` + saved benchmarks: run at the end of every module (with all earlier modules) and before a release.
 - `make load PROFILE=...` → `loadgen` against gateway + mock, writes a result folder (phase 2).
 - CI on the private remote runs `test`, `it`, `e2e`; performance runs on a fixed machine, not CI.
 
