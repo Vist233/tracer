@@ -14,10 +14,19 @@ vet:
 	$(GO) vet ./...
 	cd tools/mockllm && $(GO) vet ./...
 
-un## corpus: every ShareGPT conversation through the parser (dataset kept outside the repository)
+unit:
+	$(GO) test -race ./...
+	cd tools/mockllm && $(GO) test -race ./...
+
+## bench: every microbenchmark, saved as bench/$(NAME).txt (default: latest) for later comparison
+NAME ?= latest
+bench:
+	scripts/bench.sh $(NAME)
+
+## corpus: every ShareGPT conversation through the parser (dataset kept outside the repository)
 DATASETS ?= ../datasets
 corpus:
-	LLMGW_DATASET_DIR=$(abspath $(DATASETS)) $(GO) test -run Corpus -v -count=1 ./internal/protocol
+	LLMGW_DATASET_DIR=$(abspath $(DATASETS)) $(GO) test -run Corpus -v -count=1 -timeout 30m ./internal/protocol
 
 ## fuzz: every fuzz target for FUZZTIME each (default 30s)
 FUZZTIME ?= 30s
@@ -29,15 +38,6 @@ fuzz:
 
 ## full: the release / end-of-module check: everything above, all modules together
 full: test fuzz corpus
-	scripts/bench.sh $(NAME)
-
-it:
-	$(GO) test -race ./...
-	cd tools/mockllm && $(GO) test -race ./...
-
-## bench: every microbenchmark, saved as bench/$(NAME).txt (default: latest) for later comparison
-NAME ?= latest
-bench:
 	scripts/bench.sh $(NAME)
 
 it:
