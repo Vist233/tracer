@@ -63,6 +63,12 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 	rc.Marks.Set(reqctx.UpLast, now)
 
 	chunk, cerr := protocol.ClassifyChunk(data)
+	if cerr == nil && chunk.Err != nil {
+		// A 200 reply that is an error object: report it in our format, sanitized (BUG-14), instead
+		// of forwarding the upstream's text byte for byte.
+		chunk.Err.Message = sanitize(chunk.Err.Message, s.Up)
+		return fail(chunk.Err)
+	}
 	if cerr == nil {
 		rc.Outcome.FinishReason = chunk.FinishReason
 		if chunk.HasUsage {

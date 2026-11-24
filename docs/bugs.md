@@ -61,6 +61,49 @@ know it is correct?").
 - **Guard**: `TestBudgetUnderChaos` (peak stays ≤ limit; 200, 413 and 503 all exercised),
   `TestCasAddNeverOvershoots` (16 goroutines × 20,000 operations with a watcher).
 
+### BUG-11 · Streams could be cut by Cloudflare before their first token · review, step 1.6
+
+- **Found by**: code review against the deployment (Cloudflare cuts after 100 s of silence; the
+  first-content limit is 120 s; before the first event the gateway sent nothing). Also reported
+  independently by the bug-hunting agent.
+- **Fix**: the non-stream keep-alive (D-44) applied to streams: after 30 s without an event, status 200
+  and an SSE comment (`: keep-alive`) every 20 s; clients ignore comments. A failure after that point
+  is sent as an SSE error event.
+- **Guard**: `TestBUG11StreamKeepAliveBeforeFirstEvent`, `...ThenUpstreamError`, `...ThenFirstContentTimeout`.
+
+### BUG-12 · Usage on the final content event swallowed that event · review, step 1.6
+
+- **Found by**: corner-case review (and the bug-hunting agent).
+- **What**: when the client had not asked for usage, every event carrying `usage` was dropped. Some
+  providers attach usage to the last content event, so its text and `finish_reason` were lost.
+- **Fix**: drop only usage-only events (`choices` empty); forward the rest.
+- **Guard**: `TestBUG12UsageOnFinalContentEvent`, `TestChunkChoicesCount`.
+
+### BUG-13 · A non-stream reply to a stream request became a vague error · review, step 1.6
+
+- **What**: an upstream answering a stream request with plain JSON (some providers do this for
+  errors) produced no events, so the client got "closed early" without the upstream's reason.
+- **Fix**: a 200 reply that is not `text/event-stream` is read (bounded) and reported with the
+  upstream's message, sanitized.
+- **Guard**: `TestBUG13NonStreamReplyToStreamRequest`.
+
+### BUG-14 · Upstream error text reached clients unsanitized on three paths · bug-hunting agent
+
+- **Found by**: the Sonnet bug-hunting agent (reproduction test included in its report).
+- **What**: non-200 replies were sanitized, but an error event mid-stream, an error as the first event,
+  and a non-stream 200 reply that is an error object went out with the upstream's text, which can
+  name the upstream address or key. `sanitize` also missed a bare host without its port.
+- **Fix**: every upstream error message passes through `sanitize`, which now also masks the bare host;
+  a non-stream 200 error object is answered in our format.
+- **Guard**: `TestBUG14UpstreamErrorTextIsSanitizedEverywhere`.
+
+### BUG-15 · logprobs refusal could be bypassed with "true" or 1 · bug-hunting agent
+
+- **What**: the non-stream logprobs refusal (D-44) recognised only JSON `true`; Python upstreams
+  (Pydantic) coerce `"true"`, `1` and similar to true: a parser differential.
+- **Fix**: anything other than `false` or `null` counts as requested.
+- **Guard**: `TestBUG15LogprobsCoercedValuesRefused`, `TestLogprobsTruthyVariants`.
+
 ### Avoided in review · Unlocked map read during metric exposition · step 1.6
 
 - **Where**: first draft of `internal/telemetry/expose.go`.
@@ -109,6 +152,18 @@ know it is correct?").
 `make race` runs these packages 5 times on 1, 4 and 8 CPUs under the race detector; it is part of
 `make full`.
 
+## Review fixes without a user-visible failure (2026-11-24)
+
+| Fix | Guard |
+|---|---|
+| a listener that stops serving now stops the process (`Server.Err`) instead of leaving it up and deaf | `TestListenerFailureIsReported`, `TestShutdownTwice` |
+| optional fields sent as `null` mean "not set" (SDKs send nulls) | `TestNullOptionalFieldsMeanNotSet` |
+| decimal token counts in usage are accepted instead of losing the record | `TestChunkCornerValues` |
+| `jsonscan.Unescape` returns an error on malformed input instead of panicking | `FuzzUnescape` |
+| an oversized upstream event is reported as such | `TestOversizedUpstreamEventIsNamed` |
+| a byte-order mark at the start of an SSE stream is ignored (SSE standard) | `TestSSEByteOrderMarkIsIgnored` |
+| socket deadlines use real time, never the injectable clock | server tests |
+
 ## Logic and tooling
 
 | # | Step | Found by | Cause | Fix | Guard |
@@ -116,5 +171,5 @@ know it is correct?").
 | BUG-3 | 1.6 plan | design review | the 15 s response-header timeout would kill every non-stream answer longer than 15 s (vLLM sends non-stream headers only when generation ends) | header timer applies to streams only | `TestHeaderTimeoutOnlyForStreams` |
 | BUG-4 | 1.3 | `TestParseChatRejects` | a truncated body (`{"model":`) was reported as "model must be a string" (a type error) instead of invalid JSON | scanner distinguishes "no value" from "wrong type" (`mismatch`) | same test |
 | BUG-5 | 1.3 | fuzzing (`FuzzKeys`) | not a scanner bug: `encoding/json` rewrites invalid UTF-8 in keys to U+FFFD, the scanner keeps bytes; such a key can never equal an ASCII field name | documented; UTF-8 validity left to the upstream | corpus entry in `testdata/fuzz` |
-| BUG-6 | 1.3 docs | corpus run | a Makefile edit replaced the `it:` inside `unit:`; `make` failed and an output filter hid it (commit fc48411 was not green) | Makefile restored; checks now use the exit code | `make test` exit code |
+| BUG-6 | 1.3 docs | corpus run | a Makefile edit replaced the `it:` inside `unit:`; `make` failed and an output filter hid it (commit fc48411 was not green) | Makefile restored; checks now use the exit code | `make test` exit code, `TestMakefileParses` (dry run of every target) |
 | BUG-7 | 1.5 | server tests | test helper read the body after `Finish` released it; a blocking stage made a synchronous test request hang | test fixes only | the server tests |

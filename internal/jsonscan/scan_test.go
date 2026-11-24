@@ -233,3 +233,29 @@ func BenchmarkStdlibValid32KB(b *testing.B) {
 		json.Valid(data)
 	}
 }
+
+func TestScannerCornerInputs(t *testing.T) {
+	for in, ok := range map[string]bool{
+		"":               false,
+		"   \n\t":        false,
+		"\xEF\xBB\xBF{}": false, // a BOM is not JSON (encoding/json agrees)
+		`{"a":"` + strings.Repeat("x", 1<<20) + `"}`: true,
+		`-0`: true, `1E+2`: true, `1e-0`: true, `1e999`: true, `-`: false, `--1`: false,
+		`{"\u0000":1}`: true, `{"a":1,"a":2}`: true, // duplicate keys are valid JSON; callers decide
+		`[` + strings.Repeat(`{"a":`, MaxDepth-1) + `1` + strings.Repeat(`}`, MaxDepth-1) + `]`: true,
+	} {
+		if got := Valid([]byte(in)); got != ok {
+			t.Errorf("Valid(%.40q) = %v, want %v", in, got, ok)
+		}
+	}
+}
+
+// FuzzUnescape: Unescape is public; it must never panic, whatever bytes it gets.
+func FuzzUnescape(f *testing.F) {
+	for _, s := range []string{`\u12`, `\`, `\ud83d\u`, `\x`, `ok`, `😀`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) {
+		_, _ = Unescape(nil, b)
+	})
+}

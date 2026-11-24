@@ -39,6 +39,7 @@ func TestClassifyChunk(t *testing.T) {
 				t.Fatalf("err %+v, want %+v", got.Err, tc.want.Err)
 			}
 			got.Err, tc.want.Err = nil, nil
+			got.Choices = 0 // checked in TestChunkChoicesCount
 			if got != tc.want {
 				t.Fatalf("got %+v\nwant %+v", got, tc.want)
 			}
@@ -61,6 +62,20 @@ func BenchmarkClassifyChunk(b *testing.B) {
 	for b.Loop() {
 		if _, err := ClassifyChunk(data); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+func TestChunkChoicesCount(t *testing.T) {
+	for data, want := range map[string]int{
+		`{"choices":[],"usage":{"prompt_tokens":1}}`:                                    0, // usage-only: may be dropped
+		`{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1}}`: 1, // usage on the finish event: must be forwarded
+		`{"choices":[{"index":0},{"index":1}]}`:                                         2,
+		`{"usage":null}`:                                                                0,
+	} {
+		c, err := ClassifyChunk([]byte(data))
+		if err != nil || c.Choices != want {
+			t.Errorf("%s: choices %d err %v, want %d", data, c.Choices, err, want)
 		}
 	}
 }

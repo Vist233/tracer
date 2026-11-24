@@ -42,12 +42,14 @@ Reference:
 [tools/mockllm](tools/mockllm/README.md) (mock upstream, calibration),
 [walkthroughs/](docs/walkthroughs/) (plain-language explanations per module: protocol.md, proxy.md),
 [bugs.md](docs/bugs.md) (every defect and race found, cause, fix, guarding test),
+[deploy-linux.md](docs/deploy-linux.md) (Linux settings to check before load tests and deployment),
 [wire-contract.md](docs/wire-contract.md) (every header in and out),
 [optimizations.md](docs/optimizations.md) (measured optimizations waiting for the owner),
 `bench/` (saved benchmark baselines per step).
 
-Checks: `make test` (every change), `make full` (end of a module and before a release: tests, all
-fuzz targets, the ShareGPT corpus from `../datasets`, saved benchmarks).
+Checks: `make test` (every change, fast: `-short`), `make full` (end of a module and before a
+release: tests, Linux build and vet, `make race` on 1/4/8 CPUs, all fuzz targets, the ShareGPT corpus
+from `../datasets`, `make e2e` with the real binaries, saved benchmarks).
 
 ## Status (2026-11-24)
 

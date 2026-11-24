@@ -156,3 +156,16 @@ func TestRulesCatchViolations(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// TestMakefileParses guards BUG-6: an edit once broke the Makefile and the failure was hidden.
+// A dry run of every target must succeed.
+func TestMakefileParses(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make not installed")
+	}
+	cmd := exec.Command("make", "-n", "test", "race", "bench", "corpus", "fuzz", "full", "e2e")
+	cmd.Dir = "../.."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("make -n failed: %v\n%s", err, out)
+	}
+}

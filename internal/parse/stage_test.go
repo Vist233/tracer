@@ -39,3 +39,17 @@ func TestLogprobsOnlyWithStream(t *testing.T) {
 		t.Fatalf("stream with logprobs refused: %v", err)
 	}
 }
+
+// BUG-15: values a Python upstream reads as true must trigger the non-stream logprobs refusal.
+func TestBUG15LogprobsCoercedValuesRefused(t *testing.T) {
+	for _, v := range []string{`true`, `"true"`, `1`, `"yes"`} {
+		if _, err := run(`{"model":"m","messages":[{"role":"user","content":"x"}],"logprobs":` + v + `}`); err == nil {
+			t.Errorf("logprobs %s accepted on a non-stream request", v)
+		}
+	}
+	for _, v := range []string{`false`, `null`} {
+		if _, err := run(`{"model":"m","messages":[{"role":"user","content":"x"}],"logprobs":` + v + `}`); err != nil {
+			t.Errorf("logprobs %s refused: %v", v, err)
+		}
+	}
+}

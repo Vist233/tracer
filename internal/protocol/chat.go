@@ -126,10 +126,16 @@ func ParseChat(body []byte) (*Chat, *Error) {
 				}
 			}
 		case "logprobs":
-			if s.Peek() == jsonscan.True || s.Peek() == jsonscan.False {
-				c.Logprobs, _ = s.Bool()
-			} else if _, _, err := s.Skip(); err != nil {
-				return nil, invalidJSON(err)
+			// Anything but false (null was handled above) counts as requested: Python upstreams
+			// coerce "true", 1 and similar to true, so a narrower reading would be a parser
+			// differential that bypasses the non-stream refusal (BUG-15).
+			if s.Peek() == jsonscan.False {
+				_, _ = s.Bool()
+			} else {
+				if _, _, err := s.Skip(); err != nil {
+					return nil, invalidJSON(err)
+				}
+				c.Logprobs = true
 			}
 		case "messages":
 			if perr = dup(fMessages, "messages"); perr == nil {

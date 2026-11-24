@@ -20,6 +20,7 @@ type Chunk struct {
 	HasUsage     bool
 	Usage        Usage
 	FinishReason string
+	Choices      int    // number of entries in choices (0 for a usage-only event)
 	HasContent   bool   // some choice's delta (or message) carries content, reasoning or tool calls
 	Err          *Error // the upstream sent an error object
 }
@@ -117,6 +118,7 @@ func readChoices(s *jsonscan.Scanner, data []byte, c *Chunk) error {
 		if err != nil || !more {
 			return err
 		}
+		c.Choices++
 		if s.Peek() != jsonscan.ObjectKind {
 			if _, _, err := s.Skip(); err != nil {
 				return err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"llmgateway/internal/protocol"
@@ -39,6 +40,13 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 		timer.stop()
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		return r.failEarly(statusError(resp.StatusCode, b, s.Up))
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		// Status 200 but not a stream (some providers answer errors this way): report the
+		// upstream's message instead of a vague "closed early" (BUG-13).
+		timer.stop()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return r.failEarly(notStreamError(b, s.Up))
 	}
 	timer.set(phaseFirstContent, s.T.FirstContent)
 
@@ -130,7 +138,10 @@ func (r *relay) loop(body io.Reader) error {
 			r.s.M.InvalidEvents.Inc() // not ours to judge: forward as received
 		}
 		if chunk.Err != nil {
-			return chunk.Err // the upstream reported an error mid-stream
+			// The upstream reported an error mid-stream; its text may name the upstream's address or
+			// key, so it is sanitized like every other upstream message (BUG-14).
+			chunk.Err.Message = sanitize(chunk.Err.Message, r.s.Up)
+			return chunk.Err
 		}
 		if chunk.FinishReason != "" {
 			r.rc.Outcome.FinishReason = chunk.FinishReason
@@ -149,8 +160,11 @@ func (r *relay) loop(body io.Reader) error {
 		}
 		if chunk.HasUsage {
 			recordUsage(r.rc, chunk.Usage)
-			if !r.clientWantsUsage {
-				continue // forced by the gateway (P1-7): not the client's to see
+			if !r.clientWantsUsage && chunk.Choices == 0 {
+				// A usage-only event forced by the gateway (P1-7): not the client's to see. An event
+				// that also carries choices (some providers put usage on the last content event) is
+				// forwarded, or the finish reason and final text would be lost (BUG-12).
+				continue
 			}
 		}
 		if err := r.forward(ev.Raw, chunk.HasContent); err != nil {

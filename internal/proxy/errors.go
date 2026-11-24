@@ -77,9 +77,18 @@ func statusError(status int, body []byte, up *Upstream) *protocol.Error {
 	return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream error (" + http.StatusText(status) + ")"}
 }
 
+// notStreamError maps a 200 reply that is not an event stream.
+func notStreamError(body []byte, up *Upstream) *protocol.Error {
+	msg := "upstream did not answer with a stream"
+	if c, err := protocol.ClassifyChunk(body); err == nil && c.Err != nil && c.Err.Message != "" {
+		msg = sanitize(c.Err.Message, up)
+	}
+	return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: msg}
+}
+
 // sanitize removes the upstream's address and key from a message and bounds its length.
 func sanitize(msg string, up *Upstream) string {
-	for _, secret := range []string{up.APIKey, up.BaseURL, up.host} {
+	for _, secret := range []string{up.APIKey, up.BaseURL, up.host, up.hostname} {
 		if secret != "" {
 			msg = strings.ReplaceAll(msg, secret, "[upstream]")
 		}

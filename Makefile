@@ -2,13 +2,13 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: test fmt-check vet unit race bench corpus fuzz full it e2e load
+.PHONY: test fmt-check vet unit race linux bench corpus fuzz full it e2e load
 
 ## test: formatting, vet, and every unit/contract/component test with the race detector
 test: fmt-check vet unit
 
 fmt-check:
-	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@out="$$(gofmt -s -l .)"; if [ -n "$$out" ]; then echo "gofmt -s needed:"; echo "$$out"; exit 1; fi
 
 vet:
 	$(GO) vet ./...
@@ -22,7 +22,13 @@ unit:
 ## CPUs (different thread counts reshuffle scheduling and expose timing-dependent races)
 RACECOUNT ?= 5
 race:
-	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./cmd/gateway
+	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./cmd/gateway
+
+## linux: the deployment target builds and vets cleanly for Linux (amd64 and arm64)
+linux:
+	GOOS=linux GOARCH=amd64 $(GO) vet ./...
+	GOOS=linux GOARCH=amd64 $(GO) build -o /dev/null ./cmd/gateway
+	GOOS=linux GOARCH=arm64 $(GO) build -o /dev/null ./cmd/gateway
 
 ## bench: every microbenchmark, saved as bench/$(NAME).txt (default: latest) for later comparison
 NAME ?= latest
@@ -39,11 +45,12 @@ FUZZTIME ?= 30s
 fuzz:
 	$(GO) test -run '^$$' -fuzz '^FuzzValid$$' -fuzztime $(FUZZTIME) ./internal/jsonscan
 	$(GO) test -run '^$$' -fuzz '^FuzzKeys$$' -fuzztime $(FUZZTIME) ./internal/jsonscan
+	$(GO) test -run '^$$' -fuzz '^FuzzUnescape$$' -fuzztime $(FUZZTIME) ./internal/jsonscan
 	$(GO) test -run '^$$' -fuzz '^FuzzParseChat$$' -fuzztime $(FUZZTIME) ./internal/protocol
 	$(GO) test -run '^$$' -fuzz '^FuzzSSE$$' -fuzztime $(FUZZTIME) ./internal/protocol
 
 ## full: the release / end-of-module check: everything above, all modules together
-full: test race fuzz corpus e2e
+full: test linux race fuzz corpus e2e
 	scripts/bench.sh $(NAME)
 
 it:

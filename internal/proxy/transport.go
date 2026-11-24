@@ -23,11 +23,12 @@ import (
 
 // Upstream is one OpenAI-compatible server with its own connection pool (P1-8).
 type Upstream struct {
-	Name    string
-	BaseURL string // no trailing slash
-	APIKey  string // never logged
-	host    string
-	client  *http.Client
+	Name     string
+	BaseURL  string // no trailing slash
+	APIKey   string // never logged
+	host     string // host:port
+	hostname string // host without port: messages may name it bare
+	client   *http.Client
 }
 
 // UpstreamOptions configure the pool.
@@ -56,10 +57,11 @@ func NewUpstream(name, baseURL, apiKey string, o UpstreamOptions) (*Upstream, er
 		// come when generation ends), so the stage enforces it with its own timer.
 	}
 	return &Upstream{
-		Name:    name,
-		BaseURL: strings.TrimRight(baseURL, "/"),
-		APIKey:  apiKey,
-		host:    u.Host,
+		Name:     name,
+		BaseURL:  strings.TrimRight(baseURL, "/"),
+		APIKey:   apiKey,
+		host:     u.Host,
+		hostname: u.Hostname(),
 		client: &http.Client{
 			Transport:     t,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

@@ -28,6 +28,7 @@ type SSEReader struct {
 	start, end int
 	scratch    []byte
 	eof        bool
+	bomDone    bool
 }
 
 // NewSSEReader reads from r using buf (from a pool; grown up to MaxEventBytes if an event needs it).
@@ -42,6 +43,19 @@ func NewSSEReader(r io.Reader, buf []byte) *SSEReader {
 // blank line (an upstream that ends with "data: [DONE]\n") are returned as a final event first.
 func (s *SSEReader) Next() (Event, error) {
 	for {
+		if !s.bomDone && (s.end-s.start >= 3 || s.eof) {
+			// The SSE standard: a UTF-8 byte-order mark at the start of the stream is ignored.
+			if bytes.HasPrefix(s.buf[s.start:s.end], []byte("\xEF\xBB\xBF")) {
+				s.start += 3
+			}
+			s.bomDone = true
+		}
+		if !s.bomDone {
+			if err := s.fill(); err != nil {
+				return Event{}, err
+			}
+			continue
+		}
 		if ev, n, ok := s.parse(s.eof); ok {
 			s.start += n
 			if ev.Raw != nil {
