@@ -17,8 +17,9 @@ const module = "llmgateway"
 var allowed = map[string][]string{
 	// leaves
 	"clock":     nil,
+	"jsonscan":  nil,
 	"config":    nil,
-	"protocol":  nil,
+	"protocol":  {"jsonscan"},
 	"telemetry": nil,
 	"archtest":  nil,
 	// the shared record wraps protocol's parsed request
