@@ -3,7 +3,8 @@
 The whole gateway, module by module: what each one is responsible for, what decision it hides, its
 interface, how it works inside, its state and concurrency, its knobs, how it fails, and how it is
 tested. Principles: [design.md](design.md). Limits and timers: [controls.md](controls.md).
-Status of each module: [modules.md](modules.md). Written 2026-11-23, before any gateway code.
+Status of each module: [modules.md](modules.md). Written 2026-11-23; phase-1 cards updated to the
+built code on 2026-11-24.
 
 ## 1. The whole picture
 
@@ -37,160 +38,151 @@ gives it back; finalizers always run, in reverse order, however the request ends
 ## 2. Dependency rules (what may import what)
 
 ```
-cmd/*  ──►  server, pipeline, all stage packages, control, admin, store, telemetry, config
-stage packages (auth, guard, limiter, billing, router, proxy)  ──►  reqctx, protocol, telemetry, ports
-pipeline  ──►  reqctx, protocol, telemetry
-control   ──►  reqctx (snapshot types), store, telemetry
-adapters (store, upstream)  implement ports; imported only by cmd/*
-leaf packages: protocol, telemetry, config, clock  (import nothing internal); reqctx imports only protocol
-exact table: internal/archtest/imports_test.go (a new package must be added there)
+cmd/*  ──►  anything internal (wiring only)
+stage packages (parse, auth, guard, limiter, billing, router, proxy, upstream)
+           ──►  reqctx, protocol, telemetry, clock          (never each other)
+pipeline   ──►  reqctx, protocol, telemetry, clock
+server     ──►  reqctx, protocol, telemetry, clock, config
+observe    ──►  reqctx, protocol, telemetry, clock
+control, admin  ──►  … + store;  journal, store  ──►  reqctx, telemetry, clock, config
+reqctx     ──►  protocol only (it carries the parsed request)
+protocol   ──►  jsonscan only
+leaves: jsonscan, telemetry, config, clock  (import nothing internal)
 ```
 
-- **Stages never import each other.** They communicate only through `RequestContext` fields, whose
-  types live in the leaf package `reqctx`. This prevents import cycles and keeps every stage
-  replaceable (a knob) without touching the others.
+- **Stages never import each other.** They communicate only through `RequestContext`, so every stage
+  is replaceable (a knob) without touching the others, and there are no import cycles.
 - **Interfaces ("ports") sit only at the edges**: upstream HTTP, PostgreSQL, Redis, journal sink,
-  clock, randomness. Each has a real adapter and a test double.
-- A test (`internal/archtest`) parses the import graph and fails on a forbidden edge.
+  clock. Each has a real implementation and a test double.
+- The exact table lives in `internal/archtest/imports_test.go`; a new package must be added there, and
+  a forbidden edge or a third-party module outside D-32 fails `make test`.
 
 ## 3. The shared record: `reqctx.RequestContext`
 
+Built (phase 1). Fields for later stages are added with the step that introduces each stage.
+
 ```go
-package reqctx
-
 type RequestContext struct {
-    ID        string        // gateway-generated, 128-bit hex: idempotency and ledger key (P1-6)
-    ClientID  string        // client's x-request-id, echoed as x-client-request-id
-    Variant   string        // experiment variant id (design.md P7)
-    ClientIP  netip.Addr    // from CF-Connecting-IP, trusted only from Cloudflare ranges
-    Marks     Marks         // monotonic timestamps, controls.md §8
-    StageTime [NumStages]time.Duration
+    ID       string     // gateway-generated, time-ordered 128-bit hex (D-41): trace, idempotency, ledger key
+    ClientID string     // the client's x-request-id (sanitized), echoed as x-client-request-id
+    ClientIP netip.Addr // CF-Connecting-IP only from trusted proxy ranges, else the TCP peer
+    Variant  string     // experiment variant id (design.md P7)
 
-    Req       *Request      // parsed fields + original body bytes (protocol)
-    Principal *Principal    // key, account, key settings (auth)
-    Identity  Identity      // key + IP + subnet buckets (guard)
-    GuardVerdict Verdict    // allow / degrade / throttle / block + reasons (guard)
-    Estimate  Estimate      // input tokens, max output tokens (billing estimator)
-    Limits    LimitResult   // which limits were checked, remaining, reservation handle (limiter)
-    Credit    CreditHold    // reserved amount and strategy handle (billing)
-    Route     Decision      // target, fallbacks, reason, queue wait (router)
-    Outcome   Outcome       // status, usage, finish reason, error class (proxy)
+    Marks     Marks                     // monotonic offsets: Recv … UpContent, ClContent … Done (controls.md §8)
+    StageTime [MaxStages]time.Duration  // per stage, filled by the pipeline
 
-    finalizers []func(*RequestContext)  // run in reverse at the end
+    Body     []byte          // request body as received; ReleaseBody() at the first byte to the client
+    Req      *protocol.Chat  // facts from the one-pass scan (parse stage)
+    Upstream string          // which upstream served it
+    Response Response        // status and bytes already sent (written by the server's tracking writer)
+    Outcome  Outcome         // status, error code and class, ending stage, usage (+ source), finish
+                             // reason, events, keep-alive
+    // finalizers: OnFinish(f) registers, Finish() runs them once in reverse, even after a panic
 }
-
-func (rc *RequestContext) OnFinish(f func(*RequestContext))
 ```
 
-Why one record: every fact about a request is in one place, so the finalizers, the metrics and
-the journal record (architecture §9) are all built from it, and nothing is computed twice.
+Why one record: every fact about a request is in one place; metrics, the request log and later the
+journal and ledger are derived from it by one recorder (`observe`), so nothing is computed twice and
+the outputs cannot disagree.
 
 ```go
 package pipeline
-
 type Stage interface {
     Name() string
     Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) error // *protocol.Error ends the request
 }
-
-type Pipeline struct{ stages []Stage }               // order fixed in cmd/gateway
-func (p *Pipeline) Serve(w http.ResponseWriter, r *http.Request, rc *reqctx.RequestContext)
+func New(c clock.Clock, stages ...Stage) (*Pipeline, error)          // order fixed in cmd/gateway
+func (p *Pipeline) Serve(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext)
 ```
 
-`Serve` times every stage into `StageTime`, stops at the first error, writes the error in the
-protocol format, then runs the finalizers. The proxy stage is the last and writes the response itself.
+`Serve` times every stage into `StageTime`, stops at the first error, writes it in the protocol
+format if nothing was sent yet (a client that left gets nothing), and runs the finalizers. The last
+stage (proxy) writes the response itself.
 
 ## 4. Modules
 
 Each card: **Responsibility · Hides · Interface · Inside · State and concurrency · Knobs ·
-Failure · Tests and numbers · Phase**.
+Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; later cards are plans.
 
-### M1 `server`: the front door
+### M1 `server`: the front door (built, step 1.5)
 
-- **Responsibility**: accept HTTP safely and hand each request to the pipeline.
-- **Hides**: listener setup, timeouts, size limits, Cloudflare trust, shutdown order.
-- **Interface**: `server.New(cfg, publicHandler, adminHandler, opsHandler) *Server`; `Run(ctx) error`.
-- **Inside**: three `http.Server`s (public, admin, ops) with `ReadHeaderTimeout`, `MaxHeaderBytes`,
-  body limit (`http.MaxBytesReader`), idle timeout. A thin wrapper creates the `RequestContext`:
-  generates `ID`, reads `x-request-id`, resolves `ClientIP` (only from Cloudflare ranges in
-  production), sets `x-request-id` on the response, recovers panics into a 500. Shutdown: stop
-  accepting, wait for open streams up to the drain deadline (30 s), then cancel them.
-- **State and concurrency**: none of its own; `net/http` gives each request a goroutine.
-- **Knobs**: none (infrastructure).
-- **Failure**: header or body too large → 431/413; slow client → connection closed by the read
-  timeouts; panic in a handler → 500 for that request only.
-- **Tests**: slowloris and huge-body tests; panic recovery; drain with open streams.
-- **Phase**: 1.
+- **Responsibility**: accept HTTP safely and hand each request, with its body read, to the pipeline.
+- **Hides**: listeners, timeouts, size limits, the open-request and body-memory caps, request ids,
+  Cloudflare trust, panic recovery, shutdown order.
+- **Interface**: `server.New(Options{Config, Clock, Chat Handler, Models, Admin, Metrics, OnDone, Logger})`,
+  `Start()`, `Addrs()`, `Shutdown()`, `Err() <-chan error` (a listener that dies stops the process).
+- **Inside** (`middleware.go`, in order, cheapest refusal first): route (404/405) → draining → open-request
+  cap (CAS, 503) → time-ordered id and client IP → body read under the size limit, a real-time read
+  deadline and the global body budget (CAS, 503; `body.go`) → handler → `OnDone`. A tracking writer
+  records what was sent. Three HTTP/1.1 listeners (public, loopback admin, loopback ops with
+  `/healthz`, `/readyz`, `/metrics`, pprof). Shutdown: not-ready → stop accepting → drain 30 s →
+  cancel the rest.
+- **State and concurrency**: atomics only (open requests, body bytes, draining); each request's
+  goroutine owns its record. No locks.
+- **Failure**: 413 / 408 / 431 / 503; a panic answers 500 for that request only.
+- **Tests**: real TCP: slow headers, slow body, sizes by length and while reading, caps under chaos
+  (200 clients), panic isolation, IP trust table, drain with a finishing and a straggling stream, HTTP
+  corner cases (100-continue, CL+TE, HEAD, 431), listener failure.
 
-### M2 `protocol`: the language
+### M2 `jsonscan` + `protocol`: the language (built, step 1.3)
 
-- **Responsibility**: understand the OpenAI wire format just enough, and speak errors and SSE.
-- **Hides**: JSON layout, SSE framing, error format, future protocols (Anthropic `/v1/messages`,
-  Responses API) behind the same internal `Request`.
+- **Responsibility**: understand the OpenAI wire format just enough, without decoding it.
+- **Hides**: JSON grammar, SSE framing, the error format, future protocols behind the same types.
 - **Interface**:
   ```go
-  func ParseChat(body []byte) (*reqctx.Request, error)         // decodes only needed fields, keeps body
-  func (r *Request) Rewrite(opts RewriteOpts) []byte            // minimal edits: model id, include_usage
-  type SSEReader struct{...}; func (s *SSEReader) Next() (Event, error)   // one event at a time
-  type Error struct{ Status int; Code, Message, Param string }
-  func WriteError(w http.ResponseWriter, e *Error)              // OpenAI error JSON
-  func StreamError(w io.Writer, e *Error)                       // error as an SSE event (P1-5)
+  jsonscan.New(data) // pull scanner: Object/Array, Key, Str/Bool/Int/Number/Null/Skip, End; Valid, Unescape
+  protocol.ParseChat(body []byte) (*protocol.Chat, *protocol.Error) // one pass: validate all, read fields, record positions
+  (*Chat).Apply(Rewrite{Model, IncludeUsage}) []byte                 // splice edits; original slice if nothing changes
+  protocol.NewSSEReader(r, buf).Next() (Event, error)                 // event boundaries only, raw bytes kept
+  protocol.ClassifyChunk(data) (Chunk, error)                         // structural: usage, choices, finish, content, error
+  protocol.WriteError / StreamError / ModelList
   ```
-- **Inside**: `ParseChat` decodes into a small struct (`model`, `stream`, `stream_options`,
-  `max_tokens`, `max_completion_tokens`, `n`, `messages` as raw JSON) and keeps the original bytes;
-  the body is forwarded as received unless a rewrite is needed (P1-7). `SSEReader` reads with a
-  pooled buffer, splits on blank lines, bounds the event size (1 MB), recognises `[DONE]`, usage
-  events and error events without decoding token chunks.
-- **State and concurrency**: stateless; buffers from `sync.Pool`.
-- **Knobs**: none.
-- **Failure**: malformed JSON → 400 `invalid_request`; oversized SSE event → upstream error.
-- **Tests**: table tests (events split across reads, CRLF, comments, long lines), fuzz both parsers.
-- **Phase**: 1.
+- **Inside**: the scanner validates the whole body in one pass and stops only at the members the
+  caller reads; escaped keys are unescaped before comparison and every field the gateway reads may
+  appear once (parser-differential defence, D-42); `messages` is checked for structure, its text never
+  decoded; optional fields sent as `null` mean "not set".
+- **State and concurrency**: stateless.
+- **Tests and numbers**: fuzzed against `encoding/json` (validity, keys, no differential in
+  `ParseChat`), SSE identical however the stream is split, 93,595 ShareGPT requests; 8K-token body
+  22 µs (stdlib 113 µs), SSE 85 ns/event, classification 290 ns/event.
 
-### `pipeline` and `reqctx`: the skeleton
+### `parse`, `pipeline`, `reqctx`: the skeleton (built, steps 1.2 and 1.6)
 
-- **Responsibility**: run the stages in order, time them, end requests cleanly, run finalizers.
-- **Hides**: stage ordering mechanics, timing, error-to-response mapping.
-- **Interface**: §3.
-- **Inside**: a loop over stages; per-stage `time.Since`; finalizers in reverse with `defer`
-  semantics (they run even after a panic recovered by `server`).
-- **State and concurrency**: one `RequestContext` per request, owned by its goroutine; never shared.
-- **Knobs**: which implementation fills each stage (design.md §4) is decided in `cmd/gateway`.
-- **Tests**: finalizers always run (error in any stage, panic, client cancel); stage timings sum
-  to the total within 1%.
-- **Phase**: 1.
+- **Responsibility**: run the stages in order over one record; the parse stage turns the body into
+  facts (`rc.Req`) and refuses non-stream `logprobs` (D-44).
+- **Inside**: a loop over stages with per-stage timing; finalizers in reverse with `defer`
+  semantics (one panicking finalizer does not stop the others).
+- **Tests and numbers**: finalizers on error, panic and cancel; stage times sum to the total; 52 ns
+  per stage, one allocation per request.
 
-### M3 `proxy`: the relay
+### M3 `proxy`: the relay (built, step 1.6)
 
-- **Responsibility**: send the request to the chosen upstream and stream the answer back.
-- **Hides**: HTTP client details, connection pooling, header hygiene, relay loop, per-phase
-  timeouts, mid-stream errors, usage interception, retry before the first byte.
-- **Interface**: it is the last stage: `proxy.Stage{Transports, Clock}.Run(ctx, rc)` writes the
-  response; `rc.Outcome` gets status, usage, finish reason, error class; `rc.Marks` get
-  `UpConn`, `UpFirst`, `ClFirst`, `UpLast`, `ClLast`.
+- **Responsibility**: send the request upstream and relay the answer back, event by event, recording
+  what happened.
+- **Hides**: connection pooling, header hygiene, per-phase timers, the relay loop, usage handling,
+  non-stream buffering and keep-alive, upstream error mapping.
+- **Interface**: `proxy.NewUpstream(name, baseURL, key, opts)`; `&proxy.Stage{Up, Clock, T, MaxResponseBytes,
+  SettleBytesPerToken, M}` is the last pipeline stage.
 - **Inside**:
-  1. Build the upstream request from `rc.Route.Target` (base URL, credentials, model mapping from
-     `upstream`), with the client's context; copy safe headers only.
-  2. One `http.Transport` per upstream: 1,024 idle connections, 90 s idle timeout, 3 s dial,
-     15 s response-header timeout (P1-2, P1-8).
-  3. Before the first byte: on connect error or 5xx, try the next target in `rc.Route.Fallbacks`
-     (phase 3; retry budget ≤ 10%).
-  4. Relay loop in the handler goroutine: `SSEReader.Next()` → write bytes → flush; per write a
-     30 s deadline via `http.ResponseController`; an idle timer (60 s) and a first-token timer
-     (120 s) cancel the upstream context when they fire.
-  5. Usage event: recorded in `rc.Outcome.Usage`; dropped before the client if the client did not
-     ask for it (P1-7). Without usage, tokens are counted from the stream (fallback).
-  6. Error after the first byte: write an SSE error event, close (P1-5).
-  7. Client gone: the context is cancelled, the upstream request closes, vLLM aborts.
-- **State and concurrency**: transports are shared (safe for concurrent use); everything else is
-  per request. No extra goroutine per stream.
-- **Knobs**: `retry` (none · before first byte with budget).
-- **Failure**: mapped to 502 `upstream_error` / 504 `upstream_timeout` before the first byte;
-  SSE error event after.
-- **Tests**: end-to-end against `mockllm` and an in-process fake: stream, non-stream, upstream
-  error, cut, stall, client cancel at random points (100% upstream cancelled), 2,000 streams
-  without goroutine leaks; E1 added latency, E2 memory per stream.
-- **Phase**: 1 (retry in 3).
+  1. Body: `Apply` once (forced usage on streams, P1-7); headers from a whitelist only (D-43,
+     wire-contract.md); one pooled transport per upstream, compression off, no redirects.
+  2. One cancellation tree: client gone, shutdown, total time, a phase timer (response headers 15 s
+     for streams only → first content 120 s → idle 60 s, `Reset` per event), and a failed write
+     all cancel one context; the upstream request carries it.
+  3. Relay loop: split → classify → forward the exact bytes → flush; a usage-only event the
+     gateway forced is dropped; TTFT at the first content flushed; the body released at the first byte.
+  4. Waiting long before the first byte: keep-alive after 30 s (status 200, then a space for JSON or
+     an SSE comment for streams, every 20 s), so Cloudflare's 100 s idle cut never fires (D-44, BUG-11).
+  5. Errors: before the first byte a normal error response; after it an SSE error event, then close
+     (P1-5); every upstream message sanitized (no address or key, BUG-14).
+  6. No usage from the upstream: estimate in the client's favour, marked `estimated` (D-43).
+- **State and concurrency**: per request, plus the shared transport; no goroutine of its own per
+  stream (timers live in the runtime's heap); a mutex makes keep-alive stop a write barrier.
+- **Knobs**: `retry` (phase 3).
+- **Tests and numbers**: 30+ component and regression tests against a fake upstream (timers, cuts,
+  keep-alive, races under stress); whole-gateway and `make e2e` with the real mock binary; added time
+  to first byte 41 / 50 µs (p50 / p99); 63 KB heap per open stream; 100% of disconnects cancel the
+  upstream.
 
 ### M5 `upstream`: the channels
 
@@ -362,20 +354,24 @@ Failure · Tests and numbers · Phase**.
 - **Tests**: kill -9 under load (every acknowledged request present); E11 cost.
 - **Phase**: 8.
 
-### M15 `telemetry`: the numbers
+### M15 `telemetry` + `observe`: the numbers (basic form built, step 1.6)
 
-- **Responsibility**: live metrics and logs, cheap on the hot path.
-- **Hides**: metric storage, label handling, exposition format, log setup.
-- **Interface**: `telemetry.NewCounter(name, labels...)`, `NewHistogram(name, buckets, labels...)`
-  return handles; `Observe`/`Inc` are atomics; `telemetry.Handler()` writes Prometheus text;
-  `slog` logger with one line per request.
-- **Inside**: handles are created once per label combination (no map lookup per request);
-  histograms have fixed buckets with one atomic counter each; the variant label is set at start.
-- **State and concurrency**: atomics only.
-- **Knobs**: none.
-- **Failure**: none on the hot path (no I/O).
-- **Tests**: exposition format golden test; concurrent observe under `-race`.
-- **Phase**: 1 (basic), 9 (full).
+- **Responsibility**: live metrics and the request log, free on the hot path; one place decides what
+  is recorded about a request.
+- **Hides**: metric storage, labels, exposition format, log files, rotation, retention.
+- **Interface**: `telemetry.NewRegistry()`; `Counter`, `CounterVec.With`, `Gauge`, `GaugeFunc`,
+  `Histogram(Vec)` with fixed buckets; `Handler()` writes Prometheus text; `NewRequestLog(dir, queue,
+  keepDays, now, reg)` with `Write` (never blocks) and `Close`. `observe.New(reg, log, clock, stages).Done(rc)`.
+- **Inside**: one atomic per counter and per histogram bucket; bucket edges at the service promise
+  (TTFT 2 s, TPOT 33 ms) so "share within the promise" is an exact count; no per-key labels; the request
+  log is a bounded queue drained by one writer into daily files, finished days gzipped (appending, never
+  truncating), 14 days kept; `observe` derives TTFT, TTFB, TPOT, overhead and stage times from the marks.
+- **State and concurrency**: atomics; a read-write lock only where label sets are created and where
+  `Close` must exclude late writes (BUG-9).
+- **Failure**: none on the hot path; a full log queue drops and counts.
+- **Tests and numbers**: exposition golden file, concurrent observation and label creation, rotation,
+  restart and pruning, write-after-close; `Observe` 3.5 ns, 0 allocations.
+- **Phase**: 1 (basic, built), 9 (full: hourly rollups, D-34).
 
 ### M12 `admin`: the control panel (also the agent interface, D-33)
 

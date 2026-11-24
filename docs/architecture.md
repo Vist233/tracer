@@ -46,34 +46,38 @@ Dependencies point inward (module-design.md §2); stages never import each other
 ```
 llm-gateway/
 ├── cmd/                         binaries: only wiring, no logic
-│   ├── gateway/                 the server: composition root (config → modules → stages → listeners)
+│   ├── gateway/                 the server: composition root (config → modules → stages → listeners)        [built]
 │   ├── gatewayctl/              admin CLI over the admin REST API (also usable by agents)
 │   ├── migrate/                 applies database migrations (also run by gateway at start, optional)
 │   ├── loadgen/                 open-loop load generator, length distributions, abusive profiles
 │   ├── experiment/              runs variants on the same trace and seed; ablation tables
 │   └── sim/                     discrete-event simulator: router policies + the mock's engine
 ├── internal/
-│   ├── reqctx/                  leaf: RequestContext and the fact types every stage shares
-│   ├── pipeline/                runs stages in order, times them, runs finalizers
-│   ├── server/                  listeners, timeouts, size limits, request ids, client IP, drain
-│   ├── protocol/                OpenAI fields, body rewrite, SSE reader/writer, error format
+│   ├── jsonscan/                leaf: one-pass validating JSON scanner (fields and positions, no decoding)   [built]
+│   ├── protocol/                OpenAI request scan, splice rewrite, SSE reader, event classification, errors [built]
+│   ├── reqctx/                  RequestContext and the fact types every stage shares                         [built]
+│   ├── pipeline/                runs stages in order, times them, runs finalizers                           [built]
+│   ├── parse/                   the parse stage (body → facts)                                              [built]
+│   ├── server/                  listeners, timeouts, caps, request ids, client IP, drain                    [built]
 │   ├── auth/                    API key → principal (account, key settings)
 │   ├── guard/                   identity within a key, abuse signals and scores, banned words, content sampling
 │   ├── limiter/                 RPM / TPM / concurrency: Redis Lua, local fallback
 │   ├── billing/                 prices, estimator, reservation strategies, settlement, ledger, cloud cost and budgets
 │   ├── router/                  filters, split, pick, affinity, admission queue, in-flight ledger
-│   ├── proxy/                   upstream transports, relay loop, timeouts, usage, retries
+│   ├── proxy/                   upstream transports, relay loop, timers, keep-alive, usage; retries later  [built]
 │   ├── upstream/                channels, cloud endpoints, key pools, parameter and thinking mapping
 │   ├── control/                 background loops: scrape vLLM, health, config reload; publishes snapshots
 │   ├── journal/                 full request records: async writer, gzip, AES-GCM, segments, overflow
-│   ├── telemetry/               counters, histograms, Prometheus text, slog request log
+│   ├── telemetry/               counters, histograms, Prometheus text, request log                          [built]
+│   ├── observe/                 finished request → metrics + one log line (single place)                   [built]
 │   ├── admin/                   admin REST handlers, audit log
 │   ├── store/                   PostgreSQL (pgx, hand-written SQL), Redis (go-redis, scripts)
-│   ├── config/                  static configuration: types, defaults, validation
-│   ├── clock/                   injectable clock and random source (determinism, tests)
-│   └── archtest/                test that enforces the import rules
+│   ├── config/                  static configuration: types, defaults, validation                            [built]
+│   ├── clock/                   injectable clock and random source (determinism, tests)                      [built]
+│   └── archtest/                test that enforces the import rules (and a Makefile dry run)                 [built]
 ├── migrations/                  numbered SQL files (up/down), embedded into the binary
-├── scripts/redis/               Lua scripts (limits, reservations), embedded into the binary
+├── scripts/                     e2e.sh, bench.sh [built]; redis/ Lua scripts later (embedded into the binary)
+├── bench/                       saved benchmark baselines per step (no machine details)                      [built]
 ├── configs/                     example configs (no secrets): gateway.example.json, variants/*.json
 ├── deploy/                      systemd unit, docker-compose for PostgreSQL + Redis, backup script, logrotate
 ├── traces/                      recorded workloads for experiments (lengths and timing, no content)

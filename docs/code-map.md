@@ -11,10 +11,10 @@ files next to the code they test. "Phase" = when the file is first written.
 
 | File | Encapsulates |
 |---|---|
-| `context.go` | `RequestContext` (ids, variant, client IP, facts of every stage), `OnFinish` and finalizer order |
-| `marks.go` | `Marks`: monotonic timestamps (`Recv`, `Parsed`, …, `ClLast`) and derived durations (TTFT, TPOT, queue wait, gateway overhead) |
-| `facts.go` | the fact types stages exchange: `Request`, `Principal`, `Identity`, `Verdict`, `Estimate`, `LimitResult`, `CreditHold`, `Decision`, `Outcome`, `Usage` |
-| `snapshot.go` | `WorldSnapshot`: backends, channels, keys, prices, routes as published by `control` |
+| `context.go` | **built**: `RequestContext` (ids, client IP, body and its release, parsed request, upstream, response progress, `Outcome`), `OnFinish` / `Finish` |
+| `marks.go` | **built**: `Marks` (monotonic offsets `Recv` … `UpContent`, `ClContent` … `Done`) and TTFT, TTFB, TPOT, queue wait |
+| `facts.go` | phase 4+: `Principal`, `Identity`, `Verdict`, `Estimate`, `LimitResult`, `CreditHold`, `Decision` (added with each stage) |
+| `snapshot.go` | phase 3: `WorldSnapshot` published by `control` |
 
 ### `internal/jsonscan` — the scanner (phase 1, D-42)
 
@@ -26,29 +26,29 @@ files next to the code they test. "Phase" = when the file is first written.
 
 | File | Encapsulates |
 |---|---|
-| `chat.go` | `ParseChat`: one scan validates the whole body and records `model`, `stream`, `stream_options`, `max_tokens`/`max_completion_tokens`, `n`, message structure, and the byte positions needed for edits; duplicate fields rejected |
+| `chat.go` | `ParseChat`: one scan validates the whole body and records `model`, `stream`, `stream_options`, output limit, `n`, `logprobs`, message structure, and the byte positions needed for edits; duplicate fields rejected; null optional fields mean not set |
 | `rewrite.go` | `Apply`: splice edits at recorded positions (replace if the key exists, insert if not); no copy when nothing changes |
 | `sse.go` | `SSEReader` (event boundaries only, any line ending, size bound, `[DONE]`, raw bytes kept for forwarding), `StreamError` (P1-5) |
 | `chunk.go` | `ClassifyChunk`: structural scan of an event's (or a response's) top-level `usage`, `choices`, `error` |
-| `errors.go` | `Error{Status, Code, Message, Param}`, the stable code list (P1-1), `WriteError`, `StreamError` |
+| `errors.go` | `Error{Status, Code, Message, Param, RetryAfter}`, the stable code list (P1-1), `WriteError`, constructors |
 | `models.go` | `/v1/models` response shape |
 
 ### `internal/telemetry` — numbers and logs (phase 1)
 
 | File | Encapsulates |
 |---|---|
-| `metric.go` | `Counter`, `Gauge` handles (atomics), registry of label sets created at start |
-| `histogram.go` | fixed-bucket histogram, one atomic per bucket, quantile estimate for reports |
+| `metric.go` | registry; `Counter`, `Gauge`, `GaugeFunc`, `CounterVec` handles on atomics; label sets created on first use |
+| `histogram.go` | fixed-bucket histogram, one atomic per bucket, `Within(edge)`; bucket sets with edges at the promise |
 | `expose.go` | Prometheus text exposition written by hand (`/metrics`) |
-| `requestlog.go` | one JSON line per request from `RequestContext` (no prompt text), daily file rotation |
-| `slog.go` | process logger setup |
+| `requestlog.go` | queue + one writer, daily files, gzip of finished days (append), 14-day pruning, drops counted, safe late writes |
+| (`slog.go`) | not needed: `cmd/gateway` sets up `log/slog` in two lines |
 
 ### `internal/config` — static configuration (phase 1)
 
 | File | Encapsulates |
 |---|---|
-| `config.go` | config types: listeners, timeouts (P1-2), limits (P1-4), upstreams, knob choices, paths |
-| `load.go` | read JSON file + flags + environment secrets; defaults |
+| `config.go` | config types and defaults: listeners, timeouts incl. keep-alive, limits (body and response derived from the context), trusted proxies, upstream, estimate divisors, request log |
+| `load.go` | JSON over defaults (unknown fields rejected), secrets from the environment, `Derive` |
 | `validate.go` | reject impossible configs at start (with the field name) |
 
 ### `internal/clock` — determinism (phase 1)
@@ -63,17 +63,16 @@ files next to the code they test. "Phase" = when the file is first written.
 
 | File | Encapsulates |
 |---|---|
-| `stage.go` | `Stage` interface |
-| `pipeline.go` | `Serve`: run stages in order, time each, stop at the first error, write the error, run finalizers in reverse even after panics |
+| `pipeline.go` | `Stage` interface and `Serve`: run stages in order, time each, stop at the first error, write the error, run finalizers in reverse even after panics |
 
 ### `internal/server` (phase 1)
 
 | File | Encapsulates |
 |---|---|
-| `server.go` | three `http.Server`s (public, admin, ops), their timeouts and limits, `Run` and graceful drain |
-| `middleware.go` | hop 1 order: route → open-request cap → id and client IP → body → handler; panic recovery; `trackingWriter` (what was already sent) |
+| `server.go` | three HTTP/1.1 `http.Server`s (public, admin, ops), timeouts and limits, `Start`, `Shutdown` (drain), `Err` (listener failure) |
+| `middleware.go` | hop 1 order: route → draining → open-request cap (CAS) → id and client IP → body → handler; panic recovery; `trackingWriter` |
 | `id.go` | time-ordered 128-bit request id (48-bit ms + 80 random bits, D-41); client id sanitizing |
-| `body.go` | body read under the size limit, the read deadline and the global body-memory budget (D-41) |
+| `body.go` | body read under the size limit, a real-time read deadline and the global body budget; `casAdd` (never passes a limit, BUG-10) |
 | `clientip.go` | client IP from `CF-Connecting-IP` only when the peer is in Cloudflare's ranges (list loaded from config) |
 | `ops.go` | `/healthz`, `/readyz`, `/metrics`, `/debug/pprof/` on the ops listener |
 
@@ -95,13 +94,13 @@ files next to the code they test. "Phase" = when the file is first written.
 
 | File | Encapsulates |
 |---|---|
-| `stage.go` | the proxy stage: build upstream request, call, relay, fill `Outcome` and marks |
-| `transport.go` | one `http.Transport` per upstream: dial 3 s, header timeout 15 s, 1,024 idle, 90 s idle (P1-8) |
-| `headers.go` | header hygiene: drop hop-by-hop and client auth, add upstream auth, `x-request-id` upstream |
-| `relay.go` | the relay loop: read event, write, flush; write deadline; idle and first-token timers; client gone |
+| `stage.go` | the proxy stage, the cancellation tree, `Timeouts`, `Metrics`, the phase timer |
+| `transport.go` | `Upstream`: one `http.Transport` per upstream (dial 3 s, 1,024 idle, 90 s idle, compression off, no redirects, P1-8) |
+| `headers.go` | the upstream header whitelist; stream response headers |
+| `relay.go` | streams: wait for headers, keep-alive before the first event (BUG-11), the event loop, write deadlines, mid-stream errors |
 | `usage.go` | usage from the upstream, or the estimate in the client's favour when absent (D-43) |
-| `nonstream.go` | buffered non-stream answers under the derived limit; keep-alive spaces after 30 s (D-44) |
-| `errors.go` | causes on the upstream context; mapping of connect, status and stream failures; sanitizing |
+| `nonstream.go` | buffered non-stream answers under the derived limit; the shared `keepAlive` (space for JSON, comment for SSE) |
+| `errors.go` | causes on the upstream context; mapping of connect, status, non-stream-reply and stream failures; `sanitize` (key, URL, host) |
 | `retry.go` | retry before the first byte over `Route.Fallbacks`, retry budget (phase 3) |
 
 ### `internal/auth` (phase 4)
@@ -214,13 +213,14 @@ files next to the code they test. "Phase" = when the file is first written.
 
 | File | Encapsulates |
 |---|---|
-| `imports_test.go` | parses `go list -deps` output; fails on forbidden imports (module-design.md §2) |
+| `imports_test.go` | the dependency table (module-design.md §2) checked on `go list` output; third-party allow-list (D-32); Makefile dry run (BUG-6) |
 
 ## Binaries (`cmd/`, wiring only)
 
 | File | Encapsulates |
 |---|---|
-| `cmd/gateway/main.go` | composition root: load config, build modules, choose knob implementations, order stages, start listeners and loops, shut down |
+| `cmd/gateway/main.go` | **built**: composition root: config → request log → upstream → parse + proxy pipeline → recorder → server; gauges; stops on signal or listener failure |
+| `cmd/gateway/*_test.go` | whole-gateway tests (end to end, 2,000 streams, shutdown under load, added latency); `e2e_test.go` (build tag `e2e`) against the real binaries |
 | `cmd/gatewayctl/main.go` | admin CLI commands over the admin API |
 | `cmd/migrate/main.go` | apply or roll back migrations |
 | `cmd/loadgen/main.go` + `profile.go`, `arrivals.go`, `report.go` | open-loop load, length distributions, abusive profiles, percentile report (phase 2) |
@@ -235,11 +235,16 @@ files next to the code they test. "Phase" = when the file is first written.
 | `scripts/redis/limits.lua`, `reserve.lua` | atomic limit and reservation scripts |
 | `configs/gateway.example.json`, `configs/variants/*.json` | example config, experiment variants |
 | `deploy/llm-gateway.service`, `deploy/compose.yaml`, `deploy/backup.sh`, `deploy/logrotate.conf` | operations |
-| `Makefile` | `test`, `it`, `e2e`, `bench`, `load` targets (blueprint.md §3.3) |
+| `Makefile` | `test`, `race`, `linux`, `fuzz`, `corpus`, `e2e`, `bench`, `full` (built); `it`, `load` later (blueprint.md §3.3) |
+| `scripts/e2e.sh`, `scripts/bench.sh` | end-to-end run with the real binaries; saved benchmark baselines in `bench/` |
 
-## Phase 1 creates
+## Phase 1 created (built 2026-11-24)
 
-`reqctx/{context,marks,facts}.go`, `protocol/{chat,rewrite,sse,errors,models}.go`,
-`telemetry/{metric,histogram,expose,requestlog,slog}.go`, `config/*.go`, `clock/clock.go`,
-`pipeline/*.go`, `server/*.go`, `proxy/{stage,transport,headers,relay,usage}.go`,
-`archtest/imports_test.go`, `cmd/gateway/main.go`, `configs/gateway.example.json`, `Makefile`.
+`jsonscan/scan.go`, `protocol/{chat,rewrite,sse,chunk,errors,models}.go`,
+`reqctx/{context,marks}.go`, `pipeline/pipeline.go`, `parse/stage.go`,
+`server/{server,middleware,body,id,clientip,ops}.go`,
+`proxy/{stage,transport,headers,relay,nonstream,usage,errors}.go`,
+`telemetry/{metric,histogram,expose,requestlog}.go`, `observe/observe.go`, `config/*.go`,
+`clock/clock.go`, `archtest/imports_test.go`, `cmd/gateway/main.go`, `configs/gateway.example.json`,
+`Makefile`, `scripts/{e2e,bench}.sh`. Planned but not needed: `reqctx/facts.go` (comes with phase 4),
+`telemetry/slog.go`, `pipeline/stage.go` (merged into `pipeline.go`).

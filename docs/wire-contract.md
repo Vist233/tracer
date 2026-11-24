@@ -29,8 +29,9 @@ system and for reviewing what could leak where.
 | `Allow` | 405 | the allowed method |
 | `Connection: close` | 413, 408, draining | stop reading a body that will not be used |
 | error body | before the first byte | `{"error":{"message","type","param","code"}}` (P1-1) |
-| SSE error event | after the first byte | `data: {"error":{...}}`, then close, no `[DONE]` (P1-5) |
-| usage event | only if the client asked (`stream_options.include_usage`) | forwarded as received |
+| SSE error event | after the first byte | `data: {"error":{...}}`, then close, no `[DONE]` (P1-5); upstream text sanitized (BUG-14) |
+| keep-alive | no answer after 30 s | status 200, then every 20 s: one space (non-stream JSON) or `: keep-alive` SSE comment (stream) (D-44, BUG-11) |
+| usage event | only if the client asked (`stream_options.include_usage`) | forwarded as received; a usage-only event the gateway forced is dropped, usage riding on a content event is forwarded (BUG-12) |
 
 ## 3. Gateway → upstream
 
@@ -53,5 +54,5 @@ Not sent: the client's key, IP, cookies, client id, or any header not in this ta
 | status, `Content-Type` | error mapping before the first byte |
 | SSE events | forwarded as received; classified for usage, finish reason, content, errors |
 | non-stream body | classified the same way; forwarded as received |
-| error bodies | message passed to the client sanitized (no upstream URL or key), in our format |
+| error bodies, error events, 200 error objects, non-stream replies to stream requests | message passed to the client sanitized (no upstream URL, host or key), in our format |
 | other response headers | not forwarded |

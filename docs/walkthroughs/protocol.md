@@ -1,7 +1,50 @@
 # Walk-through: protocol (hop 2)
 
 Plain-language explanations of the protocol module, written for the owner's two-minute explanation.
-Code: `internal/protocol`, `internal/jsonscan`. Decisions: D-42.
+Code: `internal/jsonscan`, `internal/protocol`, `internal/parse`. Decisions: D-42, D-44.
+
+## The problem, from the data
+
+The body is already in memory and must leave unchanged. The gateway needs only a handful of facts
+from it: the model, whether it streams, the output limit, and whether the messages are well formed.
+Decoding the whole JSON would cost time and a second copy of the body; not checking it would forward
+garbage and open security holes.
+
+## jsonscan: check everything, decode nothing
+
+One walk over the bytes checks the complete JSON grammar (quotes, escapes, numbers, nesting). At
+the few fields the gateway cares about it reads the value or remembers its **position**; everything
+else is checked and skipped. Checking is not decoding, so it needs no copies. It is its own package,
+so it can be tested and replaced alone, and the same scanner reads stream events.
+
+Measured: an 8K-token request (32 KB) in 22 µs with 4 small allocations; the standard library takes
+113 µs and copies the body. All 93,595 ShareGPT conversations parse and agree with the standard library.
+
+## ParseChat: the facts, and the rules
+
+It records the model, `stream`, `stream_options`, the output limit, `n`, `logprobs`, and the
+structure of every message (an object with a valid role and a text, list or null content); the text
+itself is never decoded. Rules: `n` must be 1; an optional field sent as `null` means "not set".
+
+**Parser differential, the security lesson.** JSON allows escaped key names: `"mod\u0065l"` is `model`
+to every decoder. A gateway comparing raw bytes would bill `{"model":"cheap","mod\u0065l":"expensive"}`
+as cheap while the upstream (which keeps the last key) serves the expensive model. So keys are
+unescaped before comparison, and any field the gateway reads may appear only once. The same idea
+caught BUG-15: Python upstreams read `"logprobs": "true"` as true, so the gateway must too. A fuzz test
+checks that whatever the gateway accepts, the standard library reads identically.
+
+## Apply: edit by splicing, not re-encoding
+
+When the body must change (force usage reporting on streams; later the model alias), the recorded
+positions are used: replace the value if the key exists, insert before the closing brace if not, and
+return the original bytes untouched when nothing changes. Unknown fields, number formats and key
+order pass through exactly.
+
+## SSEReader: find event boundaries only
+
+The answer stream is split into events at blank lines (any line ending), with a 1 MB bound per event;
+the exact bytes are kept for forwarding. Tested at every possible split point, down to one byte per
+read: the events are always the same. 85 ns per event, no allocation.
 
 ## ClassifyChunk: reading one stream event
 
@@ -56,7 +99,7 @@ that nests its own `usage` inside some other object (`{"x_provider":{"usage":{..
 different branch and is ignored. A substring search would be fooled by both; the tree walk cannot be.
 Both cases are in the tests (`chunk_test.go`).
 
-### What it costs
+### What it costs (and OPT-1)
 
 One walk over a typical 200-byte event: about 290 ns, so a 2,000-token answer costs well under a
 millisecond of gateway CPU in total. Splitting the stream into events costs another 85 ns per event.

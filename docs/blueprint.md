@@ -200,7 +200,8 @@ guards its speed, with its budget (share of the < 0.5 ms p50 total).
 - `make e2e` → builds the gateway and `mockllm`, runs scenario scripts, checks invariants.
 - `make bench NAME=...` → every microbenchmark saved to `bench/NAME.txt` (CPU line dropped) for comparison between steps.
 - `make fuzz` → every fuzz target (`FUZZTIME`, default 30 s); `make corpus` → real ShareGPT requests through the parser (dataset outside the repository, test skipped without it).
-- `make full` → `test` + `fuzz` + `corpus` + saved benchmarks: run at the end of every module (with all earlier modules) and before a release.
+- `make race` → the concurrency-heavy packages 5× on 1, 4 and 8 CPUs under the race detector; `make linux` → build and vet for linux/amd64 and arm64; `make e2e` → the real gateway and mock binaries over TCP.
+- `make full` → `test` + `linux` + `race` + `fuzz` + `corpus` + `e2e` + saved benchmarks: run at the end of every module (with all earlier modules) and before a release.
 - `make load PROFILE=...` → `loadgen` against gateway + mock, writes a result folder (phase 2).
 - CI on the private remote runs `test`, `it`, `e2e`; performance runs on a fixed machine, not CI.
 

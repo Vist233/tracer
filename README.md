@@ -40,7 +40,7 @@ Reference:
 [learning.md](docs/learning.md) (what the owner learns per phase),
 [phases/](docs/phases/) (phase briefs: phase-0.md done, phase-1.md, step-1.6-proxy.md),
 [tools/mockllm](tools/mockllm/README.md) (mock upstream, calibration),
-[walkthroughs/](docs/walkthroughs/) (plain-language explanations per module: protocol.md, proxy.md),
+[walkthroughs/](docs/walkthroughs/) (plain-language explanation of every phase-1 module, in reading order),
 [bugs.md](docs/bugs.md) (every defect and race found, cause, fix, guarding test),
 [deploy-linux.md](docs/deploy-linux.md) (Linux settings to check before load tests and deployment),
 [wire-contract.md](docs/wire-contract.md) (every header in and out),
@@ -61,13 +61,14 @@ Decided 2026-11-23: standard library + `pgx` + `go-redis` (D-32); agents use the
 routing = self-hosted vs API split + load-aware GPU choice + prefix-cache affinity (D-36); AI writes
 all code, owner decides (D-37); mock is a standalone tool (D-38); phase 1 contracts: error format,
 timeouts, limits, request ids, forced usage, connection pool (D-39); backups local first, request log
-14 days (D-40); hop 1 caps, derived body limit, time-ordered ids, HTTP/1.1 (D-41); one-pass scanner, splice rewrite, estimate ÷ 3.8, worst-case output reservation with a cap, structural SSE classification, P1-5 (D-42).
+14 days (D-40); hop 1 caps, derived body limit, time-ordered ids, HTTP/1.1 (D-41); one-pass scanner, splice rewrite, estimate ÷ 3.8, worst-case output reservation with a cap, structural SSE classification, P1-5 (D-42); proxy: header whitelist, one cancellation tree, TTFT at first content, usage estimate in the client's favour, metrics without per-key labels, full client IP in the log (D-43); keep-alive after 30 s for non-stream and (in review) stream waits, derived response limit, non-stream logprobs refused (D-44).
 
 Open, with the step that needs each (execution-plan.md §5): O-2 and O-3 (step 3.1),
 O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here.** Work proceeds hop by hop along the data path (discuss → build → test → commit,
-one commit per step, D-41 for hop 1). Done: steps 1.1 (skeleton), 1.2 (`reqctx`, `pipeline`,
-`protocol/errors.go`), 1.5 (`server`, hop 1), 1.3 (`jsonscan` + `protocol`, hop 2, D-42). Step 1.6 done
-(proxy, telemetry, `cmd/gateway`; results in `docs/phases/step-1.6-proxy.md` §11). Next: the owner's
-walk-through of phase 1, then step 2 (load generator, E1/E2). Interview notes grow in `docs/highlights.md` with every step.
+**Resume here.** Phase 1 is built, reviewed and hardened (2026-11-24): a working gateway with
+`make full` green (132 tests, 5 fuzz targets, race runs on 1/4/8 CPUs, ShareGPT corpus, e2e with the
+real binaries); results in `docs/phases/step-1.6-proxy.md` §11, defects in `docs/bugs.md` (BUG-1..15).
+Next: the owner's phase-1 walk-through (`docs/walkthroughs/README.md`, in reading order), approval of
+each module in `docs/modules.md`, then step 2 of `docs/execution-plan.md` (load generator, E1 and E2).
+Work proceeds hop by hop along the data path: discuss → build → test → commit, one commit per step.

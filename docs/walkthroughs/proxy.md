@@ -20,6 +20,10 @@ client ◄── event, flush ◄── classify ◄── read ◄───┘ 
 3. **Finish**: record usage (exact, or estimated in the client's favour if the upstream sent none),
    release everything, write metrics and one log line.
 
+Every error text that comes from the upstream is sanitized before it reaches the client (no upstream
+address, host or key), whichever path it takes (BUG-14). A usage-only event the gateway forced is
+dropped; usage riding on a content event is forwarded, or the last text would be lost (BUG-12).
+
 ## One switch stops everything
 
 Five different things can end a stream: the client leaves, the server shuts down, the total time runs
@@ -35,12 +39,15 @@ only), then "first content within 120 s", then "no silence longer than 60 s". Th
 the Go runtime's timer table; nothing waits on it. Every event moves its deadline forward (`Reset`).
 Only if it is ever reached does it run, once, and cancel the context with the phase's reason.
 
-## Non-stream answers that take long
+## Long waits before the first byte
 
-A non-stream answer sends nothing until it is complete; Cloudflare cuts a connection that is silent
-for 100 s. After 30 s without an answer, the gateway sends status 200 and then a space every 20 s.
-JSON allows leading spaces, so clients parse the answer normally. Short answers never see this and
-keep exact error codes; for long ones a late error arrives as an error JSON with status 200 (counted).
+Cloudflare cuts a connection that is silent for 100 s. Two waits can be longer: a non-stream answer
+sends nothing until it is complete, and a stream sends nothing until the upstream's first event (a long
+prefill can take tens of seconds, and the gateway allows 120 s). After 30 s without anything to send,
+the gateway sends status 200 and then, every 20 s, one space (non-stream: JSON allows leading spaces)
+or an SSE comment line (stream: clients ignore comments). Short requests never see this and keep exact
+error codes; after it, a late error arrives as an error JSON (non-stream) or an SSE error event (stream),
+and is counted.
 
 ## What it costs
 
@@ -54,4 +61,6 @@ keep exact error codes; for long ones a late error arrives as an error JSON with
 
 BUG-1 (a race: the keep-alive timer could fire before it was stored), BUG-2 (a client that stopped
 reading was recorded as "gone"), BUG-3 (the header timeout would have killed long non-stream answers),
-BUG-8 (a restart could overwrite a day of the request log). Each has a test that now guards it.
+BUG-11 (streams could be cut by Cloudflare before the first token), BUG-12 (usage on the final event
+swallowed it), BUG-13 (a JSON reply to a stream request gave a vague error), BUG-14 (unsanitized
+upstream error text). Each has a test named after it.

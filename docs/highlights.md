@@ -145,3 +145,20 @@ databases only where needed, batched), then byte work (each byte touched once).
   open stream finish, then exits 0. Defects found on the way, each now guarded by a test: a timer race,
   a misclassified slow client, a timeout that would have killed long non-stream answers, a restart that
   could overwrite a day of logs (docs/bugs.md).
+
+### 2.7 How correctness was proven, not assumed (phase 1 review)
+
+- **Problem**: concurrent code that passes its tests can still be wrong under timing nobody wrote a
+  test for; a gateway in front of paid APIs must also never leak secrets or be fooled by its input.
+- **Method**: every bug gets a test named after it (`TestBUG1…`–`TestBUG15…`); stress tests aimed at
+  a specific kind of failure (writers racing a close, timers firing as events arrive, 200 chaotic
+  clients against shared caps); `make race` repeats the concurrency-heavy packages on 1, 4 and 8 CPUs;
+  differential fuzzing against the standard library; an independent bug-hunting agent reviewing the code
+  in parallel; the real binaries end to end; Linux build and vet for the deployment target.
+- **What it found**: two races that only show under timing (a timer firing before it was stored; a
+  shared cap that briefly passed its limit, refusing requests that fit, fixed with compare-and-swap), a
+  shutdown crash (a log write after close), a restart that could overwrite a day of logs, a security leak
+  (unsanitized upstream error text on three paths), two parser differentials (escaped keys; Python's
+  coercion of `"true"`), and a deployment gap (Cloudflare cutting streams before a long first token).
+  15 defects in all, each fixed and guarded (bugs.md).
+- **Evidence**: 132 tests, 5 fuzz targets, coverage 85–98% per package, `make full` green.

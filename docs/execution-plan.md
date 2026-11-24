@@ -24,6 +24,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 ## 1. Milestone A — works on the owner's domain
 
 ### Step 1.1 · Repository skeleton
+- **Done 2026-11-24.**
 - **Build**: `go.mod` (`llmgateway`), `go.work` (gateway + `tools/mockllm`), `Makefile` (`test`,
   `it`, `e2e`, `bench`, `load`), `internal/archtest`, `internal/clock`, `internal/config`,
   `configs/gateway.example.json`, package `doc.go` files.
@@ -31,11 +32,13 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Exit**: `make test` green on an empty skeleton.
 
 ### Step 1.2 · Shared record and skeleton (phase 1)
+- **Done 2026-11-24**: 52 ns per stage.
 - **Build**: `reqctx` (`context.go`, `marks.go`, `facts.go`), `pipeline`.
 - **Tests**: finalizers run on error, panic and cancel, in reverse order; stage times sum to total.
 - **Bench**: pipeline overhead per stage ≤ 0.2 µs.
 
 ### Step 1.3 · Protocol (phase 1)
+- **Done 2026-11-24** (D-42): one-pass scanner `jsonscan`; 8K-token body 22 µs, SSE 85 ns/event, 0 allocations.
 - **Owner decides**: P1-5 (error event after the first byte; recommended).
 - **Build**: `protocol` (`chat.go`, `rewrite.go`, `sse.go`, `errors.go`, `models.go`).
 - **Tests**: table tests (events split across reads, CRLF, long lines, `[DONE]`, usage, error
@@ -43,16 +46,19 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Bench**: `ParseChat` on an 8K-token body ≤ 50 µs; SSE `Next` ≤ 1 µs per event, 0 allocations.
 
 ### Step 1.4 · Telemetry basics (phase 1)
+- **Done 2026-11-24** (built with step 1.6, plus `observe`): `Observe` 3.5 ns, 0 allocations.
 - **Build**: `telemetry` (`metric.go`, `histogram.go`, `expose.go`, `requestlog.go`, `slog.go`).
 - **Tests**: exposition golden file; concurrent observe under `-race`; request log has no prompt text.
 - **Bench**: `Observe` ≤ 20 ns, 0 allocations.
 
 ### Step 1.5 · Server (phase 1)
+- **Done 2026-11-24** (D-41).
 - **Build**: `server` (`server.go`, `middleware.go`, `clientip.go`, `ops.go`).
 - **Tests**: slow headers, huge body (413), panic → 500 for that request only, drain with open
   streams, client IP trusted only from configured ranges.
 
 ### Step 1.6 · Proxy and the first gateway binary (phase 1)
+- **Done 2026-11-24** (D-43, D-44): results in phases/step-1.6-proxy.md §11; review and concurrency hardening in bugs.md (BUG-1..15).
 - **Build**: `proxy` (`stage.go`, `transport.go`, `headers.go`, `relay.go`, `usage.go`),
   `cmd/gateway/main.go` (one upstream from config).
 - **Tests**: e2e against `mockllm`: stream, non-stream, upstream 5xx, cut, stall, timeouts (P1-2),
@@ -61,7 +67,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Numbers (first look)**: added TTFT p50/p99 vs direct (`instant` profile); memory per stream.
 - **Exit**: phase 1 done; walk-through of server, protocol, proxy.
 
-### Step 2 · Load generator and experiment runner (phase 2)
+### Step 2 · Load generator and experiment runner (phase 2) ← next (after the phase-1 walk-through)
 - **Owner decides**: the standard workloads (short chat, long input, mixed, agent sessions) and
   their length distributions; open-loop arrival rates.
 - **Build**: `cmd/loadgen` (open loop, Poisson and bursty arrivals, length distributions, many keys
