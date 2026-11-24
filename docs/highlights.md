@@ -121,5 +121,8 @@ databases only where needed, batched), then byte work (each byte touched once).
   0 allocations**; classifying a token event **290 ns** (budget 1 µs per event for both). The SSE
   reader returns the same events however the stream is split, down to one byte per read (tested at
   every split point and fuzzed).
+- **Real data**: all 93,595 ShareGPT conversations, turned into requests, parse, agree with
+  `encoding/json` and survive the usage rewrite; 621 MB in 0.53 s (1.2 GB/s). (Only 0.8% contain Chinese,
+  so this corpus does not test the 3.8 divisor; real traffic will.)
 - **Measured candidate, not applied** (optimizations are the owner's call): `ClassifyChunk` makes 5
   small allocations per event (closures); removing them would cut GC work on long streams.

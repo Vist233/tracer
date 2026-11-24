@@ -29,7 +29,7 @@ many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it 
 | 5 | [master-plan.md](docs/master-plan.md) | practices, testing, invariants, failure policies, budgets, milestones A–D |
 | 5b | [execution-plan.md](docs/execution-plan.md) | every step from now to the end: decisions, files, tests, numbers, exit criteria, decision calendar |
 | 6 | [roadmap.md](docs/roadmap.md) | phases 0–13 with decisions, experiments and milestones |
-| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-42), open questions, AI defaults |
+| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-43), open questions, AI defaults |
 
 Reference:
 [architecture.md](docs/architecture.md) (layers, request lifecycle, scheduling, abuse detection, journal),
@@ -38,9 +38,10 @@ Reference:
 [scorecard.md](docs/scorecard.md) (target numbers),
 [survey.md](docs/survey.md) (how existing products work and where they break),
 [learning.md](docs/learning.md) (what the owner learns per phase),
-[phases/](docs/phases/) (phase briefs: phase-0.md done, phase-1.md),
+[phases/](docs/phases/) (phase briefs: phase-0.md done, phase-1.md, step-1.6-proxy.md),
 [tools/mockllm](tools/mockllm/README.md) (mock upstream, calibration),
 [walkthroughs/](docs/walkthroughs/) (plain-language explanations per module: protocol.md),
+[wire-contract.md](docs/wire-contract.md) (every header in and out),
 [optimizations.md](docs/optimizations.md) (measured optimizations waiting for the owner),
 `bench/` (saved benchmark baselines per step).
 
@@ -64,5 +65,6 @@ O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
 **Resume here.** Work proceeds hop by hop along the data path (discuss → build → test → commit,
 one commit per step, D-41 for hop 1). Done: steps 1.1 (skeleton), 1.2 (`reqctx`, `pipeline`,
-`protocol/errors.go`), 1.5 (`server`, hop 1), 1.3 (`jsonscan` + `protocol`, hop 2, D-42). Next: 1.4
-telemetry, then 1.6 proxy and `cmd/gateway` (hops 9–10, the first runnable gateway). Interview notes grow in `docs/highlights.md` with every step.
+`protocol/errors.go`), 1.5 (`server`, hop 1), 1.3 (`jsonscan` + `protocol`, hop 2, D-42). Next: step 1.6
+(plan: `docs/phases/step-1.6-proxy.md`, D-43; two open questions there): proxy, basic telemetry,
+`cmd/gateway` — the first runnable gateway. Corpus: 93,595 ShareGPT requests pass (`make corpus`). Interview notes grow in `docs/highlights.md` with every step.
