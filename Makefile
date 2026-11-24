@@ -18,9 +18,10 @@ unit:
 	$(GO) test -race ./...
 	cd tools/mockllm && $(GO) test -race ./...
 
-## bench: microbenchmarks, 10 runs each, for benchstat comparison between commits
+## bench: every microbenchmark, saved as bench/$(NAME).txt (default: latest) for later comparison
+NAME ?= latest
 bench:
-	$(GO) test -run '^$$' -bench . -benchmem -count 10 ./... | tee bench.out
+	scripts/bench.sh $(NAME)
 
 it:
 	@echo "make it: integration tests with PostgreSQL and Redis arrive in step 4.1"; exit 1
