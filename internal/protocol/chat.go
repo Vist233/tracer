@@ -38,6 +38,62 @@ type Chat struct {
 
 	Messages int // number of messages
 	Close    int // offset of the body's closing '}'
+
+	members []Member // every top-level member, in order
+	inline  [12]Member
+}
+
+// Member is one top-level member of the body: the key with its quotes, and the value.
+type Member struct {
+	KeyStart, KeyEnd, ValStart, ValEnd int32
+	decoded                            string // the key, when it was written with escapes
+}
+
+// Members returns the top-level members in order.
+func (c *Chat) Members() []Member { return c.members }
+
+// Key returns member i's key.
+func (c *Chat) Key(i int) string {
+	m := &c.members[i]
+	if m.decoded != "" {
+		return m.decoded
+	}
+	return string(c.Body[m.KeyStart+1 : m.KeyEnd-1])
+}
+
+// Value returns member i's value as written.
+func (c *Chat) Value(i int) []byte { return c.Body[c.members[i].ValStart:c.members[i].ValEnd] }
+
+// Find returns the index of the only member with this key; n is how many there are.
+func (c *Chat) Find(key string) (index, n int) {
+	for i := range c.members {
+		m := &c.members[i]
+		if m.decoded == key || m.decoded == "" && string(c.Body[m.KeyStart+1:m.KeyEnd-1]) == key {
+			index = i
+			n++
+		}
+	}
+	return index, n
+}
+
+// openMember records a key before its value is scanned: an escaped key lives in a buffer that scanning
+// the value reuses.
+func (c *Chat) openMember(key []byte, keyStart, valStart int) Member {
+	m := Member{KeyStart: int32(keyStart), ValStart: int32(valStart)}
+	end := keyStart + 1 + len(key)
+	if end < len(c.Body) && c.Body[end] == '"' && string(c.Body[keyStart+1:end]) == string(key) {
+		m.KeyEnd = int32(end + 1)
+		return m
+	}
+	m.decoded = string(key)
+	_, e, _ := jsonscan.New(c.Body[keyStart:]).Skip()
+	m.KeyEnd = int32(keyStart + e)
+	return m
+}
+
+func (c *Chat) closeMember(m Member, valEnd int) {
+	m.ValEnd = int32(valEnd)
+	c.members = append(c.members, m)
 }
 
 // field bits for duplicate detection.
@@ -60,6 +116,7 @@ var validRoles = map[string]bool{"system": true, "developer": true, "user": true
 // (equal if both are given); n absent or 1; no field the gateway reads may appear twice.
 func ParseChat(body []byte) (*Chat, *Error) {
 	c := &Chat{Body: body}
+	c.members = c.inline[:0]
 	s := jsonscan.New(body)
 	if err := s.Object(); err != nil {
 		return nil, invalidJSON(err)
@@ -82,6 +139,7 @@ func ParseChat(body []byte) (*Chat, *Error) {
 			c.Close = closePos
 			break
 		}
+		member := c.openMember(key, s.KeyStart(), s.Pos())
 		var perr *Error
 		// An optional field sent as null means "not set" (some SDKs send nulls for unset fields).
 		// model and messages are required, so null stays an error for them; stream_options handles
@@ -91,6 +149,7 @@ func ParseChat(body []byte) (*Chat, *Error) {
 				return nil, perr
 			}
 			_ = s.Null()
+			c.closeMember(member, s.Pos())
 			continue
 		}
 		switch string(key) {
@@ -149,6 +208,7 @@ func ParseChat(body []byte) (*Chat, *Error) {
 		if perr != nil {
 			return nil, perr
 		}
+		c.closeMember(member, s.Pos())
 	}
 	if err := s.End(); err != nil {
 		return nil, invalidJSON(err)

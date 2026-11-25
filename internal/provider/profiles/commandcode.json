@@ -1,0 +1,16 @@
+{
+  "id": "commandcode",
+  "request": [
+    {"member": "reasoning_effort", "when": "none", "set": "off"},
+    {"member": "thinking", "refuse": "this channel ignores it; use reasoning_effort (\"none\" turns thinking off)"},
+    {"member": "enable_thinking", "refuse": "this channel ignores it; use reasoning_effort (\"none\" turns thinking off)"},
+    {"member": "chat_template_kwargs", "refuse": "this channel ignores it; use reasoning_effort (\"none\" turns thinking off)"},
+    {"member": "reasoning", "refuse": "this channel ignores it; use reasoning_effort (\"none\" turns thinking off)"}
+  ],
+  "errors": [
+    {"status": 403, "field": "code", "equals": "content_policy_refused", "kind": "client"},
+    {"status": 403, "field": "code", "equals": "model_region_unavailable", "kind": "config", "scope": "model"},
+    {"status": 403, "field": "code", "equals": "upstream_refused", "kind": "overload", "scope": "model"},
+    {"status": 400, "field": "code", "equals": "unsupported_model", "kind": "config", "scope": "model"}
+  ]
+}

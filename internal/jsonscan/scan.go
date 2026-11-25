@@ -63,6 +63,7 @@ type Scanner struct {
 	pos    int
 	depth  int
 	keyBuf []byte
+	keyAt  int // see KeyStart
 }
 
 // New returns a scanner over data.
@@ -180,6 +181,7 @@ func (s *Scanner) Key() (key []byte, ok bool, closePos int, err error) {
 		return nil, false, 0, s.fail("missing ',' between members")
 	}
 	start := s.pos
+	s.keyAt = start
 	escaped, err := s.str()
 	if err != nil {
 		return nil, false, 0, err
@@ -198,6 +200,9 @@ func (s *Scanner) Key() (key []byte, ok bool, closePos int, err error) {
 	s.ws()
 	return key, true, 0, nil
 }
+
+// KeyStart is the offset of the opening quote of the key Key returned last.
+func (s *Scanner) KeyStart() int { return s.keyAt }
 
 // Elem prepares the next array element. It returns false at the closing ']', which is consumed.
 func (s *Scanner) Elem() (bool, error) {

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"model\":\"0\",\"messages\":[{\"role\":\"user\",\"content\":\"0\"}],\"0\":0,\"d\":null}")

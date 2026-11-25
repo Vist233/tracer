@@ -20,6 +20,7 @@ var allowed = map[string][]string{
 	"jsonscan":  nil,
 	"config":    nil,
 	"protocol":  {"jsonscan"},
+	"provider":  {"protocol", "jsonscan"},
 	"telemetry": nil,
 	"archtest":  nil,
 	// the shared record wraps protocol's parsed request
