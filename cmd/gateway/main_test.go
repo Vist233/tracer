@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -489,5 +491,108 @@ func TestReloadDuringStreams(t *testing.T) {
 	wg.Wait()
 	if bad.Load() != 0 {
 		t.Fatalf("%d streams were disturbed by reloads", bad.Load())
+	}
+}
+
+// Many users with large inputs at once, two channels of which one often fails, a small body budget, users
+// that leave in the middle: what reaches a provider is byte for byte what the user sent (also on the second
+// attempt), the budget is never passed, and nothing is left over. The race detector runs this too.
+func TestUsersWithLargeInputs(t *testing.T) {
+	users, rounds := 40, 6
+	if testing.Short() {
+		users, rounds = 16, 2
+	}
+	const budget = 5 << 20
+	var seen, corrupt, n atomic.Int64
+	mk := func(failEvery int64) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				return // the user left
+			}
+			var v struct {
+				User     string
+				Messages []struct{ Content string }
+			}
+			if json.Unmarshal(b, &v) != nil || int64(len(b)) != r.ContentLength || fmt.Sprintf("%x", sha256.Sum256([]byte(v.Messages[0].Content))) != v.User {
+				corrupt.Add(1)
+			}
+			seen.Add(1)
+			if failEvery > 0 && n.Add(1)%failEvery == 0 {
+				w.Header().Set("Retry-After-Ms", "1")
+				w.WriteHeader(503)
+				return
+			}
+			io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":1}}`)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	a, b := mk(2), mk(0)
+	g := start(t, a.URL, func(c *config.Config) {
+		c.Channels = append(c.Channels, config.Channel{ID: "second", BaseURL: b.URL, Profile: json.RawMessage(`"openai"`), Models: map[string]string{"qwen3.6": "a-longer/upstream-name"}})
+		c.Routing["qwen3.6"] = []string{"fake", "second"}
+		c.Limits.BodyBudgetBytes = budget
+		c.Limits.MaxBodyBytes = 4 << 20
+	})
+	stop := make(chan struct{})
+	var peak float64
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+				var v float64
+				fmt.Sscan(metric(t, g.ops, "llmgw_body_bytes"), &v)
+				peak = max(peak, v)
+			}
+		}
+	})
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: users}}
+	defer client.CloseIdleConnections()
+	var ok, refused, left atomic.Int64
+	var wg sync.WaitGroup
+	for u := range users {
+		wg.Go(func() {
+			r := rand.New(rand.NewPCG(3, uint64(u)))
+			for range rounds {
+				text := strings.Repeat(string(rune('a'+r.IntN(26)))+" é\\", (100_000+r.IntN(400_000))/5)
+				q, _ := json.Marshal(text)
+				body := fmt.Sprintf(`{"model":"qwen3.6","user":"%x","messages":[{"role":"user","content":%s}]}`, sha256.Sum256([]byte(text)), q)
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				if r.IntN(5) == 0 {
+					ctx, cancel = context.WithTimeout(context.Background(), time.Duration(r.IntN(20))*time.Millisecond)
+				}
+				req, _ := http.NewRequestWithContext(ctx, "POST", "http://"+g.public+"/v1/chat/completions", strings.NewReader(body))
+				resp, err := client.Do(req)
+				switch {
+				case err != nil:
+					left.Add(1)
+				case resp.StatusCode == 200:
+					ok.Add(1)
+				case resp.StatusCode == 503:
+					refused.Add(1)
+				default:
+					t.Errorf("status %d", resp.StatusCode)
+				}
+				if err == nil {
+					_, _ = io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+				}
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+	close(stop)
+	watcher.Wait()
+	for end := time.Now().Add(5 * time.Second); metric(t, g.ops, "llmgw_body_bytes") != "0" && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Logf("ok %d, refused %d, left %d, provider saw %d, peak body bytes %.1f MB of %d MB", ok.Load(), refused.Load(), left.Load(), seen.Load(), peak/(1<<20), budget>>20)
+	if corrupt.Load() != 0 || peak > budget || ok.Load() == 0 || !testing.Short() && refused.Load() == 0 || metric(t, g.ops, "llmgw_body_bytes") != "0" || metric(t, g.ops, "llmgw_open_requests") != "0" {
+		t.Fatalf("corrupt %d, peak %.0f, left over: body %s open %s", corrupt.Load(), peak, metric(t, g.ops, "llmgw_body_bytes"), metric(t, g.ops, "llmgw_open_requests"))
 	}
 }

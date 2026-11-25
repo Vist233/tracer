@@ -1,0 +1,65 @@
+#!/bin/sh
+# The whole test process. scripts/test.sh check   (short, about 3 minutes: before every push)
+#                         scripts/test.sh release (long, 1 to 2 hours: before a version is published)
+# Every step runs even after a failure; the table at the end and the exit code say what failed. Logs:
+# bin/test/MODE/STEP.log. Both kinds of race are in both modes: data races (the race detector) and user
+# races (many users against invariants: one probe at a reset, budgets never passed, nothing left over).
+set -u
+cd "$(dirname "$0")/.."
+mode=${1:-check}
+out=bin/test/$mode
+mkdir -p "$out"
+rm -f "$out"/*.log "$out"/summary.txt
+failed=0
+step() { # name command...
+  name=$1; shift
+  s=$(date +%s)
+  if sh -c "$*" >"$out/$name.log" 2>&1; then r=ok; else r=FAIL; failed=1; fi
+  printf '%-26s %-5s %5ss  %s\n' "$name" "$r" "$(($(date +%s) - s))" "$(note "$name")" | tee -a "$out/summary.txt"
+  if [ $r = FAIL ]; then grep -E -m 3 -- '--- FAIL|DATA RACE|panic:|FAIL|rror' "$out/$name.log" | sed 's/^/    /'; fi
+}
+note() { # one fact from the log, where there is one
+  grep -hE -o 'DATA RACE|complete [0-9]+, refused [0-9]+, reported cuts [0-9]+|ok [0-9]+, refused [0-9]+, left [0-9]+|race reports: [0-9]+|heap \+[0-9.]+ KB per stream' "$out/$1.log" 2>/dev/null | sort -u | tr '\n' ';' | cut -c1-100
+}
+# The user-race tests, by name, so a new one named TestUsers... or ...Race... joins by itself.
+users='Users|Race|Chaos|Stress|Probe|Reload|Concurrent|Leak|Shutdown'
+fuzz() { # seconds
+  for t in jsonscan:FuzzValid jsonscan:FuzzKeys jsonscan:FuzzUnescape protocol:FuzzParseChat protocol:FuzzSSE protocol:FuzzClassifyChunk protocol:FuzzEdit provider:FuzzClassify provider:FuzzTranslate; do
+    # "context deadline exceeded" with no failing input is the Go tool stopping late, not a finding.
+    step "fuzz-${t#*:}" "go test -run '^\$' -fuzz '^${t#*:}\$' -fuzztime ${1}s ./internal/${t%:*} >$out/f.tmp 2>&1; r=\$?; cat $out/f.tmp; [ \$r = 0 ] || { grep -q 'context deadline exceeded' $out/f.tmp && ! grep -qE 'Failing input|panic' $out/f.tmp; }"
+  done
+}
+
+echo "== $mode, commit $(git describe --always --dirty --abbrev=12)"
+step format      'test -z "$(gofmt -s -l .)" || { gofmt -s -l .; exit 1; }'
+step vet         'go vet ./... && go vet -tags e2e ./cmd/gateway && go vet -tags stress ./cmd/gateway && go vet -tags live ./cmd/gateway && (cd tools/mockllm && go vet ./...) && (cd tools/loadgen && go vet ./...)'
+step linux       'make linux'
+step static      'go test -count=1 ./internal/archtest'
+step unit-race   'go test -race -short ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...)'
+step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/gateway"
+step e2e         'scripts/e2e.sh'
+
+if [ "$mode" = check ]; then
+  fuzz 3
+else
+  # One process per repetition: the race detector's own memory grows with repetitions (bugs.md).
+  for cpu in 1 4 8; do for rep in 1 2 3 4 5; do
+    step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/gateway"
+  done; done
+  step users-long  "go test -race -count=5 -v -timeout 30m -run 'Users|Chaos|Probe|Reload' ./internal/dispatch ./internal/capacity"
+  step large-race  "go test -race -count=3 -v -timeout 30m -run 'LargeInputs' ./cmd/gateway"
+  fuzz 60
+  step corpus      'make corpus'
+  step stress      'scripts/stress.sh plain && scripts/stress.sh race'
+  step repeatable  'make load SPEC=repeatability'
+  step bench       'scripts/bench.sh release'
+  if docker info >/dev/null 2>&1; then
+    step docker-tests  'scripts/docker.sh test'
+    step docker-stress 'scripts/docker.sh stress'
+  else
+    echo "docker is not running: Linux steps skipped" | tee -a "$out/summary.txt"
+  fi
+  if [ -n "${COMMANDCODE_API_KEY:-}" ] && [ "${LIVE:-0}" = 1 ]; then step live 'make live'; else echo "live test skipped (LIVE=1 to run it; it costs a little)" | tee -a "$out/summary.txt"; fi
+fi
+[ $failed = 0 ] && echo "== $mode: all ok" || echo "== $mode: FAILED, see $out"
+exit $failed

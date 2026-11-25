@@ -2,7 +2,23 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress load
+.PHONY: check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress live load
+
+## check: the short process, before every push (about 3 minutes): everything once, both kinds of race, short fuzz
+check:
+	scripts/test.sh check
+
+## release: the long process, before publishing a version (1 to 2 hours); LIVE=1 adds the paid provider test
+release:
+	scripts/test.sh release
+
+## quick: seconds; what the pre-commit hook runs
+quick: fmt-check vet
+	$(GO) test ./internal/archtest
+
+## hooks: run quick before commits and check before pushes
+hooks:
+	git config core.hooksPath scripts/hooks
 
 ## test: formatting, vet, and every unit/contract/component test with the race detector
 test: fmt-check vet unit
@@ -71,6 +87,10 @@ e2e:
 stress:
 	scripts/stress.sh plain
 	scripts/stress.sh race
+
+## live: small paid calls to the configured provider (key from the environment)
+live:
+	$(GO) test -tags live -run TestLive -v -count=1 -timeout 15m ./cmd/gateway
 
 ## docker-test / docker-stress: the same checks on Linux, in a 4 GB container (scripts/docker.sh)
 docker-test:
