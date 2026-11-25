@@ -223,8 +223,14 @@ files next to the code they test. "Phase" = when the file is first written.
 | `cmd/gateway/*_test.go` | whole-gateway tests (end to end, 2,000 streams, shutdown under load, added latency); `e2e_test.go` (build tag `e2e`) against the real binaries |
 | `cmd/gatewayctl/main.go` | admin CLI commands over the admin API |
 | `cmd/migrate/main.go` | apply or roll back migrations |
-| `cmd/loadgen/main.go` + `profile.go`, `arrivals.go`, `report.go` | open-loop load, length distributions, abusive profiles, percentile report (phase 2) |
-| `cmd/experiment/main.go` | run variants on one trace and seed, collect results (phase 2) |
+| `tools/loadgen/trace` | trace file, arrival processes, ShareGPT and Mooncake sources, prompt text |
+| `tools/loadgen/workload` | the four standard workloads |
+| `tools/loadgen/load` | open-loop runner, own SSE reader, result classes |
+| `tools/loadgen/report` | percentiles, goodput, validity |
+| `tools/loadgen/experiment` + `cmd/experiment` | fresh processes per run, sweeps, capacity search, tables |
+| `experiments/*.json` | experiment specs (`make load SPEC=...`) |
+| `scripts/stress.sh`, `cmd/gateway/stress_test.go` | `make stress`: held streams, overload, chaos; plain and race builds |
+| `scripts/docker.sh`, `scripts/colab_run.py` | the same on Linux: container, Colab CPU runtime |
 | `cmd/sim/main.go` | router policies + mock engine in virtual time (phase 3) |
 
 ## Non-Go files

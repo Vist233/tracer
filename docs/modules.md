@@ -40,7 +40,7 @@ Order follows the request path. "Writes" = who writes the code (D-37: the AI wri
 | M1 | `server` | listeners (public, admin, ops), timeouts, size limits, Cloudflare trust, graceful shutdown, open-request and body-memory caps (D-41) | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/server.md) |
 | M2 | `protocol` + `jsonscan` | one-pass validating scan of the request (fields and positions), byte-splice rewrite, SSE reader, structural event classification, error format (D-42) | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/protocol.md) |
 | M3 | `proxy` (+ `parse` stage, `cmd/gateway`) | stream relay, flush, one cancellation tree, usage interception and estimate, non-stream keep-alive (D-43, D-44); retry before first byte in phase 3 | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/proxy.md, foundation.md) |
-| M4 | `loadgen` (tool) | open-loop load with real length distributions, many keys and IPs, abusive profiles | AI | 2 | pending |
+| M4 | `loadgen` (tool) | open-loop load with real length distributions, many keys and IPs, abusive profiles | AI | 2 | built 2026-11-25 (`tools/loadgen`), walk-through pending |
 | M5 | `upstream` | one client per channel: vLLM and cloud providers, parameter and model mapping, key pools, health | AI | 3 | pending |
 | M6 | `control` | background loops: scrape vLLM `/metrics`, health checks, config reload; publish snapshots | AI | 3 | pending |
 | M7 | `router` | self-hosted vs third-party split, load score (prefill tokens) → P2C, prefix-cache affinity, admission queue, spill-over under budget (D-36) | AI | 3 | pending |

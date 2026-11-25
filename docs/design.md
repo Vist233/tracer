@@ -92,7 +92,7 @@ var pickers = map[string]func(cfg PickerConfig) Picker{
 ```
 variants/            one file per variant: baseline.json, full.json, full-minus-affinity.json (JSON: standard library, D-32), ...
 traces/              recorded workloads (lengths, arrival times, sessions; no prompt content)
-cmd/experiment       for each variant: start gateway with that config → replay the same trace with
+tools/loadgen/cmd/experiment  for each variant: start gateway with that config → replay the same trace with
                      loadgen against mockllm (or the real GPUs) with the same seed → collect results
 results/<run-id>/    per-variant metrics + config copy + git commit; one comparison table and chart
 ```

@@ -391,8 +391,8 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 | Tool | Role | Status |
 |---|---|---|
 | `tools/mockllm` | simulated vLLM backends, calibrated (D-38) | done |
-| `cmd/loadgen` | open-loop load, length distributions, many keys and IPs, abusive profiles | phase 2 |
-| `cmd/experiment` | runs variants on the same trace and seed; ablation tables | phase 2 |
+| `tools/loadgen` | open-loop load, traces, standard workloads, report (D-45); abusive profiles in step 7 | built 2026-11-25 |
+| `tools/loadgen/cmd/experiment` | runs variants on the same trace and seed, capacity search, tables | built 2026-11-25 |
 | `cmd/sim` | drives router policies with the mock's engine in virtual time | phase 3 |
 | compare harness | new-api head-to-head | phase 10 |
 

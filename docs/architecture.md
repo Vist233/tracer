@@ -49,7 +49,6 @@ llm-gateway/
 │   ├── gateway/                 the server: composition root (config → modules → stages → listeners)        [built]
 │   ├── gatewayctl/              admin CLI over the admin REST API (also usable by agents)
 │   ├── migrate/                 applies database migrations (also run by gateway at start, optional)
-│   ├── loadgen/                 open-loop load generator, length distributions, abusive profiles
 │   ├── experiment/              runs variants on the same trace and seed; ablation tables
 │   └── sim/                     discrete-event simulator: router policies + the mock's engine
 ├── internal/

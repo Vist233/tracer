@@ -70,7 +70,8 @@ baseline; every optimization is the owner's decision with numbers before and aft
 ### Step 2 · Load generator and experiment runner (phase 2) ← next (phase-1 walk-through done 2026-11-24)
 - **Owner decides**: the standard workloads (short chat, long input, mixed, agent sessions) and
   their length distributions; open-loop arrival rates.
-- **Build**: `cmd/loadgen` (open loop, Poisson and bursty arrivals, length distributions, many keys
+- **Status 2026-11-25**: built (D-45); experiments running, results to be recorded here.
+- **Build** (built as `tools/loadgen`): `cmd/loadgen` (open loop, Poisson and bursty arrivals, length distributions, many keys
   and IPs, report with percentiles), trace format, `cmd/experiment` (variants, same trace and seed,
   result folder with config copy and commit).
 - **Tests**: two identical runs agree within a stated spread; coordinated omission check (an
@@ -79,6 +80,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
   stream) properly measured. First entries in `scorecard.md`.
 
 ### Step 3.1 · Channels and control (phase 3)
+- **Brief**: phases/step-3.1-channels.md.
 - **Owner decides**: O-2 (which cloud providers, budget per hour and per run); initial capacity
   limits per backend from A100 data (O-3 provisional, re-set after the 4090 runs).
 - **Build**: `upstream` (channels, mapping, thinking normalization, key pools, discovery),
@@ -197,8 +199,8 @@ baseline; every optimization is the owner's decision with numbers before and aft
 |---|---|---|
 | ~~P1-5 error after the first byte~~ | step 1.3 | decided (D-42) |
 | Standard workloads | step 2 | short, long, mixed, agent sessions |
-| O-2 cloud providers and budgets | step 3.1 | to choose |
-| O-3 capacity thresholds | step 3.1 (provisional), step 4.4 (from 4090 runs) | prefill-token based |
+| O-2 cloud providers and budgets | step 3.1 | providers chosen (D-46); amounts open |
+| O-3 capacity thresholds | step 3.1 (provisional), step 4.4 (from 4090 runs) | GPUs prefill-token based; APIs RPM/TPM, plans by windows (D-47) |
 | Router defaults (split, pick, admission) | end of step 3.2 | from E3/E5/E6 |
 | Affinity margin | end of step 3.3 | from E4 |
 | Schema, key format, default limits | step 4.1 | in the step 4.1 brief |
