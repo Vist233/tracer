@@ -1,13 +1,15 @@
 # Walk-through: how correctness and speed are proven
 
-## Two commands
+## The process
 
-- `make test`: every change. Formatting, vet, every unit/component test with the race detector, fast
-  (`-short`).
-- `make full`: end of a module and before a release, all modules together: tests, Linux build and
-  vet, `make race` (the concurrency-heavy packages 5 times each on 1, 4 and 8 CPUs), every fuzz target,
-  the ShareGPT corpus (93,595 real requests), `make e2e` (the real gateway and mock binaries over TCP),
-  and saved benchmarks in `bench/`.
+| Command | When | What | Takes |
+|---|---|---|---|
+| `make quick` | before every commit (hook) | formatting, vet, static rules | seconds |
+| `make check` | before every push (hook) | everything once: unit tests under the race detector, user races, end to end with the real binaries, nine fuzz targets, Linux build | about 1.5 minutes |
+| `make release` | before a version | check, then races 5× on 1, 4 and 8 CPUs (one process each), long user races, large inputs under the race detector, fuzz 60 s each, corpus, stress plain and race, repeatability, benchmarks, Linux container tests and stress; `LIVE=1` adds the provider | 1 to 2 hours |
+| `make live` | by hand | about 25 small paid calls | 1 minute |
+
+`make hooks` installs the hooks. Every step runs even after a failure; a table and the exit code say what failed; logs in `bin/test/`.
 
 ## Kinds of tests and what each catches
 
@@ -24,7 +26,7 @@
 | architecture | import rules, Makefile dry run | design drift |
 | regression | one test named after every bug (`TestBUG1…`–`TestBUG15…`) | the same bug coming back |
 
-Numbers today: 132 tests, 5 fuzz targets, 11 benchmarks; statement coverage 85–98% per package.
+Numbers (2026-11-25): about 230 test functions and 11 fuzz targets in three modules, 17.9K lines of Go including tests.
 
 ## How bugs were found (bugs.md)
 

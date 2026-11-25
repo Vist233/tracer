@@ -1,6 +1,6 @@
 # Allocation: the core algorithm
 
-Second version, 2026-11-25, after the study in [research-allocation.md](research-allocation.md). It is smaller than the first: what did not pay in the study was removed. Design only; nothing is built.
+Second version, 2026-11-25, after the study in [research-allocation.md](research-allocation.md). It is smaller than the first: what did not pay in the study was removed. Built so far (step 3.1): the table, feasibility, the owner's order, pieces, the policy seam and the decision record. Not built: predicted numbers, GPUs, cache belief, isolation.
 
 ## 1. The root
 

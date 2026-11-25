@@ -70,7 +70,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 ### Step 2 · Load generator and experiment runner (phase 2) ← next (phase-1 walk-through done 2026-11-24)
 - **Owner decides**: the standard workloads (short chat, long input, mixed, agent sessions) and
   their length distributions; open-loop arrival rates.
-- **Status 2026-11-25**: built (D-45); experiments running, results to be recorded here.
+- **Status 2026-11-25**: built (D-45); first cloud numbers in scorecard.md §1.1; rerun on current code pending.
 - **Build** (built as `tools/loadgen`): `cmd/loadgen` (open loop, Poisson and bursty arrivals, length distributions, many keys
   and IPs, report with percentiles), trace format, `cmd/experiment` (variants, same trace and seed,
   result folder with config copy and commit).
@@ -79,7 +79,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Experiments**: **E1** (added latency, stage by stage) and **E2** (streams per instance, memory per
   stream) properly measured. First entries in `scorecard.md`.
 
-### Step 3.1 · Channels and control (phase 3)
+### Step 3.1 · Channels and control (phase 3) — built 2026-11-25 (brief §8), walk-through pending
 - **Brief**: phases/step-3.1-channels.md; built as 3.1a–3.1h (its §6).
 - **Decided**: Command Code only, no budget setting, no capacity numbers (D-51).
 - **Build**: profiles, translation as pieces, verdicts, reserve/settle with windows, policy seam and decision record (allocation.md §10); `control` (scrape, Prometheus parser)
@@ -87,7 +87,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Tests**: golden request bodies per provider (thinking flags too); parser on real vLLM metric text;
   staleness; key cooldown with a fake clock.
 
-### Step 3.2 · Router and simulator (phase 3)
+### Step 3.2 · Router and simulator (phase 3) ← next, after the 3.1 walk-through
 - **Core design**: allocation.md (one table, policy seam); the seams are built in 3.1, the algorithm here.
 - **Build**: `control` (scrape vLLM), GPUs as rows of the table, admission queue, `cmd/sim` (router policies + the mock's engine in virtual time).
 - **Tests**: policies as pure-function tables; ledger returns to zero after every e2e; queue cancel;

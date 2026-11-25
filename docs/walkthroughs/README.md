@@ -12,7 +12,8 @@ tested, what went wrong while building it.
 | 3 | [protocol.md](protocol.md) | `jsonscan`, `protocol`, `parse` | hop 2: reading the request; stream events |
 | 4 | [proxy.md](proxy.md) | `proxy`, `cmd/gateway` | hops 9–10: send and relay |
 | 5 | [telemetry.md](telemetry.md) | `telemetry`, `observe` | hop 12 (basic): numbers and the request log |
+| 5b | [placement.md](placement.md) | `provider`, `capacity`, `route`, `dispatch` | which channel, how, and what a failure means (step 3.1) |
 | 6 | [concurrency.md](concurrency.md) | all | every shared spot, the tool chosen and why |
 | 7 | [testing.md](testing.md) | all | how correctness and speed are proven |
 
-After the walk-through: approve each module in modules.md, then step 2 (load generator, E1/E2).
+Phase 1 approved 2026-11-24. Pending walk-through: step 2 (`tools/loadgen`) and placement.md.

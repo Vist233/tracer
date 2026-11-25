@@ -56,3 +56,13 @@ Not sent: the client's key, IP, cookies, client id, or any header not in this ta
 | non-stream body | classified the same way; forwarded as received |
 | error bodies, error events, 200 error objects, non-stream replies to stream requests | message passed to the client sanitized (no upstream URL, host or key), in our format |
 | other response headers | not forwarded |
+
+## 5. Placement errors (step 3.1)
+
+| Situation | Client gets |
+|---|---|
+| unknown model | 404 `model_not_found` (before 3.1 any name was passed on) |
+| every place is resting, or the last one said "later" | 503 `overloaded` with `Retry-After`; the provider's limit is not the client's, so no 429 |
+| our key, balance or model mapping at a provider is wrong | 502 `upstream_error`, no details |
+| a parameter the only channel is known to ignore | 400, naming the one to use |
+| the request itself is wrong at the provider | the provider's 400 / 422, sanitized |

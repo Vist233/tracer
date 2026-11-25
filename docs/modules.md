@@ -41,7 +41,7 @@ Order follows the request path. "Writes" = who writes the code (D-37: the AI wri
 | M2 | `protocol` + `jsonscan` | one-pass validating scan of the request (fields and positions), byte-splice rewrite, SSE reader, structural event classification, error format (D-42) | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/protocol.md) |
 | M3 | `proxy` (+ `parse` stage, `cmd/gateway`) | stream relay, flush, one cancellation tree, usage interception and estimate, non-stream keep-alive (D-43, D-44); retry before first byte in phase 3 | AI | 1 | **approved by the owner 2026-11-24** after the walk-through (walkthroughs/proxy.md, foundation.md) |
 | M4 | `loadgen` (tool) | open-loop load with real length distributions, many keys and IPs, abusive profiles | AI | 2 | built 2026-11-25 (`tools/loadgen`), walk-through pending |
-| M5 | `upstream` | one client per channel: vLLM and cloud providers, parameter and model mapping, key pools, health | AI | 3 | pending |
+| M5 | `provider`, `capacity`, `route`, `dispatch` | profiles and error meaning; leases and rests; the policy seam; the stage that joins them (D-52) | AI | 3.1 | built 2026-11-25, walk-through pending |
 | M6 | `control` | background loops: scrape vLLM `/metrics`, health checks, config reload; publish snapshots | AI | 3 | pending |
 | M7 | `router` | **the core**: one placement table, two predicted numbers per place, criteria in order, policy seam and decision record, admission queue (D-36, D-51, allocation.md) | AI | 3 | pending |
 | M8 | `auth` | key lookup by hash, account, key settings; in-memory snapshot | AI | 4 | pending |

@@ -173,6 +173,8 @@ know it is correct?").
 | BUG-18 | 3.1 study | same | non-stream keep-alive stopped when the upstream's headers arrived; an upstream that sends headers at once and the answer minutes later left the client silent | keep-alive runs until the body is complete | `TestBUG18NonStreamKeepAliveUntilTheBodyIsComplete` |
 | BUG-19 | 3.1 study | request log of live calls showed 277 and 882 ms "overhead" | dialling and the wait after early headers were counted as the gateway's own time | marks `up_get_conn` and `up_event`; overhead excludes the upstream; `llmgw_upstream_connect_seconds` added | `TestBUG19OverheadMarksExcludeTheUpstream`, `TestFullRequestLineAndMetrics` |
 | BUG-20 | 3.1 study | `TestLiveStreamsCutAtEveryByte` on its first run | a JSON string cut at the end of the stream: the scanner returned positions together with an error and the classifier sliced with them before looking at the error: **panic** (slice bounds); related: facts of half an event were recorded | `Str` returns an empty range on error; `ClassifyChunk` returns no facts on error | `TestBUG20EveryPrefixIsAnErrorWithoutFacts`, `FuzzClassifyChunk` |
+| BUG-21 | 3.1f, before commit | `TestUsersDuringReloadsAndFailures` (a user race), and the exhaustive sequence test | a nil error meant both "answered" and "this place said later", so after a rate limit the client got an empty 200 and no other place was tried | the loop decides on "may another place be tried", not on the error | `TestEveryFailureSequence` (all 8³ sequences), the same user-race test |
+| BUG-22 | release run, 3.1h | `make release` on 1 CPU: a pooled connection the upstream had just closed gave a 502 | one dead connection was classified as overload and rested the whole channel for 30 s, with one channel an outage for everybody | overload with no named time rests a place only after three failures in a row; a failed probe rests at once | `TestBUG22ItTakesSeveralFailuresInARow` |
 | BUG-3 | 1.6 plan | design review | the 15 s response-header timeout would kill every non-stream answer longer than 15 s (vLLM sends non-stream headers only when generation ends) | header timer applies to streams only | `TestHeaderTimeoutOnlyForStreams` |
 | BUG-4 | 1.3 | `TestParseChatRejects` | a truncated body (`{"model":`) was reported as "model must be a string" (a type error) instead of invalid JSON | scanner distinguishes "no value" from "wrong type" (`mismatch`) | same test |
 | BUG-5 | 1.3 | fuzzing (`FuzzKeys`) | not a scanner bug: `encoding/json` rewrites invalid UTF-8 in keys to U+FFFD, the scanner keeps bytes; such a key can never equal an ASCII field name | documented; UTF-8 validity left to the upstream | corpus entry in `testdata/fuzz` |
@@ -181,14 +183,14 @@ know it is correct?").
 
 ## Why there were so many, and what changes (2026-11-25)
 
-Twenty defects, grouped by the *reason the earlier tests could not see them*:
+Twenty-two defects (BUG-21 and 22 were added later), grouped by the *reason the earlier tests could not see them*:
 
 | Reason | Defects | What now prevents the next one |
 |---|---|---|
 | tests used one friendly upstream (the mock copies vLLM) | 11, 12, 13, 17, 18, 19 | recorded bodies of real providers (`live_test.go`); step 3.1e makes every live habit a mock fault |
-| timing nobody scheduled | 1, 2, 9, 10, 16 | race repetitions on 1/4/8 CPUs, stress under the race detector, "never above, not even for an instant" assertions |
+| timing nobody scheduled | 1, 2, 9, 10, 16, 22 | race repetitions on 1/4/8 CPUs, stress under the race detector, "never above, not even for an instant" assertions |
 | a classifier not fuzzed although its scanner was | 4, 20 | a fuzz target per *caller* of untrusted bytes, not only per parser; every-prefix tests |
-| one error standing for several causes | 2, 3, 14, 16 | causes named at the point they happen; static rule: `client_timeout` is decided in one place |
+| one error or value standing for several causes | 2, 3, 14, 16, 21 | causes named at the point they happen; static rule: `client_timeout` is decided in one place |
 | a path added later without the rule of the others | 14, 15, 18 | one function per rule (sanitize, clientWriteError, keep-alive) and a static check that nobody bypasses it |
 | tooling that hid a failure | 6, 7, 8 | exit codes, dry run of every make target |
 
@@ -201,3 +203,12 @@ capacity assertion failed. Without -race the same loop is flat (344, 356, 360 MB
 detector's bookkeeping, not a gateway leak. That the kill was out-of-memory is likely but not confirmed. Next: one process per repetition for this package.
 
 Earlier wrong conclusion, corrected: "Command Code ignores thinking off" was our wrong parameter (step-3.1 brief §1.1).
+
+## Do the tests catch what they claim? (mutations, 2026-11-25)
+
+| Deliberate damage | Caught by |
+|---|---|
+| probe taken by check-then-act instead of compare-and-swap (no data race, a user race) | `TestOneProbeAtTheResetInstant`, `TestChaosLeavesNothing` |
+| a plain counter instead of an atomic (a data race) | the race detector, in the same tests |
+| lease not given back on a panic | `TestPanicGivesTheLeaseBack` |
+| keep-alive fixes BUG-17, BUG-18 reverted | their own tests |

@@ -18,6 +18,21 @@ server size chosen for deployment; the mock runs on another machine so it does n
 | No goroutine leak | 0 extra goroutines after 2,000 streams close or clients disconnect | `runtime.NumGoroutine` before and after | 1 | **pass**: 2,000 at once, half abandoned, back to baseline |
 | Client disconnect cancels upstream | 100% | mock counts cancelled requests | 1 | **100%** (40/40 fake upstream, 30/30 real mockllm) |
 
+### 1.1 Cloud run (2026-11-25, Colab, 8 vCPU AMD EPYC 7B12; gateway on 4 vCPU = 2 cores; commit aaaa07d, **before** BUG-17..22 and step 3.1; a rerun on an Intel 2.2 GHz machine was running)
+
+| Question | Number | Note |
+|---|---|---|
+| E1: gateway minus direct, time to first content, p50 | 0.69 ms at 50/s, 0.62 at 200/s, 0.51 at 500/s, 0.43 at 1,000/s, 0.37 at 2,000/s | difference of medians, client view; **above the 0.5 ms target at low rates**; falls with load, which points to wake-ups of an idle machine, not proven |
+| E1: same, p99 | 0.87, 0.77, 0.64, 1.11, 0.93 ms | difference of p99s, not the p99 of the difference; target < 2 ms met |
+| E1: the gateway's own time, mean | 0.13–0.20 ms | included connecting (BUG-19) |
+| E1: CPU per 1,000 requests | 0.70 s at 2,000/s to 1.28 s at 50/s | 512 tokens in, 16 out |
+| E2: streams at 5 tokens/s each | 6,060 open, all complete, valid | at 8,130 also all complete, but the generator was late (run invalid) |
+| E2: memory per open stream | 72–87 KB RSS, 70–84 KB heap | target < 100 KB met |
+| E2: 30 tokens/s each | 2,020 open (about 60,000 events/s), valid | at 2,500 and above the generator was late: its limit, not shown to be the gateway's; first-content p50 +2.3 ms, p99 +9 ms at 2,020 |
+| E2: CPU | about 32 µs per forwarded event | 9.5 s per 1,000 requests of 300 tokens |
+| repeatability, the same thing twice | TTFT p50 −0.6%, p99 −1.6% | within ±5% and ±15% |
+| capacity of one simulated 4090 (estimate profile) | short 2.5/s, mixed 1.72/s, agent 0.48/s | 95% of requests within 2 s and 33 ms; long has none: even 0.1/s gives 75%, the long prompts alone take more than 2 s to prefill. The agent search met a noisy, non-monotone region (95.5% to 97.2%), so its figure is rough |
+
 ## 2. Billing under concurrency (the hot-account problem)
 
 One key, 500 concurrent requests; then 10,000 keys with light load each.
@@ -54,10 +69,10 @@ TTFT p99 (to be measured). Repeated on the real 4090 backends in phase 11. Phase
 |---|---|---|---|
 | API money of greedy against the best fixed price in hindsight | within 10% | within 7% (0.3× to 4× load, two Mooncake traces) | 3.2, E6 |
 | API money against sending everything to the API | – | conversation 2.05 vs 11.33 at 0.3× load, 8.36 vs 11.33 at 4× | 3.2 |
-| Cost of one decision, 10 places | < 2 µs, 0 allocations | not measured | 3.1f |
-| Building a translated body, 8K tokens | constant in size | 54 ns, 160 B (a copy: 2.0 µs, 33 KB) | 3.1d |
+| Cost of one decision, 10 places | < 2 µs, 0 allocations | ordering 0.15 µs (5 allocations); reserve and give back 0.18 µs; whole dispatch with 2 places 0.9 µs, 21 allocations: the **allocation target is not met** | 3.1f |
+| Building a translated body, 8K tokens | constant in size | built: 0.26 µs, 536 B (0.37 µs with the Command Code rules); the bare idea measured 54 ns, 160 B; a copy 2.0 µs, 33 KB | 3.1d |
 | Error of predicted time to first token | reported | not measured | 3.2 |
-| Settings an owner has to make per channel | ≤ 10 | design: 6 kinds | 3.1a |
+| Settings an owner has to make per channel | ≤ 10 | 6 (id, base_url, key_env, profile, models, access) | 3.1a |
 
 ## 4. Head-to-head with new-api
 

@@ -204,8 +204,8 @@ databases only where needed, batched), then byte work (each byte touched once).
 
 ## 3. The core: where should a request run? (allocation)
 
-The part of the project to explain first. Design: [allocation.md](allocation.md); evidence: [research-allocation.md](research-allocation.md). **Status: designed and
-studied, not built** (steps 3.1–3.3). Say so when telling it.
+The part of the project to explain first. Design: [allocation.md](allocation.md); evidence: [research-allocation.md](research-allocation.md). **Status: the seams are
+built (step 3.1: table, policy, attempts, decision record); the algorithm is designed and studied, not built** (3.2–3.3). Say so when telling it.
 
 ### 3.1 Two-minute version
 
@@ -226,7 +226,7 @@ studied, not built** (steps 3.1–3.3). Say so when telling it.
 | Force cache affinity? | yes | CacheRoute: 0.50–0.67× capacity on one aggregate where hits stayed low | affinity follows from the uncached tokens |
 | Who pays for a cache miss? | publish a lifetime, subsidise | with one place we cannot cause a miss; the lifetime cannot be promised (gone after about 4 minutes in one sample) | client pays what the provider reports; a move we make is ours |
 | Can customers share an upstream cache? | a switch | CacheProbe: gateways with one upstream key leak. Measured: `user_id` did not isolate at our provider, a different first token did | always isolated, per account |
-| How much does parameter translation cost? | a copy per request | pieces of the original: 2.0 µs and 33 KB → 54 ns and 160 B at 8K tokens, constant in size (building only) | pieces; a retry costs the same |
+| How much does parameter translation cost? | a copy per request | pieces of the original: 2.0 µs and 33 KB → 0.26 µs and 0.5 KB at 8K tokens, constant in size (built and measured; the bare idea 54 ns) | pieces; a retry costs the same |
 
 ### 3.3 Why this is the right shape
 
@@ -249,3 +249,11 @@ studied, not built** (steps 3.1–3.3). Say so when telling it.
 ### 3.5 The method, reusable
 
 Definition from first principles → literature → cheapest test that can kill the idea (a 150-line simulation on public traces, a dozen live calls) → keep only what wins → record why the rest is gone.
+
+### 3.6 What is built of it, and how it is proven (step 3.1)
+
+- Four modules that do not know each other: `provider` (pure: how it is spelled, what a failure means), `capacity` (state: leases, rests, one probe), `route` (pure: the order), `dispatch` (joins them). Adding a provider is a JSON profile.
+- **Every** sequence of eight outcomes over three attempts (512) is tested: at most three sends, none after the client received anything, every lease back.
+- **User races** next to data races: 1,000 requests at the reset instant give one probe; users, reloads and failing providers at once leave nothing behind. A mutation proved the point: check-then-act instead of CAS is
+  clean for the race detector and fails the user-race test.
+- The process found its own author's mistakes: an empty 200 after a rate limit (BUG-21, before commit) and one dead connection closing a channel (BUG-22, in the first release run).

@@ -90,7 +90,7 @@ files next to the code they test. "Phase" = when the file is first written.
 |---|---|
 | `observe.go` | the one place that turns a finished request into metrics and a request-log line |
 
-### `internal/proxy` (phase 1; retry in 3)
+### `internal/proxy` (phase 1; a sender since 3.1)
 
 | File | Encapsulates |
 |---|---|
@@ -101,7 +101,6 @@ files next to the code they test. "Phase" = when the file is first written.
 | `usage.go` | usage from the upstream, or the estimate in the client's favour when absent (D-43) |
 | `nonstream.go` | buffered non-stream answers under the derived limit; the shared `keepAlive` (space for JSON, comment for SSE) |
 | `errors.go` | causes on the upstream context; mapping of connect, status, non-stream-reply and stream failures; `sanitize` (key, URL, host) |
-| `retry.go` | retry before the first byte over `Route.Fallbacks`, retry budget (phase 3) |
 
 ### `internal/auth` (phase 4)
 
@@ -163,15 +162,15 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 | `fair.go` | deficit round robin between keys and IPs inside the queue (phase 7) |
 | `stage.go` | the router stage: filter → split → affinity → pick → admit; writes `Decision`; finalizer releases |
 
-### `internal/upstream` (phase 3)
+### Placement (step 3.1, built)
 
-| File | Encapsulates |
+| File | What it does |
 |---|---|
-| `channel.go` | `Channel`: kind, base URL, secret reference, model map, capabilities, provider limits |
-| `mapping.go` | parameter mapping per channel (`max_tokens` ↔ `max_completion_tokens`, unsupported fields) |
-| `thinking.go` | thinking normalization (`reasoning_effort`, `thinking`, `enable_thinking` ↔ channel format) |
-| `keypool.go` | several provider keys per channel, rotation, cooldown after 429 |
-| `discover.go` | capabilities from vLLM `/v1/models` |
+| `internal/provider/classify.go` | failure → verdict (kind, scope, time); default rests |
+| `internal/provider/profile.go`, `profiles/*.json` | profiles: rules, checks, translation |
+| `internal/capacity/capacity.go` | leases, rests, probes, strikes |
+| `internal/route/route.go` | rows, policy seam, plain order |
+| `internal/dispatch/dispatch.go` | table, attempts, reload, decision record |
 
 ## Background and side modules
 

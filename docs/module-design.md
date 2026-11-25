@@ -155,7 +155,9 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 - **Tests and numbers**: finalizers on error, panic and cancel; stage times sum to the total; 52 ns
   per stage, one allocation per request.
 
-### M3 `proxy`: the relay (built, step 1.6)
+### M3 `proxy`: the relay (built, step 1.6; since 3.1 a sender that decides nothing)
+
+> `Sender.Send(ctx, w, rc, upstream, body) (Failure, error)`: which upstream, which body and what a failure means belong to `dispatch`.
 
 - **Responsibility**: send the request upstream and relay the answer back, event by event, recording
   what happened.
@@ -184,29 +186,33 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
   to first byte 41 / 50 µs (p50 / p99); 63 KB heap per open stream; 100% of disconnects cancel the
   upstream.
 
-### M5 `upstream`: the channels
+### M5 `provider`: how one provider spells things (built, step 3.1)
 
-> Design now: allocation.md §3, §5 and phases/step-3.1-channels.md §3 (profiles as data, translation as pieces without copying, verdicts). Only Command Code is configured (D-51).
+- **Hides**: parameter names, thinking spellings, error dialects, reset-time formats.
+- **Interface**: `Parse(raw) (*Profile, error)`, `p.Translate(chat, model) (Pieces, *Error)`, `p.Classify(failure, now) Verdict`, `v.RestUntil(now, fails, rnd)`.
+- **Inside**: a profile is JSON (built in or written in the configuration): rules on top-level members (`when`, `set`, `rename`, `clamp`, `drop`, `default`, `refuse`) and error rules.
+  Pure functions; no clock, network or state. A profile is tried on a request when it is loaded, so a bad rule fails the load.
+- **Not here**: whether a place is free, what to do next, how bytes are sent.
+- **Tests**: recorded bodies, the measured table, every operation, bad profiles, two fuzz targets. **Cost**: 0.37 µs per 8K request, constant in size.
 
-- **Responsibility**: describe every upstream and adapt requests to it.
-- **Hides**: provider differences: base URLs, auth headers, model ids, parameter names
-  (`max_tokens` ↔ `max_completion_tokens`), thinking flags (`reasoning_effort`, `thinking`,
-  `chat_template_kwargs.enable_thinking`), capability limits, several API keys per provider.
-- **Interface**:
-  ```go
-  type Channel struct{ ID, Kind string; BaseURL string; Models map[string]string; Caps Capabilities; ... }
-  func (c *Channel) Prepare(req *reqctx.Request) (body []byte, header http.Header, err error)
-  type KeyPool interface{ Pick() (key string, release func(status int)) }   // cooldown on 429
-  ```
-- **Inside**: one OpenAI-compatible adapter plus a per-channel mapping table (data, not code);
-  capabilities discovered from vLLM `/v1/models` where possible; key pool rotates keys and cools a
-  key down after a provider 429.
-- **State and concurrency**: channel list in the config snapshot (`atomic.Pointer`); key-pool state
-  behind a small mutex per channel.
-- **Knobs**: none (data-driven).
-- **Failure**: no key available → channel not eligible (router sees it).
-- **Tests**: mapping tables per provider (golden bodies); key pool cooldown.
-- **Phase**: 3.
+### M5b `capacity`: who can take a request now (built, step 3.1)
+
+- **Hides**: in-flight counts, rests, half-open probes, strikes.
+- **Interface**: `Ready`, `Reserve → Lease`, `lease.Success / Fail / Cancel`, `Clear`.
+- **Invariants**: a lease is given back exactly once; failures only lengthen a rest; exactly one probe when it is over. A leaf: imports nothing internal.
+- **Tests**: 1,000 requests at the reset instant give one probe (50 rounds), chaos of 64 users, both orders of two failures. **Cost**: 176 ns per request.
+
+### M5c `route`: the order (built, step 3.1; the algorithm is 3.2)
+
+- **Interface**: `Policy func(rows []Row) []int`; `Apply` keeps the seam's promises whatever the policy does (feasible, each once, panic → plain order). Only `Ordered` exists.
+
+### M5d `dispatch`: the stage that joins them (built, step 3.1)
+
+- **Responsibility**: table → policy → reserve → translate → send → classify → give back → maybe the next place. The only package that knows all four.
+- **Invariants**: at most 3 sends, none after the client received anything; one table per request; the body is never copied; every lease comes back.
+- **State**: `atomic.Pointer` to an immutable table; `capacity` outlives reloads.
+- **Failure**: no place → 503 with `Retry-After`; unknown model → 404; our credentials or limits at a provider are never shown to the client.
+- **Tests**: all 512 failure sequences, reload under load with real servers, panics, bad policies. **Cost**: 0.9 µs per request including translation (two places).
 
 ### M6 `control`: the eyes
 

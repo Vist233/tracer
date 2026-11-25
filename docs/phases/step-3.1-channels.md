@@ -3,7 +3,7 @@
 > **Superseded where they differ by [../allocation.md](../allocation.md) (D-51)**: one channel (Command Code), fewer settings, no prices on resources (λ, pace) and no weighted modes.
 > §1 (findings), §3.1–3.2 (verdicts, profiles), §5 (concurrency) and §6 (steps) still apply.
 
-Decisions D-46 to D-49. Design only: nothing in §3–§7 is built yet. Facts marked † come from
+Decisions D-46 to D-49. Built 2026-11-25 (§8); §3.4.2 and the parts allocation.md replaces were not. Facts marked † come from
 provider documentation (2026-11-25); facts marked ‡ were measured against the live APIs the same day.
 
 ## 1. What was found (live calls, direct and through the real gateway)
@@ -402,6 +402,27 @@ step the owner sees the types; after it, a walk-through.
 1. GPU limits (O-3), from the step-2 capacity results.
 2. Default order for `deepseek-flash`: proposed DeepSeek → DashScope CN → Command Code (official first). Configurable either way.
 3. A Singapore DashScope key, if that region is wanted; an OpenCode key with a subscription, to measure it.
+
+## 8. As built (2026-11-25)
+
+| Step | What | Where |
+|---|---|---|
+| a | `channels`, `routing`; 15 settings, everything else a constant; SIGHUP reload | `internal/config`, `cmd/gateway` |
+| b | verdicts from status, fields, words; reset times with bounds | `internal/provider/classify.go` |
+| c | leases, rests, one probe at the reset, strikes | `internal/capacity` |
+| d | profiles as JSON, six operations and `refuse`; translation by pieces | `internal/provider/profile.go`, `profiles/*.json`, `internal/protocol/rewrite.go` |
+| e | nine provider habits in the mock, each driven end to end | `tools/mockllm/server/faults.go`, `TestE2EHabits`, `TestE2ELimitAndReset` |
+| f | table, policy seam, at most three attempts, decision record in the request log | `internal/dispatch`, `internal/route` |
+| g | `make live`: about 25 small calls | `cmd/gateway/live_test.go` |
+| h | `make check`, `make release`; the first release run found BUG-22; the next run and the Colab rerun were still running when this was written | `scripts/test.sh` |
+
+**Not built**: prices per channel (no use before billing, 4.3), key pools (one key per channel), several windows, the active use of `Retry-After` for GPUs (3.2).
+
+**Command Code, live** (2026-11-25): stream and non-stream usage exact; `reasoning_effort: none` gives 0 reasoning tokens, `low` some; temperature, top_p, stop, seed, user, JSON object,
+tools, max_completion_tokens, image, parallel_tool_calls, frequency_penalty accepted (tools, stop, JSON and image checked by effect, the others by status only); first content about 1.7 s (one call);
+identical 5,415-token prompt: 5,376 cached, also one turn longer; a cancelled stream is accounted as partial. Key and prompt not in the log.
+
+**Adding a provider** = a channel and a profile in the configuration, no code, as long as it speaks OpenAI chat and the six operations are enough. Adding windows = `capacity` and one config field.
 
 ## Sources
 

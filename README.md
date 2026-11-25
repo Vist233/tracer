@@ -29,7 +29,7 @@ many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it 
 | 5 | [master-plan.md](docs/master-plan.md) | practices, testing, invariants, failure policies, budgets, milestones A–D |
 | 5b | [execution-plan.md](docs/execution-plan.md) | every step from now to the end: decisions, files, tests, numbers, exit criteria, decision calendar |
 | 6 | [roadmap.md](docs/roadmap.md) | phases 0–13 with decisions, experiments and milestones |
-| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-51), open questions, AI defaults |
+| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-52), open questions, AI defaults |
 
 Reference:
 [allocation.md](docs/allocation.md) (the core algorithm), [research-allocation.md](docs/research-allocation.md) (papers, simulation, measurements behind it),
@@ -52,7 +52,7 @@ Checks: `make test` (every change, fast: `-short`), `make full` (end of a module
 release: tests, Linux build and vet, `make race` on 1/4/8 CPUs, all fuzz targets, the ShareGPT corpus
 from `../datasets`, `make e2e` with the real binaries, saved benchmarks).
 
-## Status (2026-11-24)
+## Status (2026-11-25)
 
 Design complete and documented; phase 0 done (mock upstream); phase 1 built (2026-11-24): a working gateway (server, jsonscan, protocol, parse, proxy, telemetry, observe, cmd/gateway), `make e2e` against the mock binary. Serving model
 confirmed (Qwen3.6-35B-A3B, D-31); the GPU server is not ready, so development runs against the mock.
@@ -67,14 +67,18 @@ timeouts, limits, request ids, forced usage, connection pool (D-39); backups loc
 Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here.** Phase 1 is built, reviewed and hardened (2026-11-24): a working gateway with
-`make full` green (132 tests, 5 fuzz targets, race runs on 1/4/8 CPUs, ShareGPT corpus, e2e with the
-real binaries); results in `docs/phases/step-1.6-proxy.md` §11, defects in `docs/bugs.md` (BUG-1..15).
-The owner walked through and approved every phase-1 module (2026-11-24, `docs/modules.md`).
-Step 2 is built (2026-11-25, D-45): `tools/loadgen`, `experiments/`, `make stress`, `make load`, Docker and
-Colab runs. The Linux container suite (`make docker-test`) passed. Experiments E1, E2, capacity and the
-race stress are running; their numbers still have to be checked and written into `docs/scorecard.md`.
-Then: bursty and overload (0.5× → 2×) specs from the measured capacity, walk-through of step 2, and step 3.1
-(`docs/allocation.md` first, then `docs/phases/step-3.1-channels.md`; Command Code only, D-51).
-Work proceeds hop by hop along the data path: discuss → build → test → commit, one commit per step.
-Optimization candidates OPT-1..3 wait for E1/E2 numbers (`docs/optimizations.md`).
+**Resume here (2026-11-25).** Built: phase 1 (approved), step 2 (load generator, experiments), step 3.1 (channels, profiles, placement; D-52). BUG-1..22 in `docs/bugs.md`.
+Read in this order: `docs/allocation.md` (the core), `docs/walkthroughs/placement.md`, `docs/phases/step-3.1-channels.md` §8, `docs/design.md` §1.1, `docs/scorecard.md` §1.1 (speed).
+
+Running when this was written (check first): `make release` (log `bin/release.out`, table `bin/test/release/summary.txt`) and the Colab rerun of E1, E2, repeatability and capacity on current code
+(results arrive as `bin/colab-results.tgz`; the waiter stops the session after the download; `colab sessions` shows whether one is still open).
+
+Next:
+1. Record both results (scorecard §1.1); fix what the release run finds; explain the 0.4–0.7 ms (OPT-5).
+2. Owner walk-throughs: step 2 and placement.md; approve in `docs/modules.md`.
+3. Bursty and overload (0.5× → 2×) specs from the measured capacities.
+4. Step 3.2: simulator, GPUs as rows (scrape vLLM, "somebody is waiting"), admission queue, E3, E5, E6.
+5. Then 3.3 (cache belief, E4), 4.x (keys, limits, balances, two ledgers), launch gate (allocation.md §8).
+
+Waiting for the owner: whether to download `staticcheck` and `govulncheck`; a real "limit reached" answer from Command Code (not provoked); OpenCode needs a subscription to be measured.
+Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.

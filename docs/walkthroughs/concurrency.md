@@ -55,7 +55,22 @@ none of them per stream event.
 | keep-alive timer (row 8) | restarted after each event before content (BUG-17); each instance has its own mutex and is stopped before any other write, so there is still one writer at a time |
 | client write failure | an expired deadline and a closed connection are told apart (BUG-16) |
 
-## Step 3.1, designed (phases/step-3.1-channels.md §5)
+## Step 3.1, as built
+
+| Spot | Shared between | Tool | Why |
+|---|---|---|---|
+| channel table | all requests, reload | `atomic.Pointer` to an immutable table | one load per request; a request keeps the table it started with |
+| in-flight count | requests of a place | atomic add | no limit to enforce yet, only a count |
+| rest until | failing requests, deciding requests | CAS loop that only goes up | a late answer with an earlier time cannot shorten it |
+| probe | everybody at the reset instant | CAS on a flag, then the rest is read again | the second read closes the gap between "rest is over" and "probe is mine" |
+| success from before the rest | old requests | ignored: only a probe's success ends a rest | an answer that started earlier proves nothing about now |
+| lease end | finalizer, normal path, panic | CAS on a flag | given back exactly once |
+| place map | all requests | read-write lock, written only for a new name | read-mostly |
+
+**Two kinds of race, two kinds of test.** A *data race* is two goroutines on one variable without order: the race detector sees it, in every test. A *user race* is correct memory and a wrong result (two probes,
+a budget passed for an instant, a half reload): only invariants under many users see it. A mutation showed the difference: replacing the CAS by check-then-act is clean for the race detector and fails the user-race tests.
+
+## Step 3.1, designed first (phases/step-3.1-channels.md §5)
 
 | Spot | Tool | Why |
 |---|---|---|

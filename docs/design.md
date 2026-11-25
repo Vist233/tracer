@@ -23,13 +23,34 @@ Modules: [modules.md](modules.md). Request path and state: [architecture.md](arc
 What is deliberately avoided: global state, `init()` side effects, framework magic, interfaces with
 one implementation and no test double, packages that import each other sideways.
 
+### 1.1 Where each principle can be seen (2026-11-25)
+
+| # | In the code |
+|---|---|
+| P1 deep, narrow | `capacity`: five methods hide rests, probes, strikes and counts; `proxy.Send`: one method hides streaming, timers, keep-alive, usage |
+| P2 one hidden decision | a provider's spelling is one JSON file; the order is `route`; "may it take one now" is `capacity` |
+| P3 policy and mechanism | `proxy` sends and never decides; `dispatch` decides and never touches bytes |
+| P4 pure core | `provider` and `route` take facts and `now`, return values; 512 failure sequences are tested without a network |
+| P5 ports at the edges | no interface in the placement modules; the sender is a function field, so tests replace the wire |
+| P6 one composition root | `cmd/gateway` wires; `dispatch` is the only package that joins the four, enforced by archtest |
+| P7 configuration is data | channels, order and profiles; 15 settings, a test fails when a sixteenth appears |
+| P8 determinism | clock and randomness are passed in; a static rule refuses `time.Now` elsewhere |
+| P9 explicit errors | a failure becomes a verdict with kind, scope and time; every request ends in one recorded outcome |
+| P10 measured | decide time, attempts and verdicts in every log line; benchmarks per module |
+
+Two habits came from experience rather than books: **test an idea with the cheapest thing that can kill it before building it** (allocation), and **make the mistake impossible instead of fixing the call site** (BUG-20: an
+error carries an empty range; BUG-21: the decision is not an error value).
+
 ## 2. What each module hides (P2)
 
 | Module | Hides this decision | Callers see only |
 |---|---|---|
 | `protocol` | wire formats (OpenAI now, Anthropic later), SSE framing | typed request, typed events |
 | `proxy` | streaming, flushing, retries before first byte, cancellation | `Relay(ctx, req, target) → Outcome` |
-| `upstream` | provider differences: URLs, auth, parameter names, thinking flags | `Channel.Do(ctx, req) → stream` |
+| `provider` | provider differences: parameter names, thinking flags, errors | `Translate`, `Classify` |
+| `capacity` | who can take a request now | `Reserve → Lease` |
+| `route` | the order of places | `Policy(rows) → order` |
+| `dispatch` | how attempts are made from these | a pipeline stage |
 | `control` | how backend load is learned (scrape interval, health checks, staleness) | `Snapshot()` |
 | `router` | which backend, whether to queue, when to spill | `Route(req, snapshot) → Decision` |
 | `limiter` | counting algorithm and where counters live | `Reserve / Commit / Release` |

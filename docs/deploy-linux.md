@@ -17,3 +17,8 @@ deployment (step 4.4). `make linux` checks that the code builds and vets for lin
 | L9 | admin and ops listeners on loopback | enforced by config validation; reach them over SSH or a local agent | 127.0.0.1 |
 | L10 | GOMAXPROCS | Go 1.25+ follows the container CPU limit automatically; nothing to set on a plain VM | default |
 | L11 | origin TLS between Cloudflare and the gateway | the gateway speaks plain HTTP today; decide at step 4.4 between Cloudflare Tunnel, origin certificate with TLS in the gateway, or a local TLS terminator | open (step 4.4) |
+
+## Reload (step 3.1)
+
+`kill -HUP` reads the configuration again: channels, profiles and routing are swapped at once, running requests finish on the channel they started on, a bad file changes
+nothing and is logged. Listeners, limits and the log directory need a restart.
