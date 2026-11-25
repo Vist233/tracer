@@ -172,8 +172,30 @@ know it is correct?").
 | BUG-17 | 3.1 study | live DeepSeek/Command Code study (early headers, role-only events) | keep-alive stopped at the first event; a role-only event followed by a long prefill left the client silent for up to 120 s, beyond Cloudflare's 100 s cut | keep-alive restarts after every event until content arrives | `TestBUG17KeepAliveAfterARoleOnlyEvent`, `TestBUG17KeepAliveRestartStress` (both fixes were reverted to check the tests fail: BUG-17 and BUG-18 tests did) |
 | BUG-18 | 3.1 study | same | non-stream keep-alive stopped when the upstream's headers arrived; an upstream that sends headers at once and the answer minutes later left the client silent | keep-alive runs until the body is complete | `TestBUG18NonStreamKeepAliveUntilTheBodyIsComplete` |
 | BUG-19 | 3.1 study | request log of live calls showed 277 and 882 ms "overhead" | dialling and the wait after early headers were counted as the gateway's own time | marks `up_get_conn` and `up_event`; overhead excludes the upstream; `llmgw_upstream_connect_seconds` added | `TestBUG19OverheadMarksExcludeTheUpstream`, `TestFullRequestLineAndMetrics` |
+| BUG-20 | 3.1 study | `TestLiveStreamsCutAtEveryByte` on its first run | a JSON string cut at the end of the stream: the scanner returned positions together with an error and the classifier sliced with them before looking at the error: **panic** (slice bounds); related: facts of half an event were recorded | `Str` returns an empty range on error; `ClassifyChunk` returns no facts on error | `TestBUG20EveryPrefixIsAnErrorWithoutFacts`, `FuzzClassifyChunk` |
 | BUG-3 | 1.6 plan | design review | the 15 s response-header timeout would kill every non-stream answer longer than 15 s (vLLM sends non-stream headers only when generation ends) | header timer applies to streams only | `TestHeaderTimeoutOnlyForStreams` |
 | BUG-4 | 1.3 | `TestParseChatRejects` | a truncated body (`{"model":`) was reported as "model must be a string" (a type error) instead of invalid JSON | scanner distinguishes "no value" from "wrong type" (`mismatch`) | same test |
 | BUG-5 | 1.3 | fuzzing (`FuzzKeys`) | not a scanner bug: `encoding/json` rewrites invalid UTF-8 in keys to U+FFFD, the scanner keeps bytes; such a key can never equal an ASCII field name | documented; UTF-8 validity left to the upstream | corpus entry in `testdata/fuzz` |
 | BUG-6 | 1.3 docs | corpus run | a Makefile edit replaced the `it:` inside `unit:`; `make` failed and an output filter hid it (commit fc48411 was not green) | Makefile restored; checks now use the exit code | `make test` exit code, `TestMakefileParses` (dry run of every target) |
 | BUG-7 | 1.5 | server tests | test helper read the body after `Finish` released it; a blocking stage made a synchronous test request hang | test fixes only | the server tests |
+
+## Why there were so many, and what changes (2026-11-25)
+
+Twenty defects, grouped by the *reason the earlier tests could not see them*:
+
+| Reason | Defects | What now prevents the next one |
+|---|---|---|
+| tests used one friendly upstream (the mock copies vLLM) | 11, 12, 13, 17, 18, 19 | recorded bodies of real providers (`live_test.go`); step 3.1e makes every live habit a mock fault |
+| timing nobody scheduled | 1, 2, 9, 10, 16 | race repetitions on 1/4/8 CPUs, stress under the race detector, "never above, not even for an instant" assertions |
+| a classifier not fuzzed although its scanner was | 4, 20 | a fuzz target per *caller* of untrusted bytes, not only per parser; every-prefix tests |
+| one error standing for several causes | 2, 3, 14, 16 | causes named at the point they happen; static rule: `client_timeout` is decided in one place |
+| a path added later without the rule of the others | 14, 15, 18 | one function per rule (sanitize, clientWriteError, keep-alive) and a static check that nobody bypasses it |
+| tooling that hid a failure | 6, 7, 8 | exit codes, dry run of every make target |
+
+BUG-5 was not a defect of ours. Two habits that found most: cut or split the input at **every** position, and run the real thing.
+
+Also found, not a gateway defect: in a 4 GB container the race run of `cmd/gateway` was killed. That test keeps 2,000
+streams with the client, the gateway and the upstream in one instrumented process. The gateway alone measured about 1 MB RSS per stream
+under the race detector, so running out of memory is the likely cause; a rerun with 7 GB checks it.
+
+Earlier wrong conclusion, corrected: "Command Code ignores thinking off" was our wrong parameter (step-3.1 brief §1.1).

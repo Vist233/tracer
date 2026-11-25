@@ -29,7 +29,7 @@ many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it 
 | 5 | [master-plan.md](docs/master-plan.md) | practices, testing, invariants, failure policies, budgets, milestones A–D |
 | 5b | [execution-plan.md](docs/execution-plan.md) | every step from now to the end: decisions, files, tests, numbers, exit criteria, decision calendar |
 | 6 | [roadmap.md](docs/roadmap.md) | phases 0–13 with decisions, experiments and milestones |
-| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-48), open questions, AI defaults |
+| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-49), open questions, AI defaults |
 
 Reference:
 [architecture.md](docs/architecture.md) (layers, request lifecycle, scheduling, abuse detection, journal),
@@ -63,7 +63,7 @@ all code, owner decides (D-37); mock is a standalone tool (D-38); phase 1 contra
 timeouts, limits, request ids, forced usage, connection pool (D-39); backups local first, request log
 14 days (D-40); hop 1 caps, derived body limit, time-ordered ids, HTTP/1.1 (D-41); one-pass scanner, splice rewrite, estimate ÷ 3.8, worst-case output reservation with a cap, structural SSE classification, P1-5 (D-42); proxy: header whitelist, one cancellation tree, TTFT at first content, usage estimate in the client's favour, metrics without per-key labels, full client IP in the log (D-43); keep-alive after 30 s for non-stream and (in review) stream waits, derived response limit, non-stream logprobs refused (D-44).
 
-Open, with the step that needs each (execution-plan.md §5): channel order and unsupported parameters (step 3.1 brief §7),
+Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
 **Resume here.** Phase 1 is built, reviewed and hardened (2026-11-24): a working gateway with

@@ -177,7 +177,7 @@ databases only where needed, batched), then byte work (each byte touched once).
 
 - **Stress** (real binaries, 63,365 chaotic requests): two requests were labelled "client timeout" after 0.4 s of a 3 s limit → BUG-16. 5,000 streams held with
   every byte checked; 7,500 offered against a cap of 5,000 → exactly 5,000 complete, 2,500 refused in 0.1 ms (p50, laptop).
-- **Live providers**: two calls each to DeepSeek and Command Code changed the design: usage on every event, several tokens per event, ignored
+- **Live providers**: a few dozen small calls to DeepSeek, Command Code and DashScope changed the design: usage on every event, several tokens per event, ignored
   parameters, headers long before the answer. From those came two keep-alive gaps that would have cut long answers behind Cloudflare (BUG-17, BUG-18)
   and a metric that blamed the gateway for the provider's time (BUG-19).
 - **Lesson to tell**: the mock was built from one server's habits. Every live difference becomes a fault the mock can reproduce (step 3.1e).
@@ -187,3 +187,16 @@ databases only where needed, batched), then byte work (each byte touched once).
 - One question for every kind of capacity, "can you take it, and if not, when?", covers GPUs, rate limits, 5-hour plans and budgets.
 - The provider's refusal beats our count; every refusal becomes a time; exactly one probe at that time.
 - Limits default to infinity but are counted from day one, so switching one on is configuration, not a release.
+
+### 2.11 Cut the input everywhere (BUG-20)
+
+- A recorded provider stream, cut after every possible byte, crashed the event classifier on the first run, after its scanner had survived
+  fuzzing: the scanner was correct, its *caller* used a result next to an error. The fix makes the mistake impossible (an error
+  carries an empty range) instead of correcting one call site.
+- **Evidence**: every-prefix test, 7.9 million fuzz executions clean, no cost (293 ns per event before and after).
+
+### 2.12 "Ignored" is worse than "refused" (provider parameters)
+
+- Seven ways to say "do not think", three providers: each accepts different ones and answers 200 to some it ignores. Found by reading
+  `reasoning_tokens`, not the status code. The first conclusion (the provider is broken) was wrong: the request was.
+- Design consequence: one public spelling, a profile per provider, unknown spellings refused, live test on the effect.
