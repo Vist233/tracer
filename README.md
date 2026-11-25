@@ -59,7 +59,7 @@ confirmed (Qwen3.6-35B-A3B, D-31); the GPU server is not ready, so development r
 
 Decided 2026-11-23: standard library + `pgx` + `go-redis` (D-32); agents use the REST admin API
 (D-33); metrics in memory + Prometheus, journal, PostgreSQL rollups (D-34); no status page yet (D-35);
-routing = self-hosted vs API split + load-aware GPU choice + prefix-cache affinity (D-36); AI writes
+routing (D-36, refined by D-51): one placement table, the core of the project (highlights.md §3); AI writes
 all code, owner decides (D-37); mock is a standalone tool (D-38); phase 1 contracts: error format,
 timeouts, limits, request ids, forced usage, connection pool (D-39); backups local first, request log
 14 days (D-40); hop 1 caps, derived body limit, time-ordered ids, HTTP/1.1 (D-41); one-pass scanner, splice rewrite, estimate ÷ 3.8, worst-case output reservation with a cap, structural SSE classification, P1-5 (D-42); proxy: header whitelist, one cancellation tree, TTFT at first content, usage estimate in the client's favour, metrics without per-key labels, full client IP in the log (D-43); keep-alive after 30 s for non-stream and (in review) stream waits, derived response limit, non-stream logprobs refused (D-44).
@@ -75,6 +75,6 @@ Step 2 is built (2026-11-25, D-45): `tools/loadgen`, `experiments/`, `make stres
 Colab runs. The Linux container suite (`make docker-test`) passed. Experiments E1, E2, capacity and the
 race stress are running; their numbers still have to be checked and written into `docs/scorecard.md`.
 Then: bursty and overload (0.5× → 2×) specs from the measured capacity, walk-through of step 2, and step 3.1
-(`docs/phases/step-3.1-channels.md`, open questions in its §6).
+(`docs/allocation.md` first, then `docs/phases/step-3.1-channels.md`; Command Code only, D-51).
 Work proceeds hop by hop along the data path: discuss → build → test → commit, one commit per step.
 Optimization candidates OPT-1..3 wait for E1/E2 numbers (`docs/optimizations.md`).

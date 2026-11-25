@@ -12,8 +12,8 @@ This is the owner's first high-concurrency project, so the important calls are a
 
 | # | Question | Options / AI recommendation |
 |---|---|---|
-| O-2 | Which third-party providers fill in, and the budget cap per hour and per open run | providers decided (D-46, D-48); budgets configurable, infinity for now; the cap is enforced by the gateway |
-| O-3 | Saturation thresholds and spill-over policy (architecture §5) | to be set from the 4090 runs (inference-serving/docs/tuning-plan.md); A100 data (inference-serving/docs/results.md): short chat holds targets to ~64 concurrent, 8K inputs only to ~8; threshold should count in-flight prefill tokens, not requests; re-measure on the 4090s |
+| O-2 | Which third-party providers fill in, and the budget cap per hour and per open run | providers decided (D-46, D-48); only Command Code now, no budget setting (D-51) |
+| O-3 | Saturation thresholds and spill-over policy (architecture §5) | **probably not needed** (D-51: a backend with somebody waiting is full; E5 checks it keeps the 30 tok/s floor). Earlier plan: to be set from the 4090 runs (inference-serving/docs/tuning-plan.md); A100 data (inference-serving/docs/results.md): short chat holds targets to ~64 concurrent, 8K inputs only to ~8; threshold should count in-flight prefill tokens, not requests; re-measure on the 4090s |
 | O-4 | Abuse detector actions: observe-only or enforcing during the first open run | observe + act only on very high scores |
 | O-5 | Date and window of the 8-hour open run; what counts as success | proposal: success = report with peak concurrency, latency percentiles, billing accuracy, detector results (see project goal) |
 | O-6 | Final project names | working names `llm-gateway`, `inference-serving` |

@@ -56,6 +56,9 @@ baseline implementation.
 
 ## 4. Ablation: every core decision is a knob
 
+> A knob is for experiments. After the experiment the winner becomes the code and the losers are removed; a knob becomes an owner's setting only under the rule of allocation.md §6
+> (a fact the system cannot observe, or a preference only the owner has). `router.split`, `router.pick` and `router.affinity` below are now variants of one `Policy`.
+
 A **knob** is one decision point with an interface, a set of named implementations, and a
 **baseline** (the simplest or "off" version). The composition root picks one per knob from config.
 

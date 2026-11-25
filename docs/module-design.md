@@ -186,6 +186,8 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 
 ### M5 `upstream`: the channels
 
+> Design now: allocation.md §3, §5 and phases/step-3.1-channels.md §3 (profiles as data, translation as pieces without copying, verdicts). Only Command Code is configured (D-51).
+
 - **Responsibility**: describe every upstream and adapt requests to it.
 - **Hides**: provider differences: base URLs, auth headers, model ids, parameter names
   (`max_tokens` ↔ `max_completion_tokens`), thinking flags (`reasoning_effort`, `thinking`,
@@ -224,6 +226,8 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 - **Phase**: 3 (config reload from PostgreSQL in 4).
 
 ### M7 `router`: the brain
+
+> Design now: allocation.md §2, §7. One `Policy(facts, rows) → order` replaces Splitter, Picker and Affinity; the interfaces below are the earlier design. Admission stays (step 3.2).
 
 - **Responsibility**: decide **where** and **when** each request runs.
 - **Hides**: the scheduling policy and the in-flight accounting.

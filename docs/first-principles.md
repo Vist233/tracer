@@ -62,8 +62,9 @@ everyone has high throughput and zero goodput.
 | Hard part | Root cause | Our answer | Evidence |
 |---|---|---|---|
 | Requests have wildly different cost | an 8K prompt ≈ 16 short ones in prefill; output length unknown in advance | count in-flight **prefill tokens**, reserve `max_tokens`, correct after | E3 |
-| Load information is stale | metrics are scraped every few hundred ms; many requests arrive in between | mix fresh local counts with scraped state; P2C instead of argmin | E3, sim |
-| Locality vs balance | cache hits make a busy GPU attractive | affinity bounded by load margin | E4 |
+| Load information is stale | metrics are scraped every few hundred ms; many requests arrive in between | one gateway's own counts are exact and bridge the gap; P2C matters with several instances | E3, sim |
+| Locality vs balance | cache hits make a busy GPU attractive | both are in one number: queue plus *uncached* tokens (allocation.md §2) | E4 |
+| Places bill differently | GPU seconds, dollars, credits, tokens, requests | one definition of worth: what a unit saves elsewhere | research-allocation.md, E6 |
 | Overload must degrade, not collapse | admitting more than the floor allows breaks every stream | admission control with deadline; spill-over within budget | E5, E6 |
 | Money under concurrency | hundreds of writers on one balance | reserve → settle; three strategies compared | E7 |
 | Limits are distributed state | several checks per request, shared across instances, must be atomic and fast | one Redis Lua call, reserve-before / correct-after, local fallback | E8 |
@@ -95,9 +96,9 @@ results kept; simulation compared with reality.
 | E1 | What does the gateway itself cost, stage by stage? | direct to mock · gateway with every knob at baseline · add one stage at a time | short streams, open loop | added latency p50/p99 per stage |
 | E2 | How many streams does one instance hold? | full system | ramp of slow streams | streams at p99 doubling, memory per stream, goroutines |
 | E3 | Which GPU choice gives the most goodput? | round robin · least requests · least prefill tokens · P2C prefill | mixed: short chats + 10–20% 8K prompts | goodput, TTFT p99, share meeting the floor |
-| E4 | Does cache affinity pay off? | P2C · P2C + prefix affinity (bounded) · unbounded affinity | agent sessions (long shared prefixes) | prefix-cache hit rate, TTFT p50/p99, load imbalance |
+| E4 | Does cache affinity pay off? | load only · load + uncached tokens (the table) · forced affinity | agent sessions (long shared prefixes) | prefix-cache hit rate, TTFT p50/p99, load imbalance |
 | E5 | What does admission control buy under overload? | admit all · queue with deadline | arrival rate 0.5× → 2× capacity | goodput curve vs offered load |
-| E6 | What is the cost of keeping the promise? | no spill · spill on saturation · spill by length | overload + long prompts | goodput, cost per good request, budget used |
+| E6 | What is the cost of keeping the promise, and does pricing GPU time pay? | no spill · greedy (GPU while the promise holds) · resource price | overload + long prompts | goodput, cost per good request, budget used |
 | E7 | Which billing strategy, and at what price? | row lock · Redis Lua · local lease | one hot key × 500 concurrent; 10,000 cold keys | reservations/s, p99, billing error |
 | E8 | Which limiter is accurate enough and fast enough? | fixed window · sliding window · token bucket; count-after vs reserve-before | bursts at window edges; huge requests | overshoot vs limit, added latency |
 | E9 | Does fair queuing protect normal users? | FIFO · deficit round robin by key / IP | one heavy client + many normal | normal clients' TTFT p99 |

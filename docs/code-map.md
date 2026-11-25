@@ -149,6 +149,8 @@ files next to the code they test. "Phase" = when the file is first written.
 
 ### `internal/router` (phase 3; affinity 3b; fair queuing 7)
 
+Planned files change with allocation.md: one `policy.go` (table and order) instead of split, pick and affinity; `record.go` for decisions.
+
 | File | Encapsulates |
 |---|---|
 | `facts.go` | routing facts: model, estimated prefill tokens, prefix hash, session id, priority |

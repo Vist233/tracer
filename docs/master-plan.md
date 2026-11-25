@@ -81,7 +81,7 @@ Each is made in the brief of the module named, recorded in `decisions.md`, and h
 | Redis | billing: fail closed or local lease; rate limits: fail open with local limits | billing fail closed, limits local |
 | PostgreSQL | keep serving from snapshots and buffer ledger writes, or stop | serve, buffer to journal, reconcile later |
 | A GPU backend | spill to third party, queue, or 429 | spill within budget, else queue, else 429 |
-| Third-party budget exhausted | queue or 429 | 429 with `Retry-After` |
+| Third-party quota or user balance exhausted | queue, next place or refuse | next place, else 429 with `Retry-After` (quota) or 402 (balance) |
 | Journal disk | stop admitting (no silent loss) — already decided (architecture §9) | — |
 
 ### 4.3 Budgets (what "fast" means, set before coding)
@@ -129,7 +129,7 @@ result (with vs without), a decision entry, and a **two-minute explanation** the
 number). At the end these become five interview stories:
 
 1. Streaming at scale: 10,000 streams, cancellation, no leaks.
-2. Scheduling GPUs from outside: prefill-token load, P2C, prefix affinity, spill-over; the chart.
+2. **The core**: allocation as one definition of worth (highlights.md §3), what the study removed and why; then scheduling GPUs from outside and the chart.
 3. The hot-account problem: row lock vs Redis Lua vs leases; the table.
 4. Never losing a record without slowing requests: the journal.
 5. Behaviour under overload and failure: admission, budgets, chaos results.

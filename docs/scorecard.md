@@ -48,6 +48,17 @@ Published as one chart (goodput is the main metric, first-principles.md §2): TT
 four lines. Expected gain of the final policy over round robin at high mixed load: tens of percent in
 TTFT p99 (to be measured). Repeated on the real 4090 backends in phase 11. Phase 3.
 
+## 3b. Allocation (the core; allocation.md)
+
+| Metric | Target | First look (2026-11-25, rough simulation, not E6) | Step |
+|---|---|---|---|
+| API money of greedy against the best fixed price in hindsight | within 10% | within 7% (0.3× to 4× load, two Mooncake traces) | 3.2, E6 |
+| API money against sending everything to the API | – | conversation 2.05 vs 11.33 at 0.3× load, 8.36 vs 11.33 at 4× | 3.2 |
+| Cost of one decision, 10 places | < 2 µs, 0 allocations | not measured | 3.1f |
+| Building a translated body, 8K tokens | constant in size | 54 ns, 160 B (a copy: 2.0 µs, 33 KB) | 3.1d |
+| Error of predicted time to first token | reported | not measured | 3.2 |
+| Settings an owner has to make per channel | ≤ 10 | design: 6 kinds | 3.1a |
+
 ## 4. Head-to-head with new-api
 
 Same machine, same mock upstream, same load profiles, both at default production settings; configs

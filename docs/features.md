@@ -37,8 +37,10 @@ Phase numbers refer to `roadmap.md`.
 | Channels: kind, base URL, secret ref, models, weight, priority, enabled | v1 | 3 | |
 | Capability registry per channel (context length, tools, vision, structured output, thinking format) | v1 | 3 | discovered from vLLM `/v1/models` where possible |
 | Hard filters: model, context fit, capability, breaker, budget | v1 | 3 | architecture §5.1 |
-| Load-aware power-of-two choices; load counts in-flight prefill tokens | v1 | 3 | measured reason: one 8K request ≈ 16 short ones |
-| Spill-over from self-hosted to third-party under budget | v1 | 3 | |
+| Placement by predicted first token and money, counting in-flight prefill and uncached tokens | v1 | 3 | measured reason: one 8K request ≈ 16 short ones |
+| Overflow from self-hosted to third-party when the promise would break | v1 | 3 | allocation.md |
+| Per-account isolation of upstream caches | v1 | 4 | launch gate |
+| Parameter translation without copying the body | v1 | 3 | research-allocation.md §6 |
 | Length routing: requests too long for self-hosted go to long-context channels | v1 | 3 | |
 | Retry / failover before the first byte, with a retry budget | v1 | 3 | |
 | Active health checks + passive (error rate) health; auto-disable and auto-recover channels | v1 | 3 | new-api auto-disables; we also recover |
@@ -49,7 +51,7 @@ Phase numbers refer to `roadmap.md`.
 | **Fair queuing between keys and between IPs within a shared key** | v1 | 7 | the open-run key is shared; one heavy user must not starve the rest |
 | Priority classes (owner keys > open-run key > flagged traffic) | v1.x | 7 | |
 | Cancellation propagation on client disconnect | v1 | 1 | |
-| Prefix-cache affinity (prefer the backend that holds the prefix, within a load margin) | v1 | 3b | D-36; measure hit rate and TTFT against plain P2C |
+| Prefix-cache affinity (follows from uncached tokens; no margin to set) | v1 | 3b | D-36; measure hit rate and TTFT against plain P2C |
 | Hedged requests (second channel after a delay, first answer wins) | later | 13 | costs money; third-party only under budget |
 
 ## C. Accounts, keys, quotas and billing

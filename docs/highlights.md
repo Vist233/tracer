@@ -25,7 +25,8 @@ databases only where needed, batched), then byte work (each byte touched once).
 | One record per request | a single `RequestContext` is built once as the request moves; metrics, logs, journal, ledger are all derived from it, nothing computed twice | module-design §3 |
 | Take and give back | whatever a stage takes (limit slot, credit, backend slot) registers a finalizer; finalizers always run, in reverse order | module-design §3 |
 | Databases off the hot path | the request path touches memory; PostgreSQL and Redis are used only when a shared fact is needed, and batched where possible (O-21) | first-principles §7.2 |
-| Every decision is a knob | core policies have a baseline and alternatives, compared on the same trace and seed | design.md §4 |
+| Every core decision has a baseline it must beat | alternatives are compared on the same trace and seed; one that does not win is removed, not kept as a setting | design.md §4, §3 below |
+| A setting needs a reason to exist | only a fact the system cannot observe, or a preference only the owner has | allocation.md §6 |
 | Protect yourself first | hard caps on open requests and on buffered body memory; overload returns 503, never an out-of-memory crash | hop 1 below |
 
 ## 2. Entries, in data-flow order
@@ -186,7 +187,7 @@ databases only where needed, batched), then byte work (each byte touched once).
 
 - One question for every kind of capacity, "can you take it, and if not, when?", covers GPUs, rate limits, 5-hour plans and budgets.
 - The provider's refusal beats our count; every refusal becomes a time; exactly one probe at that time.
-- Limits default to infinity but are counted from day one, so switching one on is configuration, not a release.
+- No limit is set unless a contract has one; spending is counted from day one; public use is limited by balance and per-user, per-model limits.
 
 ### 2.11 Cut the input everywhere (BUG-20)
 
@@ -201,31 +202,50 @@ databases only where needed, batched), then byte work (each byte touched once).
   `reasoning_tokens`, not the status code. The first conclusion (the provider is broken) was wrong: the request was.
 - Design consequence: one public spelling, a profile per provider, unknown spellings refused, live test on the effect.
 
-### 2.13 One decision instead of three layers (step 3.1 design)
+## 3. The core: where should a request run? (allocation)
 
-- **Question**: GPU or API, which GPU, which API. Seen from the data these are one question: of at most ten places, which are feasible for this request, and which
-  of those costs least? Two numbers per place (predicted first token, marginal money), both driven by the tokens the place does not yet hold.
-- **What falls out without extra rules**: GPUs first, overflow, plan quota before paid tokens, prefix affinity, sticky API sessions.
-- **Discipline**: facts are refreshed at the speed they change; the prediction is scored against the outcome; the simple order is the baseline it must beat (E6b).
+The part of the project to explain first. Design: [allocation.md](allocation.md); evidence: [research-allocation.md](research-allocation.md). **Status: designed and
+studied, not built** (steps 3.1–3.3). Say so when telling it.
 
-### 2.14 What is one gigabyte per second worth? (why splitting exists)
+### 3.1 Two-minute version
 
-- 1 GB/s of uncached prompts is 263M tokens/s: $142K per hour at a cheap API, and 8,250 times what three 4090s can prefill (scaled estimate). Bytes are almost free; compute and money are not.
-- The same GPU second is worth about 50 times more on a cold prompt than on a session the API has cached. So the placement rule prices GPU time (λ) instead of "GPU first".
-- The decision is per request, the state per session, the accounting per token: each at the size where splitting still changes something.
+1. Bytes are almost free. 1 GB/s of uncached prompts is 263M tokens/s, about $142K per hour at a cheap API, and about 8,250 times what three 4090s can prefill (scaled estimate). So the gateway is a
+   **buyer of compute**, not a pipe.
+2. A unit of any resource is worth **what it would save if kept for another request**. This one definition covers GPUs, metered APIs, token plans, request plans and credit plans.
+3. So: one table of places; per place two predicted numbers that depend on the tokens it does *not* have cached (time to first token, money); filter by the promise; order by the owner's list, money, time.
+4. I first designed shadow prices and pacing curves from the literature. Then I tested the idea before building it, and threw most of it away.
 
-### 2.15 A design that got smaller by being tested (allocation)
+### 3.2 What the study showed
 
-- **First version**: shadow prices for GPU seconds and quotas, pace curves, weighted scores, about a dozen settings. Elegant and published in good venues.
-- **Test before building**: 14 papers, a simulation on real traces, live measurements. The GPU price saved at most 7% with perfect hindsight, and the practical version *lost* up to 21% because it broke cache locality; for quotas billed in dollars first-come is
-  already optimal; weighted scores lose to ordered criteria (Prequal), and tuned weights did not transfer between runs (GORGO).
-- **Root**: a unit is worth what it saves elsewhere. The "price curve" is the demand curve, not a formula to invent; when all requests save the same per unit there is nothing to optimise.
-- **Result**: one table, two predicted numbers, criteria in order, six kinds of settings; every removed setting has a measured or cited reason. Regret against hindsight is the judge.
+| Question | Expected | Found | Kept |
+|---|---|---|---|
+| Is a GPU second worth pricing? (its best and worst uses differ about 50×) | a shadow price saves money under load | greedy "GPU while the promise holds" already takes nearly all; hindsight-best price ≤ 7% better; my practical price up to **21% worse**, because it evicts sessions and destroys the cache | greedy |
+| Do quotas need a price curve? | pace by time and capacity | the curve *is* the demand curve: sort by saving per unit, fill what is left. Billed in dollars or credits, every unit saves the same → first-come is already optimal (100%). Billed in tokens or requests, first-come reaches only 59–75% at half the demand | no curve; the re-solved price is the known answer if such a plan appears |
+| Weighted score? | tune weights | Prequal: requests in flight alone beats every weighted mix; GORGO: two runs learned very different weights | criteria in order, no weights |
+| Concurrency limit per GPU? | measure and configure | SkyWalker: a replica with somebody waiting is full | no setting |
+| Force cache affinity? | yes | CacheRoute: 0.50–0.67× capacity on one aggregate where hits stayed low | affinity follows from the uncached tokens |
+| Who pays for a cache miss? | publish a lifetime, subsidise | with one place we cannot cause a miss; the lifetime cannot be promised (gone after about 4 minutes in one sample) | client pays what the provider reports; a move we make is ours |
+| Can customers share an upstream cache? | a switch | CacheProbe: gateways with one upstream key leak. Measured: `user_id` did not isolate at our provider, a different first token did | always isolated, per account |
+| How much does parameter translation cost? | a copy per request | pieces of the original: 2.0 µs and 33 KB → 54 ns and 160 B at 8K tokens, constant in size (building only) | pieces; a retry costs the same |
 
-### 2.16 Cache isolation is a gateway's duty
+### 3.3 Why this is the right shape
 
-- One upstream key for many customers lets them share the provider's prompt cache (CacheProbe, 2026). Measured on our provider: `user_id` did not isolate, a different first token did. So isolation is derived per account and tested, not assumed.
+- **One definition, few rules**: GPUs first, overflow, sticky sessions, skipping full or resting places are consequences, not settings.
+- **Few settings by construction**: facts, preferences, nothing else. More than twenty candidate settings were removed, each with its reason written down (allocation.md §6).
+- **Judged by regret**: every decision is recorded with the alternatives it had; any new rule must beat the built-in one on the recorded trace against the hindsight optimum.
+- **Predictable cost**: about ten rows, no I/O; the target (< 2 µs, no allocation) is a benchmark to pass, not yet measured.
 
-### 2.17 Translate without copying
+### 3.4 Questions an interviewer will ask
 
-- A changed parameter needs about 100 new bytes, not a new 33 KB body: send slices of the original plus inserts. 2.0 µs and 33 KB → 54 ns and 160 B at 8K tokens, constant in size, and retries cost the same.
+| Question | Answer |
+|---|---|
+| Why not a learned router? | Nothing to learn yet: the gap between greedy and hindsight is ≤ 7% in the study. The decision record will show when there is. |
+| Why no power of two choices? | It protects many routers from the same stale load. One gateway sends every request, so its counts are exact. With two instances it comes back (E3). |
+| What if your prediction is wrong? | The promise is checked on the outcome; the error is a metric; `ordered` is the fallback. |
+| Isn't greedy naive? | It is optimal when units are equally valuable (dollar quotas) and nearly optimal where they are not but caches dominate (GPUs). Where it is bad (request plans: 59–61%), we know it and know the fix. |
+| How do you know the study is right? | It is rough: a fluid queue, no KV limit, API cache never expires, scaled GPUs, one price. E6 repeats it with the simulator and the mock; the claim is "do not build it yet". |
+| What did you get wrong? | The shadow price, the weighted score, "Command Code ignores the parameter" (my request was wrong), and a keep-alive that stopped too early. Each was caught by measuring. |
+
+### 3.5 The method, reusable
+
+Definition from first principles → literature → cheapest test that can kill the idea (a 150-line simulation on public traces, a dozen live calls) → keep only what wins → record why the rest is gone.

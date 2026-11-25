@@ -133,13 +133,15 @@ All upstreams speak the OpenAI chat protocol. Each has a static description and 
 | capacity signal | `/metrics`: running, waiting, KV cache usage | gateway-side in-flight count, provider 429s |
 | max context | configured `max-model-len` (200K, D-25) | provider limit (e.g. 128K–1M) |
 | cost | ~0 marginal | per input/output token |
-| budget | none | hard cap per hour and per run |
+| budget | none | none unless set; public use limited by user balance (D-51) |
 | priority | primary | fill-in |
 
 Upstream API keys live only in the gateway's environment. They are never sent to clients, never
 logged, never in the repository.
 
 ## 5. Scheduling
+
+> Placement follows [allocation.md](allocation.md) (D-51): one table, criteria in order. §5.1 to §5.3 below are the earlier design, kept for the reasoning; where they differ, allocation.md wins.
 
 ### 5.1 Routing rules (in order)
 

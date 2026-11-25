@@ -61,13 +61,13 @@ Notes:
 
 | Control | Scope | Unit | How the limit is set | State | Check | On trip | Exp. |
 |---|---|---|---|---|---|---|---|
-| Backend admission | backend (one vLLM) | in-flight prefill tokens + running streams | from measurements: the load where TPOT p99 reaches 33 ms (O-3, tuning-plan) | memory (local counts) + scraped `/metrics` | step 7 | wait in queue | E3, E5 |
+| Backend admission | backend (one vLLM) | somebody waiting at the backend, plus local in-flight counts | not configured (allocation.md §2); whether it also keeps TPOT ≤ 33 ms is tested in E5 (O-3 kept as fallback) | memory (local counts) + scraped `/metrics` | step 7 | wait in queue | E3, E5 |
 | Saturation signal | backend | `num_requests_waiting`, KV usage, recent TTFT | thresholds (O-3) | scraped, few hundred ms old | step 6 | backend skipped | E3 |
 | Admission queue | model | queued requests, wait time | max length and deadline (owner) | memory | step 7 | 429 + `Retry-After` after the deadline; SSE keep-alive while waiting (Cloudflare 100 s) | E5 |
 | Fair queuing | key, then IP within key | tokens | deficit round robin weighted by estimated tokens | memory | step 7 | — | E9 |
 | Priority classes | key class | — | owner keys > shared key > flagged | memory | step 7 | lower class waits | E9 |
 | Channel rate limits | third-party channel and its upstream keys | provider RPM / TPM / concurrency | provider plan | memory (single instance), Redis later | step 7 | try next channel; key cooldown on provider 429 | E6 |
-| Budget | channel (hour / day / run), global third-party | money | owner (O-2) | Redis or memory + ledger | step 6 | channel not eligible | E6 |
+| Budget | none by default (absent = infinity, D-51); user balance and per-user, per-model limits are the launch gate (allocation.md §8) | money | account | Redis or memory + ledger | step 6 | channel not eligible | E6 |
 | Health / breaker | backend, channel | errors, timeouts | error rate window, half-open probe | memory | step 6 | not eligible; recent failures move a channel to the back, not out (OpenRouter, survey §2.5) | E10 |
 
 ## 5. Global limits (protecting the gateway itself)
@@ -76,7 +76,7 @@ Notes:
 |---|---|---|---|
 | Max open connections / streams per instance | count | from E2 (≥ 10,000 target), set below the measured knee | 503 |
 | Max request body, header size, read timeouts | bytes, seconds | 1–4 MB body (to confirm with vision input), 64 KB headers | 413 / close |
-| Global third-party spend | money | O-2 | spill-over off |
+| Third-party spend | money | counted always; no limit by default; kill switch | spill-over off |
 | Kill switches | — | third-party off; shared key off; maintenance | 503 / 401 |
 | Journal backlog | records | when spill fails, stop admitting | 503 |
 | Drain | — | on shutdown: stop admitting, finish streams to a deadline | — |
@@ -157,8 +157,8 @@ Every metric carries `variant` (design.md P7), so experiments never mix.
 | Rate-limit algorithm per scope | sliding window for RPM, token bucket for TPM | phase 4 brief, after E8 |
 | Default RPM / TPM / concurrency for a new key | per key class | phase 4 |
 | Default `max_tokens` cap when missing | e.g. 4,096 | phase 4 |
-| Backend admission limits | from the 4090 tuning runs | O-3 |
+| Backend admission limits | none to set (allocation.md §2) | checked in E5 |
 | Queue deadline and length | e.g. 10 s, 2× backend capacity | phase 3 |
-| Affinity margin and prefix length | from E4 | phase 3b |
+| Affinity margin and prefix length | none to set (allocation.md §2) | checked in E4 |
 | Store-down behaviour | limits fail open locally; billing fails closed | phase 4 / 8 |
-| Third-party budgets | O-2 | before spill-over goes live |
+| Balance per user, limits per user and model | no launch without them (D-51) | step 4 |

@@ -81,31 +81,27 @@ baseline; every optimization is the owner's decision with numbers before and aft
 
 ### Step 3.1 · Channels and control (phase 3)
 - **Brief**: phases/step-3.1-channels.md; built as 3.1a–3.1h (its §6).
-- **Owner decides**: O-2 (which cloud providers, budget per hour and per run); initial capacity
-  limits per backend from A100 data (O-3 provisional, re-set after the 4090 runs).
-- **Build**: `upstream` (channels, mapping, thinking normalization, key pools, discovery),
-  `control` (scrape, Prometheus text parser, health, breakers, capacity, snapshot), cloud cost and
-  budget counters (`billing/cloudcost.go`).
+- **Decided**: Command Code only, no budget setting, no capacity numbers (D-51).
+- **Build**: profiles, translation as pieces, verdicts, reserve/settle with windows, policy seam and decision record (allocation.md §10); `control` (scrape, Prometheus parser)
+  moves to 3.2 with the GPUs.
 - **Tests**: golden request bodies per provider (thinking flags too); parser on real vLLM metric text;
   staleness; key cooldown with a fake clock.
 
 ### Step 3.2 · Router and simulator (phase 3)
 - **Core design**: allocation.md (one table, policy seam); the seams are built in 3.1, the algorithm here.
-- **Build**: `router` (filter, split, pick, ledger, admission, stage), retry before first byte in
-  `proxy/retry.go`, `cmd/sim` (router policies + the mock's engine in virtual time).
+- **Build**: `control` (scrape vLLM), GPUs as rows of the table, admission queue, `cmd/sim` (router policies + the mock's engine in virtual time).
 - **Tests**: policies as pure-function tables; ledger returns to zero after every e2e; queue cancel;
   SSE keep-alive while queued.
 - **Experiments**: **E3** (four pick policies), **E5** (admission on/off under overload), **E6**
-  (spill-over vs cost) — simulator sweep first, then on three mock backends.
-- **Owner decides**: production default for `split`, `pick`, `admission` from the data.
+  (overflow vs cost; greedy vs resource price, repeating the study) — simulator sweep first, then on three mock backends.
+- **Owner decides**: whether anything beats greedy by enough to keep.
 - **Exit**: four-policy chart (sim + mock).
 
 ### Step 3.3 · Prefix-cache affinity (phase 3b)
 - Cache belief per session and place; T5 on the real GPU sets the cached-prefill weight (allocation.md §4).
-- **Build**: `router/affinity.go`; mock with prefix caching on (`4090-35b` profile).
+- **Build**: cache belief (which place holds how much of a session); mock with prefix caching on (`4090-35b` profile).
 - **Experiment**: **E4** on agent-session workloads: hit rate, TTFT, load imbalance;
-  bounded vs unbounded affinity.
-- **Owner decides**: affinity margin and prefix length.
+  load only vs uncached tokens vs forced affinity. Nothing to tune.
 
 ### Step 4.1 · Store, keys, auth (phase 4)
 - **Owner decides**: schema, key format, default limits for new keys (controls.md §10).
@@ -202,10 +198,9 @@ baseline; every optimization is the owner's decision with numbers before and aft
 |---|---|---|
 | ~~P1-5 error after the first byte~~ | step 1.3 | decided (D-42) |
 | Standard workloads | step 2 | short, long, mixed, agent sessions |
-| O-2 cloud providers and budgets | step 3.1 | providers chosen (D-46, D-48); budgets infinity until set |
+| O-2 cloud providers and budgets | step 3.1 | providers chosen (D-46, D-48); no budget setting (D-51) |
 | O-3 capacity thresholds | step 3.1 (provisional), step 4.4 (from 4090 runs) | GPUs prefill-token based; APIs RPM/TPM, plans by windows (D-47) |
-| Router defaults (split, pick, admission) | end of step 3.2 | from E3/E5/E6 |
-| Affinity margin | end of step 3.3 | from E4 |
+| Does anything beat greedy? | end of step 3.2 | from E3/E5/E6 |
 | Schema, key format, default limits | step 4.1 | in the step 4.1 brief |
 | O-21 state on the hot path | step 4.2 | per-request Redis baseline first, then leases |
 | Money unit, reservation cap (D-42), store-down policy | step 4.3 | integers; fail closed |

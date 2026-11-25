@@ -57,8 +57,8 @@ Reachable only from the owner's network (separate listener, IP allowlist or VPN)
 | accounts | create, credit/debit (with reason), freeze, list |
 | keys | create (shown once), revoke, rotate, limits (RPM, TPM, concurrency, models, expiry, spend cap) |
 | models & prices | aliases; input / output / cached-input price per 1M tokens, versioned with an effective time |
-| channels | upstreams: kind (self-hosted / third-party), base URL, secret reference, model mapping, weight, priority, budget, enable/disable |
-| routing | per-alias policy: primary channels, spill-over channels, thresholds |
+| channels | upstreams: kind (self-hosted / third-party), base URL, secret reference, model mapping, weight, order, prices, who may use it, enable/disable |
+| routing | per alias: the order of places; no thresholds (allocation.md §6) |
 | usage & ledger | queries by account, key, model, channel, time; reconciliation reports |
 | journal | search requests by id, key, IP, guard action, time |
 | guard | thresholds, block lists, observe / enforce mode |

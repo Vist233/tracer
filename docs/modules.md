@@ -43,7 +43,7 @@ Order follows the request path. "Writes" = who writes the code (D-37: the AI wri
 | M4 | `loadgen` (tool) | open-loop load with real length distributions, many keys and IPs, abusive profiles | AI | 2 | built 2026-11-25 (`tools/loadgen`), walk-through pending |
 | M5 | `upstream` | one client per channel: vLLM and cloud providers, parameter and model mapping, key pools, health | AI | 3 | pending |
 | M6 | `control` | background loops: scrape vLLM `/metrics`, health checks, config reload; publish snapshots | AI | 3 | pending |
-| M7 | `router` | self-hosted vs third-party split, load score (prefill tokens) → P2C, prefix-cache affinity, admission queue, spill-over under budget (D-36) | AI | 3 | pending |
+| M7 | `router` | **the core**: one placement table, two predicted numbers per place, criteria in order, policy seam and decision record, admission queue (D-36, D-51, allocation.md) | AI | 3 | pending |
 | M8 | `auth` | key lookup by hash, account, key settings; in-memory snapshot | AI | 4 | pending |
 | M9 | `limiter` | RPM / TPM / concurrency per key, IP and model; reserve before, correct after; Redis + local fallback | AI | 4, 7 | pending |
 | M10 | `billing` | prices, token estimate, reserve → settle, append-only ledger; three strategies | AI | 4–5 | pending |
