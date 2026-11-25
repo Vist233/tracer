@@ -99,6 +99,15 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if fp.errorStatus != 0 {
 		h.b.faultCounts[faultError].Add(1)
+		if fp.RetryAfter != "" {
+			w.Header().Set("Retry-After", fp.RetryAfter)
+		}
+		if fp.ErrorBody != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(fp.errorStatus)
+			_, _ = io.WriteString(w, fp.ErrorBody)
+			return
+		}
 		writeError(w, fp.errorStatus, "mock_fault", "injected error")
 		return
 	}
@@ -141,7 +150,7 @@ func (h *handler) chat(w http.ResponseWriter, r *http.Request) {
 		h.stream(w, r, s, resp, includeUsage, fp)
 		return
 	}
-	h.whole(w, r, s, resp)
+	h.whole(w, r, s, resp, fp)
 }
 
 // outputTokens picks the output length: mock override, header, max_completion_tokens,
@@ -172,9 +181,16 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request, s *stream, resp
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
+	if fp.EarlyMS == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
 
 	var buf []byte
+	usage := func(out int) string {
+		return fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}`,
+			resp.in, out, resp.in+out, s.cached.Load())
+	}
+	produced0 := 0 // tokens sent so far, for running usage
 	chunk := func(delta string, finish string) {
 		buf = buf[:0]
 		buf = append(buf, `data: {"id":"`...)
@@ -191,11 +207,31 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request, s *stream, resp
 		} else {
 			buf = strconv.AppendQuote(buf, finish)
 		}
-		buf = append(buf, "}]}\n\n"...)
+		buf = append(buf, "}]"...)
+		if includeUsage && (fp.UsageEveryEvent && produced0 > 0 || fp.UsageOnFinish && finish != "") {
+			buf = append(buf, `,"usage":`...)
+			buf = append(buf, usage(produced0)...)
+		}
+		buf = append(buf, "}\n\n"...)
 		_, _ = w.Write(buf)
 	}
-	chunk(`{"role":"assistant","content":""}`, "")
-	_ = rc.Flush()
+	role := func() {
+		chunk(`{"role":"assistant","content":""}`, "")
+		_ = rc.Flush()
+	}
+	if fp.EarlyMS > 0 {
+		if fp.RoleEarly {
+			role()
+		}
+		if !filler(w, r, time.Duration(fp.EarlyMS)*time.Millisecond, ": keep-alive\n\n") {
+			h.b.httpCancelled.Add(1)
+			h.b.cancel(s.id)
+			return
+		}
+	}
+	if fp.EarlyMS == 0 || !fp.RoleEarly {
+		role()
+	}
 
 	written := 0
 	stalled := false
@@ -226,12 +262,19 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request, s *stream, resp
 					return
 				}
 			}
+			text := tokenText(written)
+			n := 1
+			for n < fp.TokensPerEvent && written+n < resp.out && written+n < produced {
+				text += tokenText(written + n)
+				n++
+			}
 			finish := ""
-			if written == resp.out-1 {
+			if written+n == resp.out && !fp.NoFinish {
 				finish = resp.finish
 			}
-			chunk(`{"content":"`+tokenText(written)+`"}`, finish)
-			written++
+			produced0 = written + n
+			chunk(`{"content":"`+text+`"}`, finish)
+			written += n
 		}
 		if written >= resp.out {
 			break
@@ -242,7 +285,10 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request, s *stream, resp
 			return
 		}
 	}
-	if includeUsage {
+	if fp.NoFinish {
+		return
+	}
+	if includeUsage && !fp.UsageEveryEvent && !fp.UsageOnFinish {
 		cached := s.cached.Load()
 		fmt.Fprintf(w, `data: {"id":%q,"object":"chat.completion.chunk","created":%d,"model":%q,"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}}`+"\n\n",
 			resp.id, resp.created, resp.model, resp.in, resp.out, resp.in+resp.out, cached)
@@ -251,7 +297,31 @@ func (h *handler) stream(w http.ResponseWriter, r *http.Request, s *stream, resp
 	_ = rc.Flush()
 }
 
-func (h *handler) whole(w http.ResponseWriter, r *http.Request, s *stream, resp response) {
+// filler sends headers at once and then something a parser ignores until d has passed; false if the client left.
+func filler(w http.ResponseWriter, r *http.Request, d time.Duration, text string) bool {
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	for end := time.Now().Add(d); time.Now().Before(end); {
+		_, _ = io.WriteString(w, text)
+		_ = rc.Flush()
+		select {
+		case <-time.After(min(time.Until(end), 20*time.Millisecond)):
+		case <-r.Context().Done():
+			return false
+		}
+	}
+	return true
+}
+
+func (h *handler) whole(w http.ResponseWriter, r *http.Request, s *stream, resp response, fp faultPlan) {
+	if fp.EarlyMS > 0 {
+		w.Header().Set("Content-Type", "application/json")
+		if !filler(w, r, time.Duration(fp.EarlyMS)*time.Millisecond, "\n") {
+			h.b.httpCancelled.Add(1)
+			h.b.cancel(s.id)
+			return
+		}
+	}
 	for !s.done.Load() {
 		select {
 		case <-s.notify:
@@ -278,7 +348,9 @@ func (h *handler) whole(w http.ResponseWriter, r *http.Request, s *stream, resp 
 			"prompt_tokens_details": map[string]any{"cached_tokens": s.cached.Load()},
 		},
 	}
-	w.Header().Set("Content-Type", "application/json")
+	if fp.EarlyMS == 0 {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	_ = json.NewEncoder(w).Encode(body)
 }
 

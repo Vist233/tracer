@@ -14,6 +14,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,6 +177,153 @@ func TestE2EMemoryPerStream(t *testing.T) {
 		n, (heap1-heap0)/n/1024, (gor1-gor0)/n)
 	cancel()
 	wg.Wait()
+}
+
+func mockFaults(t *testing.T, body string) {
+	t.Helper()
+	resp, err := http.Post("http://"+e2eMock+"/mock/faults", "application/json", strings.NewReader(body))
+	if err != nil || resp.StatusCode/100 != 2 {
+		t.Fatalf("faults %s: %v %v", body, resp, err)
+	}
+	resp.Body.Close()
+}
+
+type e2eAnswer struct {
+	status, retryAfter int
+	raw, text, id      string
+	done, errEvent     bool
+}
+
+func e2eAsk(t *testing.T, stream bool, tokens int) (a e2eAnswer) {
+	t.Helper()
+	resp, err := http.Post("http://"+e2ePublic+"/v1/chat/completions", "application/json", strings.NewReader(chatBody(stream, tokens)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	a.status, a.raw, a.id = resp.StatusCode, string(b), resp.Header.Get("X-Request-Id")
+	a.retryAfter, _ = strconv.Atoi(resp.Header.Get("Retry-After"))
+	sr := protocol.NewSSEReader(strings.NewReader(a.raw), nil)
+	for stream {
+		ev, err := sr.Next()
+		if err != nil {
+			break
+		}
+		if ev.Done {
+			a.done = true
+			continue
+		}
+		var c struct {
+			Choices []struct{ Delta struct{ Content string } }
+			Error   *struct{ Code string }
+		}
+		if json.Unmarshal(ev.Data, &c) != nil {
+			t.Fatalf("bad event %q", ev.Data)
+		}
+		a.errEvent = a.errEvent || c.Error != nil
+		for _, ch := range c.Choices {
+			a.text += ch.Delta.Content
+		}
+	}
+	return a
+}
+
+// logLine waits for the request log line of a request id.
+func logLine(t *testing.T, id string) map[string]any {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		files, _ := filepath.Glob(filepath.Join(os.Getenv("LLMGW_E2E_LOGS"), "*.jsonl"))
+		for _, f := range files {
+			b, _ := os.ReadFile(f)
+			for _, l := range strings.Split(string(b), "\n") {
+				if strings.Contains(l, id) {
+					var v map[string]any
+					if json.Unmarshal([]byte(l), &v) == nil {
+						return v
+					}
+				}
+			}
+		}
+	}
+	t.Fatalf("no log line for request %q", id)
+	return nil
+}
+
+// TestE2EHabits drives the gateway through every provider habit the mock knows, with the real binaries.
+func TestE2EHabits(t *testing.T) {
+	e2eSkip(t)
+	defer mockFaults(t, `{}`)
+	const tokens = 30 // 4 bytes of text each
+	for _, h := range []struct{ name, faults string }{
+		{"plain", `{}`},
+		{"headers early, comments, then the answer (DeepSeek waiting)", `{"early_ms":400}`},
+		{"role event early, then a long prefill (BUG-17)", `{"early_ms":400,"role_early":true}`},
+		{"usage on every event (Command Code)", `{"usage_every_event":true}`},
+		{"several tokens in one event (Command Code)", `{"usage_every_event":true,"tokens_per_event":5}`},
+		{"usage on the finish event (DeepSeek, BUG-12)", `{"usage_on_finish":true}`},
+	} {
+		mockFaults(t, h.faults)
+		for _, stream := range []bool{true, false} {
+			a := e2eAsk(t, stream, tokens)
+			if a.status != 200 || stream && (!a.done || a.errEvent || len(a.text) != 4*tokens) || !stream && !json.Valid([]byte(a.raw)) {
+				t.Errorf("%s stream %v: status %d done %v text %d bytes", h.name, stream, a.status, a.done, len(a.text))
+			}
+			if l := logLine(t, a.id); l["completion_tokens"] != float64(tokens) || l["usage_source"] != "upstream" {
+				t.Errorf("%s stream %v: usage %v from %v", h.name, stream, l["completion_tokens"], l["usage_source"])
+			}
+		}
+	}
+	mockFaults(t, `{"no_finish":true}`)
+	if a := e2eAsk(t, true, tokens); a.done || !a.errEvent {
+		t.Errorf("a stream without an end was passed on as complete: %+v", a.done)
+	}
+}
+
+// TestE2ELimitAndReset: a provider's window is used up, says until when, and opens again. The real binaries,
+// real time.
+func TestE2ELimitAndReset(t *testing.T) {
+	e2eSkip(t)
+	defer mockFaults(t, `{}`)
+	until := time.Now().Add(3 * time.Second)
+	mockFaults(t, fmt.Sprintf(`{"limit_until_ms":%d,"error_body":"{\"error\":{\"message\":\"You've reached your 5-hour usage limit.\",\"resetAt\":%d}}"}`, until.UnixMilli(), until.UnixMilli()))
+	a := e2eAsk(t, false, 5)
+	if a.status != 503 || a.retryAfter < 1 || a.retryAfter > 5 {
+		t.Fatalf("status %d retry after %d", a.status, a.retryAfter)
+	}
+	if v := logLine(t, a.id)["attempts"].([]any)[0].(map[string]any)["verdict"]; v != "plan" {
+		t.Fatalf("verdict %v", v)
+	}
+	before := mockRequests(t)
+	for range 20 { // while it rests nothing reaches the provider
+		if a := e2eAsk(t, true, 5); a.status != 503 {
+			t.Fatalf("while resting: %d", a.status)
+		}
+	}
+	if after := mockRequests(t); after != before {
+		t.Fatal("requests reached a resting provider")
+	}
+	time.Sleep(time.Until(until.Add(1200 * time.Millisecond)))
+	if a := e2eAsk(t, true, 5); a.status != 200 || !a.done {
+		t.Fatalf("after the reset time: %d", a.status)
+	}
+}
+
+// mockRequests returns the mock's request counter as text, so any change shows.
+func mockRequests(t *testing.T) string {
+	resp, err := http.Get("http://" + os.Getenv("LLMGW_E2E_MOCK") + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "mock_requests_total") {
+			return l
+		}
+	}
+	t.Fatal("no request counter")
+	return ""
 }
 
 // TestE2EZDrain sends SIGTERM while a stream is open: the stream must finish, then the gateway exits.

@@ -11,7 +11,7 @@ go build -o "$work/gateway" ./cmd/gateway
 cat > "$work/gateway.json" <<JSON
 {
   "listen": {"public": "127.0.0.1:18180", "admin": "127.0.0.1:18181", "ops": "127.0.0.1:18190"},
-  "test_timeouts": {"drain": "20s"},
+  "test_timeouts": {"drain": "20s", "keep_alive_after": "100ms", "keep_alive_every": "50ms"},
   "channels": [{"id": "mock", "base_url": "http://127.0.0.1:18101", "profile": "openai", "models": {"qwen3.6": "qwen3.6"}}],
   "routing": {"qwen3.6": ["mock"]},
   "limits": {"max_context_tokens": 200000},
@@ -31,7 +31,7 @@ for i in $(seq 1 100); do
 done
 
 LLMGW_E2E_PUBLIC=127.0.0.1:18180 LLMGW_E2E_OPS=127.0.0.1:18190 LLMGW_E2E_MOCK_ADMIN=127.0.0.1:18100 \
-LLMGW_E2E_GATEWAY_PID=$gw \
+LLMGW_E2E_GATEWAY_PID=$gw LLMGW_E2E_MOCK=127.0.0.1:18101 LLMGW_E2E_LOGS="$PWD/$work/logs" \
   go test -tags e2e -run E2E -v -count=1 -timeout 10m ./cmd/gateway
 
 # The drain test sent SIGTERM; the gateway must have exited cleanly.

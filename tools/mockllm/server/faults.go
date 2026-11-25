@@ -1,6 +1,9 @@
 package server
 
-import "math/rand/v2"
+import (
+	"math/rand/v2"
+	"time"
+)
 
 // Faults are injected per backend (admin API) or per request (the "mock.fault" field).
 // Rates are probabilities in [0, 1].
@@ -15,6 +18,21 @@ type Faults struct {
 	StallRate        float64 `json:"stall_rate,omitempty"`         // pause the stream once
 	StallAfterTokens int     `json:"stall_after_tokens,omitempty"` // ... after this many tokens (default 1)
 	StallMS          int     `json:"stall_ms,omitempty"`
+
+	Habits
+}
+
+// Habits are ways real providers differ from vLLM, recorded on 2026-11-25 (gateway docs, step 3.1 brief).
+type Habits struct {
+	EarlyMS         int    `json:"early_ms,omitempty"`          // send the headers at once, then filler for this long, then the answer
+	RoleEarly       bool   `json:"role_early,omitempty"`        // with EarlyMS: the role event comes with the headers
+	UsageEveryEvent bool   `json:"usage_every_event,omitempty"` // a running usage on every content event
+	TokensPerEvent  int    `json:"tokens_per_event,omitempty"`  // several tokens in one event
+	UsageOnFinish   bool   `json:"usage_on_finish,omitempty"`   // usage on the finish event, not in an event of its own
+	NoFinish        bool   `json:"no_finish,omitempty"`         // the stream ends with neither a finish reason nor [DONE]
+	ErrorBody       string `json:"error_body,omitempty"`        // body of injected errors instead of the default
+	RetryAfter      string `json:"retry_after,omitempty"`       // Retry-After header of injected errors
+	LimitUntilMS    int64  `json:"limit_until_ms,omitempty"`    // until this Unix time in ms every request is refused with 429
 }
 
 const (
@@ -33,11 +51,17 @@ type faultPlan struct {
 	cutAfter      int // 0 = none
 	stallAfter    int // 0 = none
 	stallMS       int
+	Habits
 }
 
 func (f Faults) plan(r *rand.Rand) faultPlan {
 	var p faultPlan
 	p.headerDelayMS = f.HeaderDelayMS
+	p.Habits = f.Habits
+	if f.LimitUntilMS > 0 && time.Now().UnixMilli() < f.LimitUntilMS {
+		p.errorStatus = 429
+		return p
+	}
 	if f.ErrorRate > 0 && r.Float64() < f.ErrorRate {
 		p.errorStatus = f.ErrorStatus
 		if p.errorStatus == 0 {
