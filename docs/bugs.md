@@ -195,7 +195,9 @@ Twenty defects, grouped by the *reason the earlier tests could not see them*:
 BUG-5 was not a defect of ours. Two habits that found most: cut or split the input at **every** position, and run the real thing.
 
 Also found, not a gateway defect: in a 4 GB container the race run of `cmd/gateway` was killed. That test keeps 2,000
-streams with the client, the gateway and the upstream in one instrumented process. The gateway alone measured about 1 MB RSS per stream
-under the race detector, so running out of memory is the likely cause; a rerun with 7 GB checks it.
+streams with the client, the gateway and the upstream in one instrumented process. Measured (macOS, race build): peak memory footprint 2.6 GB for one repetition and 3.6 GB for three in one process, so it
+grows with repetitions. The rerun with 7 GB was killed too, and on the slow container the 2,000 streams did not overlap (peaks 1,613 and 1,724), so that test's
+capacity assertion failed. Memory is therefore the likely reason but **not proven**: whether the growth is the race detector's own bookkeeping or ours
+is open. Next: the same loop without -race (heap after each repetition), and one process per repetition for this package.
 
 Earlier wrong conclusion, corrected: "Command Code ignores thinking off" was our wrong parameter (step-3.1 brief §1.1).

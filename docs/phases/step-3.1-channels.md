@@ -138,7 +138,7 @@ Every field can be overridden per channel and per model:
 - Validation builds one sample request per channel at load time, so a bad override fails the reload, not a user.
 - DashScope's thinking control takes both its own and the OpenAI spelling; the profile sends `reasoning_effort`.
 
-### 3.3 Order is yours: three places, one rule
+### 3.3 Order is yours (L2b; the pool order is `groups`, §3.4): three places, one rule
 
 1. **Default order** per public model: `"routing": {"deepseek-flash": {"order": ["deepseek", "dashscope-cn", "commandcode"], "mode": "ordered"}}`.
    `mode`: `ordered` (first eligible), `weighted`, later `load` (E3). `fallback: false` pins the first one.
@@ -149,6 +149,111 @@ Every field can be overridden per channel and per model:
 The most specific order wins: key → model default. `GET /admin/routing/{model}/explain` (step 6) returns, for each channel, whether it is
 eligible right now and why not (cooling until …, limit, not granted). The same explanation is in the request log.
 Clients cannot choose a channel: that would let a public key reach a plan.
+
+### 3.4 Three decisions, not one (proposal, for the owner)
+
+A request to one public model passes three decisions. They have different resources, different facts and different goals, so they are three knobs
+(design.md §4), not one score:
+
+| Level | Question | Scarce thing | Facts | Goal |
+|---|---|---|---|---|
+| L1 split | own GPUs or an API? | our seconds vs our money | predicted wait on the GPUs, budget, context fit, key grants | keep the TTFT promise at the least money |
+| L2a GPU pick | which of the three GPUs? | prefill compute | in-flight prefill tokens, running streams, prefix held | even load, cache hits |
+| L2b API order | which API channel? | quota and price | owner's order, eligibility (rest, windows, budget), price, sticky session | the owner's order; never a resting channel |
+
+**L1 split**, first version (`threshold`):
+
+```
+wait(g)   = (prefill tokens in flight on g + mine − mine already cached on g) / measured prefill rate of g
+if best GPU can admit and wait ≤ promise (2 s) × margin     → GPUs
+else if an API channel is eligible and the budget allows    → APIs
+else if wait ≤ queue deadline                               → queue at the GPUs
+else                                                        → 429 with Retry-After = earliest of (GPU free, channel back)
+```
+
+Hysteresis: spilling starts above the limit and stops below 80% of it, or the decision flaps at the edge. Example with the A100 figure
+(about 17K prefill tokens/s): 40K tokens waiting and an 8K request → 2.8 s, over the 2 s promise → spill.
+
+The public model decides what L1 may choose: `groups` in the configuration lists the pools in order. `qwen3.6` → `["gpu", "api"]`,
+`deepseek-flash` → `["api"]` (we do not serve it). An API replacement for `qwen3.6` must be the same model family or be declared, never silent.
+
+**L2a GPU pick**: power of two choices on predicted wait, with bounded prefix affinity (step 3.2–3.3, E3/E4).
+
+**L2b API order**: filter (granted, healthy, window, budget, parameter support) → owner's order.
+
+| `mode` | Choice | Use |
+|---|---|---|
+| `ordered` | first eligible | default |
+| `weighted` | seeded random by weight among eligible | spread over keys or quota |
+| `cheapest` | lowest price for this request, cached input counted | later, needs the price table |
+| `expiring_first` | plans whose window resets soonest with quota left, then `ordered` | agents' plan channels |
+
+**Sticky sessions matter for APIs too**: DeepSeek flash input costs $0.15 per million tokens uncached and $0.003 cached (off-peak)†, 50 times less. Moving a
+conversation between channels to balance load would pay that again. So L2b keeps a session (key + hash of the first message) on its channel while it is
+eligible; only new sessions follow weights. Same idea as GPU affinity, so one small module (`affinity`) serves both levels.
+
+A failed attempt goes back to L2b with that channel removed; if L2b is empty, to L1 with that group removed. At most 3 attempts, all
+before the first byte, inside the retry budget. One state machine, one place.
+
+### 3.5 A new provider that spells things differently: configuration, not code (proposal)
+
+Who configures: the **owner**, through the admin API, its CLI or the file. API users never see it. `commandcode` and `opencode` are ordinary
+profiles written in this same language; nothing in the code knows their names. That is the test of the language: if a built-in profile needs a Go branch, the
+language is missing an operation.
+
+A profile has four parts:
+
+```json
+{"id": "newcoding", "extends": "openai_chat",
+ "request":  [{"when": {"thinking": "off"}, "set": {"reasoning_effort": "off"}},
+              {"rename": {"max_tokens": "max_completion_tokens"}},
+              {"clamp": {"max_completion_tokens": [1, 200000]}},
+              {"drop": ["logprobs"]}, {"default": {"temperature": 1}}],
+ "supports": {"thinking": ["off", "low", "high"], "tools": true, "images": false, "max_context": 1000000},
+ "errors":   [{"status": 429, "field": "error.type", "equals": "GoUsageLimitError", "verdict": "plan", "scope": "channel"},
+              {"status": 429, "contains": "per minute", "verdict": "rate", "scope": "model"}],
+ "reset":    ["header:retry-after", "json:error.resetsAt", "text:Resets in {duration}"]}
+```
+
+- **Six request operations** only: `when`, `set`, `rename`, `clamp`, `drop`, `default`, on top-level members. No expressions, loops or scripts: a config
+  language that can compute becomes a second program without tests.
+- **Errors**: ordered rules, first match wins; after them the generic table (§3.1). Text matching is plain substring; no user regular expressions on
+  untrusted bodies.
+- **Reset**: named extractors tried in order; same bounds for all.
+- `extends` inherits; a channel can override single fields. Depth is limited to 2.
+- Compiled once at load into a list of splice edits on the scanner's positions, so a request pays for its edits only (the body is still scanned once).
+- What the six operations cannot say (signing, another wire protocol) is code, and that is the line.
+
+**Changing it safely**: every change is (1) checked against the schema, (2) tried on sample requests, (3) optionally probed live, (4) swapped atomically with a
+version, author and time, (5) one call to roll back.
+
+| Admin call (step 6; before that `gateway config check` and SIGHUP) | Does |
+|---|---|
+| `PUT /admin/profiles/{id}`, `PUT /admin/channels/{id}`, `PUT /admin/routing/{model}` | validate, version, swap |
+| `POST /admin/channels/{id}/dry-run` | shows the exact upstream body for a given request, sends nothing |
+| `POST /admin/channels/{id}/probe` | small paid live check: basic, stream, usage style, each thinking spelling judged by `reasoning_tokens`, error shapes; proposes a profile |
+| `GET /admin/routing/{model}/explain` | per group and channel: eligible or why not, predicted wait, rest until when |
+
+Rights: `viewer` (read, explain), `operator` (order, enable, limits, rests), `owner` (keys, profiles, budgets, grants). Agents get an operator key, never owner.
+
+The `probe` is what we did by hand in §1.1: for the next unknown coding plan it produces the table and a draft profile in a minute.
+
+### 3.6 Tests for §3.4 and §3.5
+
+| What | How | Must hold |
+|---|---|---|
+| L1 split | table; property test over random worlds | never an ungranted or over-budget channel; more load never moves a request from API back to a fuller GPU; no flapping inside the hysteresis band |
+| L2b order | table; seeded weighted draw, chi-square over 100K | order respected; resting channels never chosen; weights within 1% |
+| stickiness | session trace | a session changes channel only when its channel is not eligible; share of cached input measured |
+| attempts | state machine, all failure sequences up to length 3 enumerated | at most 3 sends, none after the first byte, every lease returned, client sees one answer |
+| profile language | golden bodies; fuzz (profile × body) against a slow encoding/json model | same JSON meaning, untouched members byte-identical, never invalid JSON |
+| built-in profiles | recorded bodies + opt-in live test of §1.1 | effect (`reasoning_tokens`), not status |
+| errors and reset | recorded bodies, fuzz, fake clock | never panics; bounds kept; unknown → safe default |
+| reload | race: 1,000 reloads/s under load, bad files included | no request sees half a table; counts survive; bad file changes nothing |
+| rights | every admin call × every role | 403 where the table says |
+| whole | mock with 3 GPUs and 3 APIs with limits and faults; experiments E5, E6 | goodput and money against the single-level baselines |
+
+New experiment **E6b**: one mixed score for all pools vs three levels, on the same trace: goodput, money, share of cached input, channel changes per session.
 
 ## 4. Configuration
 
