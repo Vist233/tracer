@@ -251,8 +251,10 @@ func (s *Scanner) Str() (start, end int, escaped bool, err error) {
 		return 0, 0, false, s.mismatch("expected a string")
 	}
 	start = s.pos
-	escaped, err = s.str()
-	return start + 1, s.pos - 1, escaped, err
+	if escaped, err = s.str(); err != nil {
+		return 0, 0, false, err // an empty range: slicing with it can never go out of bounds (BUG-20)
+	}
+	return start + 1, s.pos - 1, escaped, nil
 }
 
 // str consumes a string starting at '"'.

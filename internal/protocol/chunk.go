@@ -28,7 +28,17 @@ type Chunk struct {
 // ClassifyChunk reads an event's data, or a non-stream response body, with one structural scan of
 // its top-level members (D-42). Only "usage", "choices" and "error" at the top level count, so
 // text the model writes, or a "usage" key nested elsewhere, can never be mistaken for them.
+// On an error it returns no facts at all: half of a cut event must not be recorded as usage or as
+// a finished answer (BUG-20).
 func ClassifyChunk(data []byte) (Chunk, error) {
+	c, err := classify(data)
+	if err != nil {
+		return Chunk{}, err
+	}
+	return c, nil
+}
+
+func classify(data []byte) (Chunk, error) {
 	var c Chunk
 	s := jsonscan.New(data)
 	if err := s.Object(); err != nil {

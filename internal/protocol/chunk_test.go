@@ -1,6 +1,9 @@
 package protocol
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestClassifyChunk(t *testing.T) {
 	cases := []struct {
@@ -78,4 +81,39 @@ func TestChunkChoicesCount(t *testing.T) {
 			t.Errorf("%s: choices %d err %v, want %d", data, c.Choices, err, want)
 		}
 	}
+}
+
+// BUG-20: a JSON text cut inside a string panicked (slice bounds), and one cut later reported facts
+// from the half it had seen. Every prefix of a full event must give an error and no facts.
+func TestBUG20EveryPrefixIsAnErrorWithoutFacts(t *testing.T) {
+	for _, ev := range []string{
+		`{"choices":[{"index":0,"delta":{"role":"assistant","content":"h\u00e9"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":4,"completion_tokens_details":{"reasoning_tokens":1}}}`,
+		`{"error":{"message":"a \"b\"","type":"x","code":"y"}}`,
+	} {
+		for i := range len(ev) {
+			c, err := ClassifyChunk([]byte(ev[:i]))
+			if err == nil || c != (Chunk{}) {
+				t.Fatalf("prefix %d %q: %+v %v", i, ev[:i], c, err)
+			}
+		}
+		if _, err := ClassifyChunk([]byte(ev)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// FuzzClassifyChunk: never panics; facts only from valid JSON (checked against encoding/json).
+func FuzzClassifyChunk(f *testing.F) {
+	f.Add([]byte(`{"choices":[{"delta":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1}}`))
+	f.Add([]byte(`{"error":{"message":"m"}}`))
+	f.Add([]byte(`{"choices":[{"delta":{"content":"x"},"finish_reason":"st`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		c, err := ClassifyChunk(b)
+		if err != nil && c != (Chunk{}) {
+			t.Fatalf("facts from an invalid event: %+v", c)
+		}
+		if err == nil && !json.Valid(b) {
+			t.Fatalf("accepted invalid JSON %q", b)
+		}
+	})
 }

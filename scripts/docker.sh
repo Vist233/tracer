@@ -10,6 +10,9 @@ commit=$(git describe --always --dirty --abbrev=12)
 mode=${1:?test, stress or load}; shift
 out="$PWD/bin/docker"; mkdir -p "$out"
 start='mkdir -p /w && cd /src && tar cf - --exclude=./bin --exclude=./.git . | tar xf - -C /w && cd /w && ulimit -n 1048576'
+mem=4g
+# The race repetitions hold 2,000 streams with client, gateway and upstream in one instrumented process.
+if [ "$mode" = race ]; then mem=7g; fi
 case $mode in
 test)   cmd="go version && go vet ./... && go test -race ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...) && scripts/e2e.sh" ;;
 race)   cmd="make race" ;;
@@ -21,7 +24,7 @@ load)
   done ;;
 *) echo "unknown mode $mode"; exit 2 ;;
 esac
-exec docker run --rm --init --name "llmgw-$mode" --network none --memory 4g --memory-swap 4g \
+exec docker run --rm --init --name "llmgw-$mode" --network none --memory $mem --memory-swap $mem \
   --ulimit nofile=1048576:1048576 --sysctl net.core.somaxconn=4096 --sysctl net.ipv4.ip_local_port_range="20000 65000" \
   -e GOTOOLCHAIN=local -e GOPROXY=off -e GOFLAGS=-buildvcs=false -e LLMGW_COMMIT="$commit" \
   -v "$PWD:/src:ro" -v "$PWD/../datasets:/datasets:ro" -v "$out:/out" -v llmgw-gocache:/root/.cache/go-build \
