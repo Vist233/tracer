@@ -44,3 +44,11 @@ func TestLateGeneratorIsInvalid(t *testing.T) {
 		t.Fatal("an empty run is not valid")
 	}
 }
+
+func TestOneTargetGivenKeepsTheDefaultOfTheOther(t *testing.T) {
+	rs := []load.Result{{Class: load.OK, TTFTUS: 1_000_000, TotalUS: 2_000_000, GotOut: 10, TPOTUS: 35_000}}
+	s := Summarize(rs, Options{Targets: Targets{TPOT: 40 * time.Millisecond}, Duration: time.Second})
+	if s.Good != 1 {
+		t.Fatalf("good %d: the missing target was read as zero", s.Good)
+	}
+}

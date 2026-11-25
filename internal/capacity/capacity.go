@@ -1,13 +1,15 @@
-// Package capacity knows which places can take a request now: what is in flight, what is resting after a
+// Package capacity knows whether a channel can take a request now: what is in flight, what is resting after a
 // refusal and until when, and what has been spent. It knows nothing about providers, HTTP or money rules;
-// callers tell it what rested and for how long. All state is in memory and keyed by name, so it survives a
-// configuration reload.
+// callers tell it what rested and for how long. All state is in memory.
+//
+// State belongs to a configuration, not to a name: a channel whose address, key or profile changed gets a new
+// Channel, so what a request learned with the old key can never be held against the new one (BUG-24).
 //
 // Invariants:
 //   - a lease is given back exactly once, however the request ends;
-//   - a rest is only ever lengthened by failures; only a successful probe ends it early or at its end;
+//   - a rest is only ever lengthened by failures; only a successful probe ends it;
 //   - when a rest is over, exactly one request goes through as a probe until the place begins to answer;
-//   - failures of requests that were out together count once; those from before Clear not at all.
+//   - requests that were out together are one observation: their failures count once.
 //
 // Windows (5 hours, week) are not here: the provider's refusal is the only signal (D-52). They would be a
 // new kind of state in this package and nowhere else.
@@ -19,14 +21,12 @@ import (
 	"time"
 )
 
-// Book is the state of all places. The zero value is not usable; call New.
-type Book struct {
+// Channel is the state of one configured channel and the models on it. The zero value is ready.
+type Channel struct {
+	whole  place
 	mu     sync.RWMutex
-	places map[key]*place
+	models map[string]*place
 }
-
-// key is a channel, or one model on it.
-type key struct{ channel, model string }
 
 // place has one small lock: its fields must change together, and a string of atomics let a burst of failures
 // count many times (BUG-23). It is held for a few instructions and never together with another place's.
@@ -37,26 +37,39 @@ type place struct {
 	spent    int64     // micro-dollars
 	rest     time.Time // zero = not resting
 	probing  bool
-	fails    int    // rests in a row
-	strikes  int    // failures in a row, resting or not
-	epoch    uint64 // counts Clear: what an older request learned is about the old configuration (BUG-24)
+	fails    streak // rests in a row
+	strikes  streak // failures in a row, resting or not
+	entered  uint64 // requests so far: the order in which they were sent
 }
 
-// New returns an empty book.
-func New() *Book { return &Book{places: map[key]*place{}} }
+// streak counts failures in a row. A failure counts only if its request was sent after the previous counted one
+// was known: requests that were out together are one observation, however many there are (BUG-23, BUG-27).
+type streak struct {
+	n    int
+	last uint64 // requests entered when the last one was counted
+}
 
-func (b *Book) place(k key) *place {
-	b.mu.RLock()
-	p := b.places[k]
-	b.mu.RUnlock()
+func (s *streak) add(order, entered uint64) {
+	if s.n == 0 || order > s.last {
+		s.n, s.last = s.n+1, entered
+	}
+}
+
+func (c *Channel) model(name string) *place {
+	c.mu.RLock()
+	p := c.models[name]
+	c.mu.RUnlock()
 	if p != nil {
 		return p
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if p = b.places[k]; p == nil {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p = c.models[name]; p == nil {
 		p = &place{}
-		b.places[k] = p
+		if c.models == nil {
+			c.models = map[string]*place{}
+		}
+		c.models[name] = p
 	}
 	return p
 }
@@ -72,16 +85,16 @@ type Lease struct {
 type hold struct {
 	p     *place
 	probe bool
+	order uint64
 	fails int
-	epoch uint64
 }
 
 // probeRetry is when to ask again while somebody else's probe is out.
 const probeRetry = time.Second
 
-// Ready reports whether the place could take a request now, without taking it; until is when to ask again.
-func (b *Book) Ready(channel, model string, now time.Time) (ok bool, until time.Time) {
-	u1, u2 := b.place(key{channel, ""}).blocked(now), b.place(key{channel, model}).blocked(now)
+// Ready reports whether the model could take a request now, without taking it; until is when to ask again.
+func (c *Channel) Ready(model string, now time.Time) (ok bool, until time.Time) {
+	u1, u2 := c.whole.blocked(now), c.model(model).blocked(now)
 	if u2.After(u1) {
 		u1 = u2
 	}
@@ -107,8 +120,8 @@ func (p *place) blockedLocked(now time.Time) time.Time {
 }
 
 // Reserve takes the place, or says when to ask again.
-func (b *Book) Reserve(channel, model string, now time.Time) (*Lease, time.Time) {
-	l := &Lease{channel: hold{p: b.place(key{channel, ""})}, model: hold{p: b.place(key{channel, model})}}
+func (c *Channel) Reserve(model string, now time.Time) (*Lease, time.Time) {
+	l := &Lease{channel: hold{p: &c.whole}, model: hold{p: c.model(model)}}
 	if until := l.channel.enter(now); !until.IsZero() {
 		return nil, until
 	}
@@ -128,7 +141,8 @@ func (h *hold) enter(now time.Time) (until time.Time) {
 	}
 	h.probe = !p.rest.IsZero()
 	p.probing = p.probing || h.probe
-	h.fails, h.epoch = p.fails, p.epoch
+	p.entered++
+	h.order, h.fails = p.entered, p.fails.n
 	p.inflight++
 	p.requests++
 	return time.Time{}
@@ -141,7 +155,7 @@ func (h *hold) leave() {
 	defer p.mu.Unlock()
 	p.inflight--
 	p.requests--
-	if h.probe && h.epoch == p.epoch {
+	if h.probe {
 		p.probing = false
 	}
 }
@@ -164,8 +178,9 @@ func (l *Lease) Fails(channel bool) int {
 	return l.model.fails
 }
 
-// Answered says that the place has begun to answer. The lease stays; a probe has proved its point, so others
-// need not wait for the end of a long answer (BUG-26).
+// Answered says that the place has begun to answer. The lease stays. What is known counts when it is known, not
+// when the answer ends: failures in a row end here, and a probe has proved its point, so others need not wait
+// for the end of a long answer (BUG-26).
 func (l *Lease) Answered() {
 	if l.done.Load() {
 		return
@@ -175,21 +190,20 @@ func (l *Lease) Answered() {
 }
 
 func (h *hold) answered() {
-	if !h.probe { // the common case takes no lock
-		return
-	}
-	p := h.p
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	h.recoverLocked()
+	h.p.mu.Lock()
+	defer h.p.mu.Unlock()
+	h.healthyLocked()
 }
 
-// recoverLocked ends the rest this hold is the probe of.
-func (h *hold) recoverLocked() {
-	if h.probe && h.epoch == h.p.epoch {
-		h.p.rest, h.p.probing, h.p.fails, h.p.strikes = time.Time{}, false, 0, 0
+// healthyLocked records that the place works. Only a probe ends a rest: an older request may have been
+// accepted before the limit was reached.
+func (h *hold) healthyLocked() {
+	p := h.p
+	p.strikes = streak{}
+	if h.probe {
+		p.rest, p.probing, p.fails = time.Time{}, false, streak{}
+		h.probe, h.fails = false, 0
 	}
-	h.probe, h.fails = false, 0
 }
 
 // Success gives the lease back: the place answered.
@@ -222,23 +236,17 @@ func (h *hold) end(ok bool, r Rest, microUSD int64) (rested bool) {
 	defer p.mu.Unlock()
 	p.inflight--
 	p.spent += microUSD
-	if h.epoch != p.epoch {
-		return false // it ran on a configuration that is gone
-	}
 	if ok {
-		p.strikes = 0
-		h.recoverLocked()
+		h.healthyLocked()
 	}
 	if !r.Until.IsZero() {
-		p.strikes++
-		if p.strikes >= r.After || h.probe {
+		p.strikes.add(h.order, p.entered)
+		if p.strikes.n >= r.After || h.probe {
 			rested = true
 			if r.Until.After(p.rest) { // a rest is only ever lengthened
 				p.rest = r.Until
 			}
-			if p.fails == h.fails {
-				p.fails++
-			}
+			p.fails.add(h.order, p.entered)
 		}
 	}
 	if h.probe {
@@ -247,46 +255,31 @@ func (h *hold) end(ok bool, r Rest, microUSD int64) (rested bool) {
 	return rested
 }
 
-// Clear ends every rest of a channel (its configuration changed: a new key deserves a try).
-func (b *Book) Clear(channel string) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	for k, p := range b.places {
-		if k.channel == channel {
-			p.mu.Lock()
-			p.rest, p.probing, p.fails, p.strikes = time.Time{}, false, 0, 0
-			p.epoch++
-			p.mu.Unlock()
-		}
-	}
-}
-
-// Stat is one line for metrics and the decision record.
+// Stat is one line for metrics and tests.
 type Stat struct {
-	Channel, Model string // Model "" = the whole channel
-	Inflight       int64
-	Requests       uint64
-	SpentMicroUSD  int64
-	RestUntil      time.Time
+	Model         string // "" = the whole channel
+	Inflight      int64
+	Requests      uint64
+	SpentMicroUSD int64
+	RestUntil     time.Time
 }
 
-// Stats returns a snapshot.
-func (b *Book) Stats() []Stat {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	out := make([]Stat, 0, len(b.places))
-	for k, p := range b.places {
-		p.mu.Lock()
-		out = append(out, Stat{Channel: k.channel, Model: k.model, Inflight: p.inflight, Requests: p.requests, SpentMicroUSD: p.spent, RestUntil: p.rest})
-		p.mu.Unlock()
+func (p *place) stat(model string) Stat {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return Stat{Model: model, Inflight: p.inflight, Requests: p.requests, SpentMicroUSD: p.spent, RestUntil: p.rest}
+}
+
+// Stats returns a snapshot, the whole channel first.
+func (c *Channel) Stats() []Stat {
+	out := []Stat{c.whole.stat("")}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for name, p := range c.models {
+		out = append(out, p.stat(name))
 	}
 	return out
 }
 
-// Inflight is the number of requests a channel is serving.
-func (b *Book) Inflight(channel string) int64 {
-	p := b.place(key{channel, ""})
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.inflight
-}
+// Inflight is the number of requests the channel is serving.
+func (c *Channel) Inflight() int64 { return c.whole.stat("").Inflight }

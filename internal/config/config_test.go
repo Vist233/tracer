@@ -71,6 +71,7 @@ func TestInvalidConfigs(t *testing.T) {
 		{"bad id", `{"channels":[{"id":"A b","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].id"},
 		{"duplicate id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}},{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "used twice"},
 		{"bad access", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"x"}]}`, "channels[0].access"},
+		{"a key behind an open address", `{"listen":{"public":":8080"},"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"key_env":"K"}]}`, "channels[0].key_env: a channel with a key"},
 		{"plan channel in public", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"granted"}]}`, "channels[0].access"},
 		{"route to nowhere", `{"routing":{"m":["z"]}}`, "unknown channel"},
 		{"empty route", `{"routing":{"m":[]}}`, "at least one"},

@@ -1,0 +1,40 @@
+{
+  "name": "Overload 0.5x to 2x of a cap of 500 open requests (5 s per request: 100/s)",
+  "mock": {
+    "profile": "paced"
+  },
+  "repeats": 2,
+  "rates": [
+    50,
+    100,
+    150,
+    200
+  ],
+  "warmup_s": 8,
+  "target_tpot_ms": 40,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 30,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 512,
+    "fixed_out": 150
+  },
+  "variants": [
+    {
+      "name": "cap500",
+      "config": {
+        "limits": {
+          "max_context_tokens": 200000,
+          "max_open_requests": 500
+        }
+      }
+    },
+    {
+      "name": "nocap"
+    }
+  ]
+}

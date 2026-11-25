@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"llmgateway/internal/capacity"
 	"llmgateway/internal/clock"
 	"llmgateway/internal/config"
 	"llmgateway/internal/dispatch"
@@ -79,7 +78,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 			KeepAliveAfter: t.KeepAliveAfter.Std(), KeepAliveEvery: t.KeepAliveEvery.Std(),
 		},
 	}
-	d := dispatch.New(sender.Send, capacity.New(), route.Ordered, clk, rand.Float64, dispatch.NewMetrics(reg))
+	d := dispatch.New(sender.Send, route.Ordered, clk, rand.Float64, dispatch.NewMetrics(reg))
 	if err := loadTable(d, cfg); err != nil {
 		return err
 	}

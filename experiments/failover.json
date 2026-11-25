@@ -1,0 +1,74 @@
+{
+  "name": "A provider fails for 10 s (seconds 10 to 20): one channel against two",
+  "mock": {
+    "profile": "paced",
+    "backends": 2,
+    "faults": [
+      {
+        "at_s": 10,
+        "backend": 0,
+        "set": {
+          "error_rate": 1,
+          "error_status": 503
+        }
+      },
+      {
+        "at_s": 20,
+        "backend": 0,
+        "set": {}
+      }
+    ]
+  },
+  "repeats": 3,
+  "rates": [
+    200
+  ],
+  "warmup_s": 0,
+  "target_tpot_ms": 40,
+  "keep_raw": true,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 60,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 128,
+    "fixed_out": 30
+  },
+  "variants": [
+    {
+      "name": "one"
+    },
+    {
+      "name": "two",
+      "config": {
+        "channels": [
+          {
+            "id": "a",
+            "base_url": "http://127.0.0.1:18301",
+            "profile": "openai",
+            "models": {
+              "qwen3.6": "qwen3.6"
+            }
+          },
+          {
+            "id": "b",
+            "base_url": "http://127.0.0.1:18302",
+            "profile": "openai",
+            "models": {
+              "qwen3.6": "qwen3.6"
+            }
+          }
+        ],
+        "routing": {
+          "qwen3.6": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    }
+  ]
+}

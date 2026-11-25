@@ -133,6 +133,10 @@ func (c *Config) Validate() error {
 				bad(f("models"), "empty model name in %q: %q", pub, up)
 			}
 		}
+		// The launch gate (D-51): without client keys, whoever reaches the public address spends the key.
+		if ch.APIKeyEnv != "" && !loopback() {
+			bad(f("key_env"), "a channel with a key needs client keys (step 4.1); until then listen.public must be a loopback address")
+		}
 		switch ch.Access {
 		case AccessAll:
 		case AccessGranted:

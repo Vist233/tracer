@@ -2,7 +2,10 @@ package experiment
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -10,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -55,7 +59,7 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 	if err != nil {
 		return run, nil, err
 	}
-	args := []string{"-port", "18301", "-admin-port", "18300", "-backends", "1", "-profile", s.Mock.Profile}
+	args := []string{"-port", "18301", "-admin-port", "18300", "-backends", strconv.Itoa(max(s.Mock.Backends, 1)), "-profile", s.Mock.Profile}
 	if s.Mock.Step != "" {
 		args = append(args, "-step", s.Mock.Step)
 	}
@@ -87,9 +91,19 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 		opt.URL = gatewayURL
 		go func() { samples <- sample(watch, gw.Process.Pid) }()
 	}
+	faults, endFaults := context.WithCancel(ctx)
+	faulted := make(chan error, 1)
+	go func() { faulted <- inject(faults, s.Mock.Faults) }()
 	raw = load.Run(ctx, t, opt)
+	endFaults()
+	if err := <-faulted; err != nil {
+		return run, nil, err
+	}
 	if ctx.Err() != nil {
 		return run, nil, ctx.Err()
+	}
+	if run.Sent, err = received(ctx); err != nil {
+		return run, raw, err
 	}
 	run.Summary = report.Summarize(raw, s.reportOptions())
 	if gw != nil {
@@ -125,6 +139,49 @@ func baseConfig(logs string) map[string]any {
 		"trusted_proxies": []any{"127.0.0.0/8"},
 		"request_log":     map[string]any{"dir": logs},
 	}
+}
+
+// inject posts the faults at their times, counted from now, until done or ctx ends.
+func inject(ctx context.Context, faults []Fault) error {
+	start := time.Now()
+	faults = slices.Clone(faults)
+	slices.SortStableFunc(faults, func(a, b Fault) int { return cmp.Compare(a.AtS, b.AtS) })
+	for _, f := range faults {
+		select {
+		case <-time.After(time.Until(start.Add(secs(f.AtS)))):
+		case <-ctx.Done():
+			return nil
+		}
+		b, _ := json.Marshal(f.Set)
+		resp, err := http.Post(fmt.Sprintf("%s/mock/faults?backend=%d", mockAdmin, f.Backend), "application/json", bytes.NewReader(b))
+		if err != nil {
+			return err
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("fault %s refused: %d", b, resp.StatusCode)
+		}
+	}
+	return nil
+}
+
+// received is the number of requests each backend has seen.
+func received(ctx context.Context) ([]uint64, error) {
+	b, err := get(ctx, mockAdmin+"/mock/stats")
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Requests uint64 `json:"requests"`
+	}
+	if err := json.Unmarshal(b, &rows); err != nil {
+		return nil, err
+	}
+	var out []uint64
+	for _, r := range rows {
+		out = append(out, r.Requests)
+	}
+	return out, nil
 }
 
 // merge returns base with patch applied: objects merge, everything else replaces.

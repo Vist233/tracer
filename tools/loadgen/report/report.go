@@ -58,8 +58,11 @@ type Summary struct {
 // Summarize computes the summary. Failed requests have no latency but still count against goodput:
 // dropping them would make an overloaded server look fast.
 func Summarize(rs []load.Result, o Options) Summary {
-	if o.Targets == (Targets{}) {
-		o.Targets = Default
+	if o.Targets.TTFT == 0 {
+		o.Targets.TTFT = Default.TTFT
+	}
+	if o.Targets.TPOT == 0 {
+		o.Targets.TPOT = Default.TPOT
 	}
 	if o.MaxLag == 0 {
 		o.MaxLag = 10 * time.Millisecond

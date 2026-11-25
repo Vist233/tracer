@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/capacity"
 	"llmgateway/internal/clock"
 	"llmgateway/internal/protocol"
 	"llmgateway/internal/provider"
@@ -47,7 +46,7 @@ func specs(t testing.TB, ids ...string) (out []Spec) {
 
 func stage(t testing.TB, send Send, clk clock.Clock, ids ...string) *Stage {
 	t.Helper()
-	s := New(send, capacity.New(), route.Ordered, clk, func() float64 { return 0 }, NewMetrics(telemetry.NewRegistry()))
+	s := New(send, route.Ordered, clk, func() float64 { return 0 }, NewMetrics(telemetry.NewRegistry()))
 	if err := s.Load(specs(t, ids...), map[string][]string{"pub": ids}, proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}); err != nil {
 		t.Fatal(err)
 	}
@@ -68,9 +67,11 @@ func request(t testing.TB, b string) *reqctx.RequestContext {
 
 func idle(t testing.TB, s *Stage) {
 	t.Helper()
-	for _, st := range s.book.Stats() {
-		if st.Inflight != 0 {
-			t.Fatalf("a lease was not given back: %+v", st)
+	for _, ch := range s.tab.Load().channels {
+		for _, st := range ch.cap.Stats() {
+			if st.Inflight != 0 {
+				t.Fatalf("a lease was not given back: %+v", st)
+			}
 		}
 	}
 }
@@ -281,8 +282,8 @@ func TestReloadKeepsWhatDidNotChange(t *testing.T) {
 	if err := s.Load(sp, map[string][]string{"pub": {"a", "b"}}, proxy.UpstreamOptions{MaxIdleConns: 1}); err != nil {
 		t.Fatal(err)
 	}
-	okA, _ := s.book.Ready("a", "pub", t0)
-	okB, _ := s.book.Ready("b", "pub", t0)
+	okA, _ := s.tab.Load().channels["a"].cap.Ready("pub", t0)
+	okB, _ := s.tab.Load().channels["b"].cap.Ready("pub", t0)
 	if !okA || okB || s.tab.Load().channels["b"].up != before {
 		t.Fatalf("a ready %v, b ready %v", okA, okB)
 	}
@@ -300,7 +301,7 @@ func realGateway(t *testing.T, clk clock.Clock, ups ...*httptest.Server) *realGW
 	snd := &proxy.Sender{Clock: clock.Real{}, M: proxy.NewMetrics(telemetry.NewRegistry()), MaxResponseBytes: 1 << 20, SettleBytesPerToken: 4,
 		T: proxy.Timeouts{UpstreamHeader: 5 * time.Second, FirstContent: 5 * time.Second, IdleGap: 5 * time.Second, ClientWrite: 5 * time.Second,
 			StreamTotal: 30 * time.Second, NonStreamTotal: 30 * time.Second, KeepAliveAfter: time.Hour, KeepAliveEvery: time.Hour}}
-	g := &realGW{s: New(snd.Send, capacity.New(), route.Ordered, clk, rand.Float64, NewMetrics(telemetry.NewRegistry()))}
+	g := &realGW{s: New(snd.Send, route.Ordered, clk, rand.Float64, NewMetrics(telemetry.NewRegistry()))}
 	g.load(t, ups...)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -534,8 +535,8 @@ func TestUsersDuringReloadsAndFailures(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		left := int64(0)
-		for _, st := range g.s.book.Stats() {
-			left += st.Inflight
+		for _, ch := range g.s.tab.Load().channels {
+			left += ch.cap.Inflight()
 		}
 		if left == 0 {
 			break
@@ -564,4 +565,33 @@ func BenchmarkRun8K(b *testing.B) {
 		}
 		rc.Finish()
 	}
+}
+
+// BUG-24: a request that began with the old table reaches a channel only after the reload. Its 401 is about the
+// old key and must not rest the channel that has the new one.
+func TestBUG24AnOldTableSaysNothingAboutTheNewKey(t *testing.T) {
+	var s *Stage
+	reloaded := false
+	s = stage(t, func(_ context.Context, _ http.ResponseWriter, _ *reqctx.RequestContext, u *proxy.Upstream, _ protocol.Pieces) (proxy.Failure, error) {
+		if reloaded {
+			return proxy.Failure{Status: 401}, &protocol.Error{Status: 502, Code: protocol.CodeUpstream} // channel b, old key
+		}
+		reloaded = true // the reload happens while the first attempt is out
+		sp := specs(t, "a", "b")
+		sp[1].APIKey = "new"
+		if err := s.Load(sp, map[string][]string{"pub": {"a", "b"}}, proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}); err != nil {
+			t.Fatal(err)
+		}
+		return proxy.Failure{Status: 503}, &protocol.Error{Status: 502, Code: protocol.CodeUpstream}
+	}, clock.NewFake(t0), "a", "b")
+	rc := request(t, body)
+	_ = s.Run(context.Background(), httptest.NewRecorder(), rc)
+	rc.Finish()
+	if len(rc.Decision.Attempts) != 2 {
+		t.Fatalf("%+v", rc.Decision.Attempts)
+	}
+	if ok, until := s.tab.Load().channels["b"].cap.Ready("pub", t0); !ok {
+		t.Fatalf("the new key rests until %v", until)
+	}
+	idle(t, s)
 }

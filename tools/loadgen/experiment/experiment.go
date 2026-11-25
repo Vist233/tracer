@@ -39,8 +39,17 @@ type Spec struct {
 
 // Mock is the simulated backend.
 type Mock struct {
-	Profile string `json:"profile"`
-	Step    string `json:"step,omitempty"`
+	Profile  string  `json:"profile"`
+	Step     string  `json:"step,omitempty"`
+	Backends int     `json:"backends,omitempty"` // ports 18301 and up; default 1
+	Faults   []Fault `json:"faults,omitempty"`
+}
+
+// Fault replaces a backend's faults at a moment of every run (an empty set heals it).
+type Fault struct {
+	AtS     float64        `json:"at_s"`
+	Backend int            `json:"backend"`
+	Set     map[string]any `json:"set"`
 }
 
 // Variant is one system under test. Direct skips the gateway; Config is merged over the base config.
@@ -83,6 +92,12 @@ func (s Spec) Validate() error {
 	switch {
 	case s.Name == "" || len(s.Variants) == 0 || s.Mock.Profile == "":
 		return errors.New("name, mock.profile and at least one variant are required")
+	case s.Mock.Backends < 0 || s.Mock.Backends > 8:
+		return errors.New("mock.backends must be at most 8")
+	case slices.ContainsFunc(s.Mock.Faults, func(f Fault) bool {
+		return f.AtS < 0 || f.AtS >= s.Workload.DurationS || f.Backend < 0 || f.Backend >= max(s.Mock.Backends, 1) || f.Set == nil
+	}):
+		return errors.New("mock.faults: at_s must be inside the workload, backend must exist, set is required")
 	case s.Capacity == nil && len(s.Rates) == 0:
 		return errors.New("rates or capacity is required")
 	case s.Capacity != nil && (len(s.Variants) != 1 || !(s.Capacity.Lo > 0) || !(s.Capacity.Hi > s.Capacity.Lo) || s.Capacity.Steps < 1 || !(s.Capacity.Good > 0)):
@@ -102,6 +117,7 @@ type Run struct {
 	Repeat  int            `json:"repeat"`
 	Summary report.Summary `json:"summary"`
 	Usage   Usage          `json:"gateway"`
+	Sent    []uint64       `json:"upstream_requests"` // received by each backend
 }
 
 // Exec runs one variant on one trace. The default starts real processes; tests replace it.
@@ -195,8 +211,8 @@ func search(c Capacity, at func(float64) (Run, error)) (string, error) {
 func Table(s Spec, runs []Run) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\nMedian of %d repeat(s); ± is (max − min) ÷ median. Times in ms.\n\n", s.Name, s.Repeats)
-	b.WriteString("| rate | variant | good | goodput/s | TTFT p50 | TTFT p99 | service TTFT p50 | service TTFT p99 | TPOT p50 | TPOT p99 | lag p99 | gateway overhead mean | peak open | heap KB/stream | RSS KB/stream | CPU s/1000 req | not ok | invalid |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| rate | variant | good | goodput/s | TTFT p50 | TTFT p99 | service TTFT p50 | service TTFT p99 | TPOT p50 | TPOT p99 | lag p99 | gateway overhead mean | peak open | heap KB/stream | RSS KB/stream | CPU s/1000 req | outcomes | upstream requests | invalid |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	type key struct {
 		rate float64
 		v    string
@@ -238,9 +254,15 @@ func Table(s Spec, runs []Run) string {
 			v, sp := med(f)
 			return fmt.Sprintf("%.2f ±%.0f%%", v, 100*sp)
 		}
-		bad, invalid := 0, 0
+		invalid := 0
+		classes, sent := map[string]int{}, make([]uint64, len(rs[0].Sent))
 		for _, r := range rs {
-			bad += r.Summary.Counted - r.Summary.Classes[load.OK]
+			for c, n := range r.Summary.Classes {
+				classes[c] += n
+			}
+			for i, n := range r.Sent {
+				sent[i] += n
+			}
 			if !r.Summary.Valid {
 				invalid++
 			}
@@ -251,7 +273,7 @@ func Table(s Spec, runs []Run) string {
 			}
 			return "–"
 		}
-		fmt.Fprintf(&b, "| %g | %s | %.1f%% | %.2f | %s | %s | %s | %s | %s | %s | %.2f | %s | %s | %s | %s | %s | %d | %d |\n", k.rate, k.v,
+		fmt.Fprintf(&b, "| %g | %s | %.1f%% | %.2f | %s | %s | %s | %s | %s | %s | %.2f | %s | %s | %s | %s | %s | %s | %v | %d |\n", k.rate, k.v,
 			100*m(func(r Run) float64 { return r.Summary.GoodRatio }), m(func(r Run) float64 { return r.Summary.Goodput }),
 			ms(func(r Run) float64 { return r.Summary.TTFT.P50 }), ms(func(r Run) float64 { return r.Summary.TTFT.P99 }),
 			ms(func(r Run) float64 { return r.Summary.Service.P50 }), ms(func(r Run) float64 { return r.Summary.Service.P99 }),
@@ -259,7 +281,7 @@ func Table(s Spec, runs []Run) string {
 			m(func(r Run) float64 { return r.Summary.Lag.P99 }),
 			u(func(g Usage) float64 { return g.OverheadMS }), u(func(g Usage) float64 { return g.PeakOpen }),
 			u(func(g Usage) float64 { return g.HeapPerStreamKB }), u(func(g Usage) float64 { return g.RSSPerStreamKB }),
-			u(func(g Usage) float64 { return g.CPUPer1000 }), bad, invalid)
+			u(func(g Usage) float64 { return g.CPUPer1000 }), strings.TrimPrefix(fmt.Sprint(classes), "map"), sent, invalid)
 	}
 	return b.String()
 }

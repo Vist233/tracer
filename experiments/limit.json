@@ -1,0 +1,49 @@
+{
+  "name": "A provider's 5 s limit at second 10: one channel",
+  "mock": {
+    "profile": "paced",
+    "faults": [
+      {
+        "at_s": 10,
+        "backend": 0,
+        "set": {
+          "error_rate": 1,
+          "error_status": 429,
+          "retry_after": "5"
+        }
+      },
+      {
+        "at_s": 15,
+        "backend": 0,
+        "set": {}
+      }
+    ]
+  },
+  "repeats": 3,
+  "rates": [
+    200
+  ],
+  "warmup_s": 0,
+  "target_tpot_ms": 40,
+  "keep_raw": true,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 30,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 128,
+    "fixed_out": 30
+  },
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ]
+}

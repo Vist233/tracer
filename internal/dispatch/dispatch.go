@@ -51,7 +51,8 @@ type Send func(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestCon
 
 type channel struct {
 	Spec
-	up *proxy.Upstream
+	up  *proxy.Upstream
+	cap *capacity.Channel
 }
 
 // table is an immutable configuration.
@@ -82,7 +83,6 @@ func NewMetrics(r *telemetry.Registry) *Metrics {
 // Stage places requests.
 type Stage struct {
 	send   Send
-	book   *capacity.Book
 	policy route.Policy
 	clock  clock.Clock
 	rnd    func() float64
@@ -91,8 +91,8 @@ type Stage struct {
 }
 
 // New returns a stage without channels; call Load.
-func New(send Send, book *capacity.Book, policy route.Policy, clk clock.Clock, rnd func() float64, m *Metrics) *Stage {
-	s := &Stage{send: send, book: book, policy: policy, clock: clk, rnd: rnd, m: m}
+func New(send Send, policy route.Policy, clk clock.Clock, rnd func() float64, m *Metrics) *Stage {
+	s := &Stage{send: send, policy: policy, clock: clk, rnd: rnd, m: m}
 	s.tab.Store(&table{})
 	return s
 }
@@ -100,25 +100,25 @@ func New(send Send, book *capacity.Book, policy route.Policy, clk clock.Clock, r
 func (*Stage) Name() string { return "proxy" } // the name metrics and logs have used since phase 1
 
 // Load builds a table and swaps it in. A failure changes nothing. Channels that did not change keep their
-// connections; those that did lose their rests, because a new key or address deserves a try.
+// connections and their state; those that did start with a clean one, because a new key or address deserves a
+// try and what the old one earned says nothing about it.
 func (s *Stage) Load(specs []Spec, routing map[string][]string, o proxy.UpstreamOptions) error {
 	old := s.tab.Load()
 	t := &table{channels: map[string]*channel{}, order: map[string][]*channel{}}
-	var changed []string
 	for _, sp := range specs {
 		if prev := old.channels[sp.ID]; prev != nil && prev.BaseURL == sp.BaseURL && prev.APIKey == sp.APIKey {
-			t.channels[sp.ID] = &channel{Spec: sp, up: prev.up}
+			ch := &channel{Spec: sp, up: prev.up, cap: prev.cap}
 			if !sameProfile(prev.Profile, sp.Profile) {
-				changed = append(changed, sp.ID)
+				ch.cap = &capacity.Channel{}
 			}
+			t.channels[sp.ID] = ch
 			continue
 		}
 		up, err := proxy.NewUpstream(sp.ID, sp.BaseURL, sp.APIKey, o)
 		if err != nil {
 			return fmt.Errorf("channel %s: %w", sp.ID, err)
 		}
-		t.channels[sp.ID] = &channel{Spec: sp, up: up}
-		changed = append(changed, sp.ID)
+		t.channels[sp.ID] = &channel{Spec: sp, up: up, cap: &capacity.Channel{}}
 	}
 	for model, ids := range routing {
 		for _, id := range ids {
@@ -131,9 +131,6 @@ func (s *Stage) Load(specs []Spec, routing map[string][]string, o proxy.Upstream
 	}
 	t.models = slices.Sorted(maps.Keys(t.order))
 	s.tab.Store(t)
-	for _, id := range changed {
-		s.book.Clear(id)
-	}
 	for id, ch := range old.channels {
 		if now := t.channels[id]; now == nil || now.up != ch.up {
 			ch.up.CloseIdle() // connections in use finish on their own
@@ -169,8 +166,8 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 	rows := make([]route.Row, len(places))
 	rc.Decision.Rows = make([]reqctx.DecisionRow, len(places))
 	for i, ch := range places {
-		ok, until := s.book.Ready(ch.ID, model, t0)
-		rows[i] = route.Row{Channel: ch.ID, Feasible: ok, Until: until, Inflight: s.book.Inflight(ch.ID)}
+		ok, until := ch.cap.Ready(model, t0)
+		rows[i] = route.Row{Channel: ch.ID, Feasible: ok, Until: until, Inflight: ch.cap.Inflight()}
 		if !ok {
 			rows[i].Why = "resting"
 		}
@@ -192,7 +189,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			break
 		}
 		ch := places[i]
-		lease, until := s.book.Reserve(ch.ID, model, s.clock.Now())
+		lease, until := ch.cap.Reserve(model, s.clock.Now())
 		if lease == nil { // taken by someone else since the table was built
 			rows[i].Until = until
 			continue

@@ -1,0 +1,32 @@
+{
+  "name": "Bursty arrivals (2 s at 4x, 18 s at 2/3x): what the gateway adds",
+  "mock": {
+    "profile": "instant"
+  },
+  "repeats": 3,
+  "rates": [
+    200,
+    500
+  ],
+  "warmup_s": 2,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "bursty",
+    "duration_s": 40,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 512,
+    "fixed_out": 16
+  },
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ]
+}
