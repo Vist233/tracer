@@ -45,7 +45,7 @@ Cloudflare cuts a connection that is silent for 100 s. Two waits can be longer: 
 sends nothing until it is complete, and a stream sends nothing until the upstream's first event (a long
 prefill can take tens of seconds, and the gateway allows 120 s). After 30 s without anything to send,
 the gateway sends status 200 and then, every 20 s, one space (non-stream: JSON allows leading spaces)
-or an SSE comment line (stream: clients ignore comments). Short requests never see this and keep exact
+or an SSE comment line (stream: clients ignore comments). Keep-alive runs until content arrives (stream) or the body is complete (non-stream). Short requests never see this and keep exact
 error codes; after it, a late error arrives as an error JSON (non-stream) or an SSE error event (stream),
 and is counted.
 
@@ -63,4 +63,5 @@ BUG-1 (a race: the keep-alive timer could fire before it was stored), BUG-2 (a c
 reading was recorded as "gone"), BUG-3 (the header timeout would have killed long non-stream answers),
 BUG-11 (streams could be cut by Cloudflare before the first token), BUG-12 (usage on the final event
 swallowed it), BUG-13 (a JSON reply to a stream request gave a vague error), BUG-14 (unsanitized
-upstream error text). Each has a test named after it.
+upstream error text), BUG-16 (disconnect recorded as a timeout), BUG-17 and BUG-18 (keep-alive stopped too early), BUG-19
+(overhead counted the upstream's time). Each has a test named after it.

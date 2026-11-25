@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	UsageUpstream  = "upstream"  // exact, reported by the upstream
-	UsageEstimated = "estimated" // the upstream sent no usage (client left, cut stream)
+	UsageUpstream  = "upstream"         // exact, reported by the upstream
+	UsagePartial   = "upstream_partial" // the last running count of a stream that did not finish
+	UsageEstimated = "estimated"        // the upstream sent no usage (client left, cut stream)
 )
 
 // recordUsage stores the upstream's usage.

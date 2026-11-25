@@ -61,8 +61,8 @@ func TestFullRequestLineAndMetrics(t *testing.T) {
 	at := func(m reqctx.Mark, ms int) { rc.Marks.Set(m, t0.Add(time.Duration(ms)*time.Millisecond)) }
 	at(reqctx.Recv, 0)
 	at(reqctx.BodyRead, 1)
-	at(reqctx.UpConn, 2)
-	at(reqctx.UpFirst, 100)
+	at(reqctx.UpGetConn, 2)
+	at(reqctx.UpEvent, 100)
 	at(reqctx.ClFirst, 101)
 	at(reqctx.ClContent, 150)
 	at(reqctx.ClLast, 1150)

@@ -99,7 +99,9 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 
 // trace records when the connection was obtained and whether it came from the pool.
 func (s *Stage) trace(rc *reqctx.RequestContext) *httptrace.ClientTrace {
-	return &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+	return &httptrace.ClientTrace{GetConn: func(string) {
+		rc.Marks.Set(reqctx.UpGetConn, s.Clock.Now())
+	}, GotConn: func(info httptrace.GotConnInfo) {
 		rc.Marks.Set(reqctx.UpConn, s.Clock.Now())
 		if info.Reused {
 			s.M.ConnReused.Inc()

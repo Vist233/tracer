@@ -125,7 +125,7 @@ Monotonic clock, nanoseconds, stored in the request context and the journal; his
 | Derived | Formula | Use |
 |---|---|---|
 | Queue wait | `t_admitted − t_routed` | admission (E5) |
-| Gateway overhead | `(t_admitted − t_recv) + (t_cl_first − t_up_first)` minus queue wait | E1; per stage from the stage timers |
+| Gateway overhead | `(t_up_get_conn − t_body_read) + (t_cl_first − t_up_event)` minus queue wait; connecting is separate (BUG-19) | E1; per stage from the stage timers |
 | TTFT (client view) | `t_cl_first − t_recv` | SLO |
 | TTFT (backend) | `t_up_first − t_admitted` | router quality, cache effect |
 | TPOT | `(t_cl_last − t_cl_first) ÷ (output_tokens − 1)` | 30 tok/s floor |

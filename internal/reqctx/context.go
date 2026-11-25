@@ -77,7 +77,7 @@ type Outcome struct {
 	Stage      string // the stage that ended the request, empty if the pipeline completed
 
 	Usage        protocol.Usage
-	UsageSource  string // "upstream" (exact) or "estimated" (D-43), empty if nothing was generated
+	UsageSource  string // "upstream" (exact), "upstream_partial" or "estimated" (D-43), empty if nothing was generated
 	FinishReason string
 	Events       int  // stream events received from the upstream
 	KeepAlive    bool // non-stream keep-alive spaces were sent (D-44)

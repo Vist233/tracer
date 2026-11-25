@@ -13,8 +13,10 @@ const (
 	Limited               // limits and reservation done
 	Routed                // decision made
 	Admitted              // left the admission queue
+	UpGetConn             // upstream connection asked for
 	UpConn                // upstream connection ready
-	UpFirst               // first byte from upstream
+	UpFirst               // response headers from upstream
+	UpEvent               // first event (or the whole non-stream answer) in hand
 	UpContent             // first event with content from upstream
 	ClFirst               // first byte flushed to client
 	ClContent             // first content flushed to client: the client-view TTFT point
@@ -25,7 +27,7 @@ const (
 )
 
 var markNames = [NumMarks]string{"recv", "body_read", "parsed", "authed", "limited", "routed",
-	"admitted", "up_conn", "up_first", "up_content", "cl_first", "cl_content", "up_last", "cl_last", "done"}
+	"admitted", "up_get_conn", "up_conn", "up_first", "up_event", "up_content", "cl_first", "cl_content", "up_last", "cl_last", "done"}
 
 func (m Mark) String() string {
 	if m < NumMarks {

@@ -162,3 +162,28 @@ databases only where needed, batched), then byte work (each byte touched once).
   coercion of `"true"`), and a deployment gap (Cloudflare cutting streams before a long first token).
   15 defects in all, each fixed and guarded (bugs.md).
 - **Evidence**: 132 tests, 5 fuzz targets, coverage 85–98% per package, `make full` green.
+
+### 2.8 A ruler before an opinion (step 2)
+
+- **Problem**: every later claim ("this policy is better") is worth what the measurement is worth. A closed-loop client slows
+  down with the server and hides its queue (coordinated omission).
+- **Method**: open loop, latency from the planned send time, traces that are byte-identical for a seed, variants on the same trace
+  with rotated order, fresh processes, spread next to every median, and a run that declares itself **invalid** when the generator
+  was late (send lag p99 above 10 ms). The load generator is a separate module with its own SSE parser, so one bug cannot hide on both sides.
+- **Evidence**: a 1 s server freeze shows up in 80–100 of the 100 requests that arrive during it. The validity rule fired for real: a run on a
+  busy laptop VM (lag p99 11 ms) was rejected, the same run on a quiet cloud VM (1.2 ms) was accepted.
+
+### 2.9 Realistic inputs found what mocks could not (stress and live study)
+
+- **Stress** (real binaries, 63,365 chaotic requests): two requests were labelled "client timeout" after 0.4 s of a 3 s limit → BUG-16. 5,000 streams held with
+  every byte checked; 7,500 offered against a cap of 5,000 → exactly 5,000 complete, 2,500 refused in 0.1 ms (p50, laptop).
+- **Live providers**: two calls each to DeepSeek and Command Code changed the design: usage on every event, several tokens per event, ignored
+  parameters, headers long before the answer. From those came two keep-alive gaps that would have cut long answers behind Cloudflare (BUG-17, BUG-18)
+  and a metric that blamed the gateway for the provider's time (BUG-19).
+- **Lesson to tell**: the mock was built from one server's habits. Every live difference becomes a fault the mock can reproduce (step 3.1e).
+
+### 2.10 Limits as facts, not names (step 3.1 design)
+
+- One question for every kind of capacity, "can you take it, and if not, when?", covers GPUs, rate limits, 5-hour plans and budgets.
+- The provider's refusal beats our count; every refusal becomes a time; exactly one probe at that time.
+- Limits default to infinity but are counted from day one, so switching one on is configuration, not a release.

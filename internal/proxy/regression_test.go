@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"llmgateway/internal/protocol"
+	"llmgateway/internal/reqctx"
 )
 
 // BUG-1: the keep-alive timer could fire before its own field was assigned. A zero delay makes
@@ -296,6 +297,122 @@ func TestBUG16DisconnectIsNotAClientTimeout(t *testing.T) {
 		var pe *protocol.Error
 		if errors.Is(err, protocol.ErrClientGone) != c.gone || errors.As(err, &pe) == c.gone || !cancelled {
 			t.Errorf("%v → %v (cancelled %v)", c.err, err, cancelled)
+		}
+	}
+}
+
+// BUG-17: the upstream sends a role-only event at once, then a long prefill. The client must see
+// keep-alive comments between them, the events must stay intact, and it counts as one request.
+func TestBUG17KeepAliveAfterARoleOnlyEvent(t *testing.T) {
+	role := `{"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		sse(w, 0, role)
+		w.(http.Flusher).Flush()
+		time.Sleep(100 * time.Millisecond)
+		sse(w, 0, evContent("a"), evStop, "[DONE]")
+	}, keepAliveStage)
+	resp := h.post(streamReq)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	rc := h.result()
+	if i, j := strings.Index(string(raw), ": keep-alive"), strings.Index(string(raw), evContent("a")); i < 0 || j < i {
+		t.Fatalf("body %q", raw)
+	}
+	if got := strings.Join(collectData(string(raw)), "|"); got != role+"|"+evContent("a")+"|"+evStop+"|[DONE]" {
+		t.Fatalf("events %q", got)
+	}
+	if h.stage.M.KeepAlive.Value() != 1 || !rc.Outcome.KeepAlive || rc.Outcome.ErrorCode != "" {
+		t.Fatalf("keep-alive requests %d outcome %+v", h.stage.M.KeepAlive.Value(), rc.Outcome)
+	}
+}
+
+// BUG-17, race side: keep-alive restarts on every event before content while it is firing.
+func TestBUG17KeepAliveRestartStress(t *testing.T) {
+	role := `{"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		for range 60 {
+			sse(w, 0, role)
+			w.(http.Flusher).Flush()
+			time.Sleep(2 * time.Millisecond)
+		}
+		sse(w, 0, evContent("a"), evStop, "[DONE]")
+	}, func(s *Stage) { s.T.KeepAliveAfter = 2 * time.Millisecond; s.T.KeepAliveEvery = time.Millisecond })
+	resp := h.post(streamReq)
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	h.result()
+	if n := len(collectData(string(raw))); n != 63 {
+		t.Fatalf("%d events of 63", n)
+	}
+}
+
+// BUG-18: headers at once, blank lines, the answer later (DeepSeek under load). Spaces must reach the
+// client while the body is pending, and the answer must still be valid JSON.
+func TestBUG18NonStreamKeepAliveUntilTheBodyIsComplete(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, "\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(120 * time.Millisecond)
+		io.WriteString(w, nonStream)
+	}, func(s *Stage) { s.T.KeepAliveAfter = 30 * time.Millisecond; s.T.KeepAliveEvery = 20 * time.Millisecond })
+	resp := h.post(plainReq)
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	rc := h.result()
+	if !strings.HasPrefix(string(b), " ") || strings.TrimSpace(string(b)) != nonStream || !rc.Outcome.KeepAlive {
+		t.Fatalf("body %q outcome %+v", b, rc.Outcome)
+	}
+}
+
+// BUG-19: waiting for a slow answer is not the gateway's own time, stream or not.
+func TestBUG19OverheadMarksExcludeTheUpstream(t *testing.T) {
+	for _, body := range []string{streamReq, plainReq} {
+		h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", map[bool]string{true: "text/event-stream", false: "application/json"}[body == streamReq])
+			w.(http.Flusher).Flush()
+			time.Sleep(150 * time.Millisecond)
+			if body == streamReq {
+				sse(w, 0, evContent("a"), evStop, "[DONE]")
+			} else {
+				io.WriteString(w, nonStream)
+			}
+		}, nil)
+		resp := h.post(body)
+		_, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		rc := h.result()
+		d, ok := rc.Marks.Between(reqctx.UpEvent, reqctx.ClFirst)
+		if !ok || d > 100*time.Millisecond {
+			t.Errorf("%s: out %v %v", body, d, ok)
+		}
+		if _, ok := rc.Marks.Between(reqctx.UpGetConn, reqctx.UpConn); !ok {
+			t.Error("connection marks missing")
+		}
+	}
+}
+
+// Command Code sends a running usage on every event: the last one wins, and a stream that is cut
+// keeps it as a partial count instead of claiming it is exact.
+func TestRunningUsageOnEveryEvent(t *testing.T) {
+	ev := func(n int, finish string) string {
+		return fmt.Sprintf(`{"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":%s}],"usage":{"prompt_tokens":7,"completion_tokens":%d,"total_tokens":9,"prompt_tokens_details":null}}`, finish, n)
+	}
+	for _, cut := range []bool{false, true} {
+		h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+			sse(w, 0, ev(1, "null"), ev(6, "null"))
+			if !cut {
+				sse(w, 0, ev(9, `"stop"`), "[DONE]")
+			}
+		}, nil)
+		readEvents(t, h.post(streamReq))
+		o := h.result().Outcome
+		want, src := int64(9), UsageUpstream
+		if cut {
+			want, src = 6, UsagePartial
+		}
+		if o.Usage.CompletionTokens != want || o.UsageSource != src {
+			t.Errorf("cut %v: %+v", cut, o)
 		}
 	}
 }

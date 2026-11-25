@@ -18,16 +18,28 @@ import (
 func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext,
 	req *http.Request, bodyLen int, total time.Duration) error {
 
-	ka := startKeepAlive(w, s.T, false)
-	resp, err := s.Up.client.Do(req)
-	started, spaces := ka.stop() // after this, only this goroutine writes
-	rc.Outcome.KeepAlive = started
-	if started {
-		s.M.KeepAlive.Inc()
-		s.M.KeepAliveSpaces.Add(uint64(spaces))
+	ka := startKeepAlive(w, s.T, false, false)
+	started, stopped := false, false
+	// stop ends keep-alive; after it, only this goroutine writes. Some upstreams send headers at once
+	// and the answer minutes later, so it runs until the body is complete (BUG-18).
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		var spaces int
+		started, spaces = ka.stop()
+		if started {
+			rc.Outcome.KeepAlive = true
+			s.M.KeepAlive.Inc()
+			s.M.KeepAliveSpaces.Add(uint64(spaces))
+		}
 	}
+	defer stop()
+	resp, err := s.Up.client.Do(req)
 
 	fail := func(pe *protocol.Error) error {
+		stop()
 		if started { // status 200 is already out: report inside the body
 			s.M.LateErrors.Inc()
 			_, _ = w.Write(pe.JSON())
@@ -49,6 +61,7 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 		return fail(statusError(resp.StatusCode, b, s.Up))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, s.MaxResponseBytes+1))
+	stop()
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -61,6 +74,7 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 	}
 	now := s.Clock.Now()
 	rc.Marks.Set(reqctx.UpLast, now)
+	rc.Marks.Set(reqctx.UpEvent, now)
 
 	chunk, cerr := protocol.ClassifyChunk(data)
 	if cerr == nil && chunk.Err != nil {
@@ -111,6 +125,7 @@ type keepAlive struct {
 	stream  bool
 	every   time.Duration
 	write   time.Duration
+	headers bool // response headers were already sent by the relay
 	stopped bool
 	started bool
 	spaces  int
@@ -121,8 +136,8 @@ var (
 	fillerSSE  = []byte(": keep-alive\n\n")
 )
 
-func startKeepAlive(w http.ResponseWriter, t Timeouts, stream bool) *keepAlive {
-	k := &keepAlive{w: w, rcw: http.NewResponseController(w), stream: stream, every: t.KeepAliveEvery, write: t.ClientWrite}
+func startKeepAlive(w http.ResponseWriter, t Timeouts, stream, headers bool) *keepAlive {
+	k := &keepAlive{headers: headers, w: w, rcw: http.NewResponseController(w), stream: stream, every: t.KeepAliveEvery, write: t.ClientWrite}
 	k.mu.Lock() // fire() takes the lock, so it cannot run before timer is assigned (BUG-1)
 	k.timer = time.AfterFunc(t.KeepAliveAfter, k.fire)
 	k.mu.Unlock()
@@ -140,12 +155,14 @@ func (k *keepAlive) fire() {
 		filler = fillerSSE
 	}
 	if !k.started {
-		if k.stream {
-			setStreamHeaders(k.w.Header())
-		} else {
-			k.w.Header().Set("Content-Type", "application/json")
+		if !k.headers {
+			if k.stream {
+				setStreamHeaders(k.w.Header())
+			} else {
+				k.w.Header().Set("Content-Type", "application/json")
+			}
+			k.w.WriteHeader(http.StatusOK)
 		}
-		k.w.WriteHeader(http.StatusOK)
 		k.started = true
 	}
 	_ = k.rcw.SetWriteDeadline(time.Now().Add(k.write))

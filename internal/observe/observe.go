@@ -29,6 +29,7 @@ type Recorder struct {
 	ttfb     *telemetry.Histogram
 	tpot     *telemetry.Histogram
 	overhead *telemetry.Histogram
+	connect  *telemetry.Histogram
 	duration *telemetry.Histogram
 	stages   []*telemetry.Histogram
 }
@@ -42,7 +43,8 @@ func New(reg *telemetry.Registry, log *telemetry.RequestLog, c clock.Clock, stag
 		ttft:     reg.Histogram("llmgw_ttft_seconds", "Client-view time to first content (promise: 2 s).", telemetry.BucketsTTFT),
 		ttfb:     reg.Histogram("llmgw_ttfb_seconds", "Time to the first byte sent to the client.", telemetry.BucketsTTFT),
 		tpot:     reg.Histogram("llmgw_tpot_seconds", "Mean time per output token after the first (promise: 33 ms).", telemetry.BucketsTPOT),
-		overhead: reg.Histogram("llmgw_overhead_seconds", "Gateway's own time: body read to upstream connection, plus upstream first byte to client first byte.", telemetry.BucketsOverhead),
+		overhead: reg.Histogram("llmgw_overhead_seconds", "Gateway's own time: body read to asking for an upstream connection, plus first upstream event in hand to first byte to the client.", telemetry.BucketsOverhead),
+		connect:  reg.Histogram("llmgw_upstream_connect_seconds", "Waiting for an upstream connection (near zero when pooled; dial and TLS when new).", telemetry.BucketsTTFT),
 		duration: reg.Histogram("llmgw_request_duration_seconds", "Whole request, headers received to last byte.", telemetry.BucketsDuration),
 	}
 	stage := reg.HistogramVec("llmgw_stage_seconds", "Time spent in each pipeline stage.", telemetry.BucketsOverhead, "stage")
@@ -83,6 +85,9 @@ func (r *Recorder) Done(rc *reqctx.RequestContext) {
 	if d, ok := overhead(m); ok {
 		r.overhead.Observe(d)
 	}
+	if d, ok := m.Between(reqctx.UpGetConn, reqctx.UpConn); ok {
+		r.connect.Observe(d)
+	}
 	if d, ok := m.Between(reqctx.Recv, reqctx.ClLast); ok {
 		r.duration.Observe(d)
 	}
@@ -96,11 +101,12 @@ func (r *Recorder) Done(rc *reqctx.RequestContext) {
 	}
 }
 
-// overhead is the gateway's own time on the way in (body read → upstream connection ready) and on
-// the way out (upstream first byte → client first byte). It includes dialing a new connection.
+// overhead is the gateway's own time on the way in (body read → asking for an upstream connection) and
+// on the way out (first event in hand → first byte to the client). Connecting and waiting for the
+// upstream are not in it (BUG-19): connecting has its own histogram.
 func overhead(m *reqctx.Marks) (time.Duration, bool) {
-	in, ok1 := m.Between(reqctx.BodyRead, reqctx.UpConn)
-	out, ok2 := m.Between(reqctx.UpFirst, reqctx.ClFirst)
+	in, ok1 := m.Between(reqctx.BodyRead, reqctx.UpGetConn)
+	out, ok2 := m.Between(reqctx.UpEvent, reqctx.ClFirst)
 	if !ok1 || !ok2 {
 		return 0, false
 	}
@@ -167,6 +173,8 @@ func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
 	ms("tpot", d, ok)
 	d, ok = overhead(m)
 	ms("overhead", d, ok)
+	d, ok = m.Between(reqctx.UpGetConn, reqctx.UpConn)
+	ms("connect", d, ok)
 	d, ok = m.Between(reqctx.Recv, reqctx.Done)
 	ms("total", d, ok)
 	for i, n := range r.stageNames {

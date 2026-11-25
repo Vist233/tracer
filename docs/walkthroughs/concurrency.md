@@ -40,6 +40,31 @@ nanoseconds per operation through the scheduler; an atomic costs a few.
 Only a few numbers are contended on the request path, all atomic; mutexes appear in three places,
 none of them per stream event.
 
+## Step 2, as built (load generator)
+
+| Spot | Shared between | Tool | Why |
+|---|---|---|---|
+| results | one goroutine per request, the collector | no sharing: each goroutine writes only its own slice element; a channel counts completions | no lock can delay a measurement |
+| sends | pacer, requests | one pacer, unbounded goroutines | a worker limit would turn open loop into closed loop |
+| gateway sampling | sampler, run | one goroutine, result over a channel, stopped by context | the sampler never touches the measured path |
+
+## Step 2 additions to the gateway
+
+| Spot | Change |
+|---|---|
+| keep-alive timer (row 8) | restarted after each event before content (BUG-17); each instance has its own mutex and is stopped before any other write, so there is still one writer at a time |
+| client write failure | an expired deadline and a closed connection are told apart (BUG-16) |
+
+## Step 3.1, designed (phases/step-3.1-channels.md §5)
+
+| Spot | Tool | Why |
+|---|---|---|
+| channel table | atomic.Pointer snapshot; counters live outside it | a reload must not reset counts |
+| in-flight per channel and model | CAS | bounded, never above the limit |
+| windows + budget of one channel | one mutex | several numbers taken together or not at all |
+| cooldown | atomic maximum of a timestamp | an earlier time must not shorten it |
+| probe at the reset time | `atomic.Bool` CAS | one probe, no stampede |
+
 ## Later phases, planned
 
 | Phase | Spot | Tool | Why |

@@ -23,7 +23,7 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 	// Before the first event nothing is sent (a retry is still possible). If the wait is long, SSE
 	// comment lines keep Cloudflare's 100 s idle cut away (BUG-11; clients ignore comments).
 	r := relay{s: s, w: w, rc: rc, rcw: http.NewResponseController(w), timer: timer, cancel: cancel,
-		ka: startKeepAlive(w, s.T, true)}
+		ka: startKeepAlive(w, s.T, true, false)}
 	defer r.stopKeepAlive()
 
 	resp, err := s.Up.client.Do(req)
@@ -56,6 +56,9 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 	r.clientWantsUsage = rc.Req.IncludeUsage
 	err = r.loop(resp.Body)
 	r.stopKeepAlive() // before deciding how to report: keep-alive may already have sent status 200
+	if err != nil && rc.Outcome.FinishReason == "" && rc.Outcome.UsageSource == UsageUpstream {
+		rc.Outcome.UsageSource = UsagePartial // running counts on every event (Command Code)
+	}
 	estimateUsage(rc, bodyLen, r.contentEvents, s.SettleBytesPerToken)
 	if err == nil {
 		return nil
@@ -174,6 +177,11 @@ func (r *relay) loop(body io.Reader) error {
 			return err
 		}
 		r.rc.Marks.Set(reqctx.ClLast, r.s.Clock.Now())
+		if !r.gotContent {
+			// A role-only event is out and the prefill may still be running for longer than
+			// Cloudflare's idle cut (BUG-17). A few events at most, so a timer per event is cheap.
+			r.ka = startKeepAlive(r.w, r.s.T, true, true)
+		}
 	}
 }
 
@@ -188,8 +196,10 @@ func (r *relay) stopKeepAlive() {
 	r.ka = nil
 	if started {
 		r.started = true
-		r.rc.Outcome.KeepAlive = true
-		r.s.M.KeepAlive.Inc()
+		if !r.rc.Outcome.KeepAlive {
+			r.rc.Outcome.KeepAlive = true
+			r.s.M.KeepAlive.Inc()
+		}
 		r.s.M.KeepAliveSpaces.Add(uint64(spaces))
 	}
 }
@@ -209,6 +219,9 @@ func (r *relay) failEarly(pe *protocol.Error) error {
 func (r *relay) forward(raw []byte, content bool) error {
 	first := !r.wroteEvent
 	r.stopKeepAlive()
+	if first {
+		r.rc.Marks.Set(reqctx.UpEvent, r.last)
+	}
 	if !r.started {
 		setStreamHeaders(r.w.Header())
 		r.w.WriteHeader(http.StatusOK)
