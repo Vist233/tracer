@@ -13,10 +13,12 @@ fmt-check:
 vet:
 	$(GO) vet ./...
 	cd tools/mockllm && $(GO) vet ./...
+	cd tools/loadgen && $(GO) vet ./...
 
 unit:
 	$(GO) test -race -short ./...
 	cd tools/mockllm && $(GO) test -race ./...
+	cd tools/loadgen && $(GO) test -race ./...
 
 ## race: the concurrency-heavy packages again and again under the race detector, on 1, 4 and 8
 ## CPUs (different thread counts reshuffle scheduling and expose timing-dependent races)
@@ -66,5 +68,10 @@ stress:
 	scripts/stress.sh plain
 	scripts/stress.sh race
 
+## load: run an experiment spec, for example make load SPEC=e1 (result folder: bin/load/results/SPEC-TIME)
+SPEC ?= e1
 load:
-	@echo "make load: the load generator arrives in step 2"; exit 1
+	$(GO) build -o bin/load/gateway ./cmd/gateway
+	cd tools/mockllm && $(GO) build -o ../../bin/load/mockllm ./cmd/mockllm
+	cd tools/loadgen && $(GO) build -o ../../bin/load/experiment ./cmd/experiment
+	bin/load/experiment -spec experiments/$(SPEC).json -data $(DATASETS) -out bin/load/results/$(SPEC)-$$(date +%Y%m%d-%H%M%S)

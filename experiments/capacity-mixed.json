@@ -1,0 +1,28 @@
+{
+  "name": "Capacity, mixed workload, one simulated 4090 backend (profile is an estimate)",
+  "mock": {
+    "profile": "4090-35b"
+  },
+  "repeats": 1,
+  "warmup_s": 20,
+  "workload": {
+    "workload": "mixed",
+    "arrivals": "poisson",
+    "duration_s": 80,
+    "seed": 1,
+    "max_tokens": 200000,
+    "keys": 100,
+    "ips": 100
+  },
+  "capacity": {
+    "Lo": 0.1,
+    "Hi": 12,
+    "Good": 0.95,
+    "Steps": 7
+  },
+  "variants": [
+    {
+      "name": "gateway"
+    }
+  ]
+}

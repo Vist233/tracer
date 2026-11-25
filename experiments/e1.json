@@ -1,0 +1,35 @@
+{
+  "name": "E1 added latency (preliminary: one laptop)",
+  "mock": {
+    "profile": "instant"
+  },
+  "repeats": 3,
+  "rates": [
+    50,
+    200,
+    500,
+    1000,
+    2000
+  ],
+  "warmup_s": 5,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 30,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 512,
+    "fixed_out": 16
+  },
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ]
+}

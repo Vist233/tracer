@@ -1,0 +1,39 @@
+{
+  "name": "E2 event rate (preliminary: one laptop; 300 tokens at 30/s, so open streams = rate x 10 s)",
+  "mock": {
+    "profile": "paced"
+  },
+  "repeats": 1,
+  "rates": [
+    25,
+    50,
+    100,
+    150,
+    200,
+    250,
+    300
+  ],
+  "warmup_s": 12,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 35,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 256,
+    "fixed_out": 300
+  },
+  "target_ttft_ms": 1000,
+  "target_tpot_ms": 40,
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ]
+}

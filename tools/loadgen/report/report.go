@@ -47,6 +47,7 @@ type Summary struct {
 	Cached    float64        `json:"cached_ratio"`
 	Classes   map[string]int `json:"classes"`
 	TTFT      Dist           `json:"ttft_ms"`
+	Service   Dist           `json:"service_ttft_ms"` // TTFT from the actual send: for comparing tiny differences in a valid run
 	TPOT      Dist           `json:"tpot_ms"`
 	MaxGap    Dist           `json:"max_gap_ms"`
 	Lag       Dist           `json:"lag_ms"`
@@ -65,7 +66,7 @@ func Summarize(rs []load.Result, o Options) Summary {
 	}
 	s := Summary{Classes: map[string]int{}}
 	window := (o.Duration - o.Warmup).Seconds()
-	var ttft, tpot, gap, lag []float64
+	var ttft, service, tpot, gap, lag []float64
 	tokens, in, cached := 0, 0, 0
 	for _, r := range rs {
 		if r.AtUS < o.Warmup.Microseconds() {
@@ -78,6 +79,7 @@ func Summarize(rs []load.Result, o Options) Summary {
 			continue
 		}
 		ttft = append(ttft, ms(r.TTFTUS))
+		service = append(service, ms(r.TTFTUS-r.LagUS))
 		tokens += r.GotOut
 		in += r.GotIn
 		cached += r.Cached
@@ -91,7 +93,7 @@ func Summarize(rs []load.Result, o Options) Summary {
 			s.Good++
 		}
 	}
-	s.TTFT, s.TPOT, s.MaxGap, s.Lag = dist(ttft), dist(tpot), dist(gap), dist(lag)
+	s.TTFT, s.Service, s.TPOT, s.MaxGap, s.Lag = dist(ttft), dist(service), dist(tpot), dist(gap), dist(lag)
 	if s.Counted > 0 {
 		s.GoodRatio = float64(s.Good) / float64(s.Counted)
 	}
@@ -146,6 +148,7 @@ func (s Summary) Text() string {
 	fmt.Fprintf(&b, "requests %d, offered %.2f/s, good %.1f%%, goodput %.2f/s, output %.0f tok/s, cached %.1f%%\n",
 		s.Counted, s.Offered, 100*s.GoodRatio, s.Goodput, s.OutTokS, 100*s.Cached)
 	row("TTFT", s.TTFT)
+	row("service", s.Service)
 	row("TPOT", s.TPOT)
 	row("max gap", s.MaxGap)
 	row("send lag", s.Lag)

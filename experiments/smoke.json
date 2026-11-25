@@ -1,0 +1,31 @@
+{
+  "name": "smoke",
+  "mock": {
+    "profile": "instant"
+  },
+  "repeats": 1,
+  "rates": [
+    50
+  ],
+  "warmup_s": 2,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 8,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 512,
+    "fixed_out": 16
+  },
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ]
+}

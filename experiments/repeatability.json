@@ -1,0 +1,28 @@
+{
+  "name": "Repeatability: the same variant twice",
+  "mock": {
+    "profile": "a100-35b"
+  },
+  "repeats": 3,
+  "rates": [
+    2
+  ],
+  "warmup_s": 10,
+  "workload": {
+    "workload": "short",
+    "arrivals": "poisson",
+    "duration_s": 60,
+    "seed": 1,
+    "max_tokens": 32000,
+    "keys": 100,
+    "ips": 100
+  },
+  "variants": [
+    {
+      "name": "a"
+    },
+    {
+      "name": "b"
+    }
+  ]
+}
