@@ -214,11 +214,18 @@ databases only where needed, batched), then byte work (each byte touched once).
 - The same GPU second is worth about 50 times more on a cold prompt than on a session the API has cached. So the placement rule prices GPU time (λ) instead of "GPU first".
 - The decision is per request, the state per session, the accounting per token: each at the size where splitting still changes something.
 
-### 2.15 One vector for every way of billing (core design)
+### 2.15 A design that got smaller by being tested (allocation)
 
-- **Root**: the gateway is a market maker. A GPU, a metered API, a token plan, a request plan and a credit plan differ only in which resources a request draws from them. Write that as a row of weights
-  and one rule serves all: least cost of resources used, among the places that keep the promise.
-- **Perishable capacity** (GPU seconds, plan windows) is priced 0 while it would be wasted and rises to its replacement as it runs short: shadow prices of an online linear program.
-- **Consequences without special cases**: sessions stick where the cache is billed and move freely where it is not; request plans get the longest requests; plans are paced to their reset.
-- **The client's bill does not depend on our routing**: two ledgers; a miss we cause is our cost, so the algorithm avoids it.
-- **Order**: seams and a decision record first, algorithm second, so every version is compared on the same data.
+- **First version**: shadow prices for GPU seconds and quotas, pace curves, weighted scores, about a dozen settings. Elegant and published in good venues.
+- **Test before building**: 14 papers, a simulation on real traces, live measurements. The GPU price saved at most 7% with perfect hindsight, and the practical version *lost* up to 21% because it broke cache locality; for quotas billed in dollars first-come is
+  already optimal; weighted scores lose to ordered criteria (Prequal), and tuned weights did not transfer between runs (GORGO).
+- **Root**: a unit is worth what it saves elsewhere. The "price curve" is the demand curve, not a formula to invent; when all requests save the same per unit there is nothing to optimise.
+- **Result**: one table, two predicted numbers, criteria in order, six kinds of settings; every removed setting has a measured or cited reason. Regret against hindsight is the judge.
+
+### 2.16 Cache isolation is a gateway's duty
+
+- One upstream key for many customers lets them share the provider's prompt cache (CacheProbe, 2026). Measured on our provider: `user_id` did not isolate, a different first token did. So isolation is derived per account and tested, not assumed.
+
+### 2.17 Translate without copying
+
+- A changed parameter needs about 100 new bytes, not a new 33 KB body: send slices of the original plus inserts. 2.0 µs and 33 KB → 54 ns and 160 B at 8K tokens, constant in size, and retries cost the same.

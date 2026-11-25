@@ -1,5 +1,8 @@
 # Step 3.1: channels and capacity (design and execution)
 
+> **Superseded where they differ by [../allocation.md](../allocation.md) (D-51)**: one channel (Command Code), fewer settings, no prices on resources (λ, pace) and no weighted modes.
+> §1 (findings), §3.1–3.2 (verdicts, profiles), §5 (concurrency) and §6 (steps) still apply.
+
 Decisions D-46 to D-49. Design only: nothing in §3–§7 is built yet. Facts marked † come from
 provider documentation (2026-11-25); facts marked ‡ were measured against the live APIs the same day.
 
@@ -395,7 +398,6 @@ step the owner sees the types; after it, a walk-through.
 
 ## 7. Open for the owner
 
-Recommended answers to all other open questions: allocation.md §10.
 
 1. GPU limits (O-3), from the step-2 capacity results.
 2. Default order for `deepseek-flash`: proposed DeepSeek → DashScope CN → Command Code (official first). Configurable either way.
