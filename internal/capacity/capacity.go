@@ -32,6 +32,7 @@ type place struct {
 	rest     atomic.Int64 // Unix nanoseconds; 0 = not resting
 	probing  atomic.Bool
 	fails    atomic.Int64 // failures in a row that caused a rest
+	strikes  atomic.Int64 // failures in a row, resting or not
 	requests atomic.Uint64
 	spent    atomic.Int64 // micro-dollars
 }
@@ -133,6 +134,9 @@ func (p *place) enter(now time.Time) (probe bool, until time.Time) {
 type Rest struct {
 	Channel bool // the whole channel, else only the model
 	Until   time.Time
+	// After is how many failures in a row it takes (0 or 1: the first). One dead pooled connection must not
+	// close a channel (BUG-22). A failed probe rests at once.
+	After int
 }
 
 // Fails is the number of failures in a row that rested the channel or the model, before this one.
@@ -146,16 +150,16 @@ func (l *Lease) Fails(channel bool) int {
 // Success gives the lease back: the place answered.
 func (l *Lease) Success(microUSD int64) { l.end(true, Rest{}, microUSD) }
 
-// Fail gives the lease back after a refusal or a break.
-func (l *Lease) Fail(r Rest) { l.end(false, r, 0) }
+// Fail gives the lease back after a refusal or a break; it reports whether something rests now.
+func (l *Lease) Fail(r Rest) bool { return l.end(false, r, 0) }
 
 // Cancel gives the lease back when the request ended without saying anything about the place (the client
 // left, a later step failed). Safe to call after Success or Fail: only the first one counts.
 func (l *Lease) Cancel() { l.end(false, Rest{}, 0) }
 
-func (l *Lease) end(ok bool, r Rest, microUSD int64) {
+func (l *Lease) end(ok bool, r Rest, microUSD int64) (rested bool) {
 	if !l.done.CompareAndSwap(false, true) {
-		return
+		return false
 	}
 	for _, e := range []struct {
 		p       *place
@@ -164,9 +168,13 @@ func (l *Lease) end(ok bool, r Rest, microUSD int64) {
 	}{{l.channel, l.probeChannel, r.Channel && !r.Until.IsZero()}, {l.model, l.probeModel, !r.Channel && !r.Until.IsZero()}} {
 		e.p.inflight.Add(-1)
 		e.p.spent.Add(microUSD)
-		if e.resting {
+		if ok {
+			e.p.strikes.Store(0)
+		}
+		if e.resting && (e.p.strikes.Add(1) >= int64(r.After) || e.probe) {
 			e.p.lengthen(r.Until)
 			e.p.fails.Add(1)
+			rested = true
 		}
 		if e.probe {
 			if ok {
@@ -176,6 +184,7 @@ func (l *Lease) end(ok bool, r Rest, microUSD int64) {
 			e.p.probing.Store(false) // last: the next probe must see the result
 		}
 	}
+	return rested
 }
 
 // lengthen moves the rest to a later time, never an earlier one.

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -498,7 +499,7 @@ func TestUsersDuringReloadsAndFailures(t *testing.T) {
 		wg.Go(func() {
 			r := rand.New(rand.NewPCG(9, uint64(w)))
 			for ctx.Err() == nil {
-				time.Sleep(3 * time.Millisecond) // failing providers close connections; a machine has few ports
+				time.Sleep(8 * time.Millisecond) // failing providers close connections; a machine has few ports
 				stream := r.IntN(2) == 0
 				if r.IntN(8) == 0 { // a user that leaves
 					cctx, stop := context.WithTimeout(ctx, time.Duration(r.IntN(3))*time.Millisecond)
@@ -513,6 +514,8 @@ func TestUsersDuringReloadsAndFailures(t *testing.T) {
 				}
 				st, out, err := g.do(stream)
 				switch {
+				case errors.Is(err, syscall.EADDRNOTAVAIL):
+					time.Sleep(50 * time.Millisecond) // this machine ran out of ports, not the gateway
 				case err != nil:
 					t.Errorf("client saw a broken answer: %v", err)
 				case st == 200 && stream && strings.Contains(out, "[DONE]"), st == 200 && !stream && out == answer:

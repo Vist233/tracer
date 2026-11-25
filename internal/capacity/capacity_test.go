@@ -217,3 +217,22 @@ func BenchmarkReserveParallel(b *testing.B) {
 		}
 	})
 }
+
+// BUG-22: one dead connection must not close a channel; three in a row do; a success in between starts over;
+// a failed probe needs no second opinion.
+func TestBUG22ItTakesSeveralFailuresInARow(t *testing.T) {
+	b := New()
+	fail := func(now time.Time) bool {
+		return take(t, b, now).Fail(Rest{Channel: true, Until: now.Add(time.Minute), After: 3})
+	}
+	if fail(t0) || fail(t0) {
+		t.Fatal("rested too early")
+	}
+	take(t, b, t0).Success(0)
+	if fail(t0) || fail(t0) || !fail(t0) {
+		t.Fatal("three in a row after a success")
+	}
+	if !fail(t0.Add(time.Minute)) {
+		t.Fatal("a failed probe must rest again")
+	}
+}
