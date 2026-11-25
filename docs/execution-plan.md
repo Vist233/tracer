@@ -90,6 +90,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
   staleness; key cooldown with a fake clock.
 
 ### Step 3.2 · Router and simulator (phase 3)
+- **Core design**: allocation.md (meters, resource prices, policy seam); the seams are built in 3.1, the algorithm here.
 - **Build**: `router` (filter, split, pick, ledger, admission, stage), retry before first byte in
   `proxy/retry.go`, `cmd/sim` (router policies + the mock's engine in virtual time).
 - **Tests**: policies as pure-function tables; ledger returns to zero after every e2e; queue cancel;
@@ -100,6 +101,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Exit**: four-policy chart (sim + mock).
 
 ### Step 3.3 · Prefix-cache affinity (phase 3b)
+- Cache belief per session and place; T5 on the real GPU sets the cached-prefill weight (allocation.md §5–6).
 - **Build**: `router/affinity.go`; mock with prefix caching on (`4090-35b` profile).
 - **Experiment**: **E4** on agent-session workloads: hit rate, TTFT, load imbalance;
   bounded vs unbounded affinity.
@@ -121,6 +123,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Experiment**: **E8** (overshoot at window edges, huge requests, added latency).
 
 ### Step 4.3 · Billing v1 (phase 4)
+- Two ledgers (our cost, the client's charge), logical cache, subsidy cap (allocation.md §6).
 - **Owner decides**: money unit, the reservation cap (D-42), price list (official prices, D-23),
   store-down behaviour (fail closed recommended).
 - **Build**: `billing` (`estimate.go`, `price.go`, `money.go`, `strategy.go`, `rowlock.go`,

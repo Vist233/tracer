@@ -29,9 +29,10 @@ many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it 
 | 5 | [master-plan.md](docs/master-plan.md) | practices, testing, invariants, failure policies, budgets, milestones A–D |
 | 5b | [execution-plan.md](docs/execution-plan.md) | every step from now to the end: decisions, files, tests, numbers, exit criteria, decision calendar |
 | 6 | [roadmap.md](docs/roadmap.md) | phases 0–13 with decisions, experiments and milestones |
-| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-49), open questions, AI defaults |
+| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-50), open questions, AI defaults |
 
 Reference:
+[allocation.md](docs/allocation.md) (the core algorithm: one vector for every billing scheme, resource prices, caching, policy seam),
 [architecture.md](docs/architecture.md) (layers, request lifecycle, scheduling, abuse detection, journal),
 [product.md](docs/product.md) (surfaces, domain model, billing, deployment),
 [features.md](docs/features.md) (feature catalog with priorities),

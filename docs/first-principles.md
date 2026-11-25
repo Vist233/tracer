@@ -4,6 +4,8 @@ Why this project exists, what it must therefore do, and how experiments turn it 
 Every other document follows from this one. Written 2026-11-23 from the owner's stated goals and the
 survey (survey.md). Full list of controls: [controls.md](controls.md).
 
+Core allocation problem and algorithm: [allocation.md](allocation.md).
+
 ## 1. What the owner actually wants
 
 Stripped of features, the owner asked for four things:

@@ -210,6 +210,15 @@ databases only where needed, batched), then byte work (each byte touched once).
 
 ### 2.14 What is one gigabyte per second worth? (why splitting exists)
 
-- 1 GB/s of uncached prompts is 263M tokens/s: $142K per hour at a cheap API, and 8,250 times what three 4090s can prefill (scaled estimate). Bytes are free; compute and money are not.
+- 1 GB/s of uncached prompts is 263M tokens/s: $142K per hour at a cheap API, and 8,250 times what three 4090s can prefill (scaled estimate). Bytes are almost free; compute and money are not.
 - The same GPU second is worth about 50 times more on a cold prompt than on a session the API has cached. So the placement rule prices GPU time (λ) instead of "GPU first".
 - The decision is per request, the state per session, the accounting per token: each at the size where splitting still changes something.
+
+### 2.15 One vector for every way of billing (core design)
+
+- **Root**: the gateway is a market maker. A GPU, a metered API, a token plan, a request plan and a credit plan differ only in which resources a request draws from them. Write that as a row of weights
+  and one rule serves all: least cost of resources used, among the places that keep the promise.
+- **Perishable capacity** (GPU seconds, plan windows) is priced 0 while it would be wasted and rises to its replacement as it runs short: shadow prices of an online linear program.
+- **Consequences without special cases**: sessions stick where the cache is billed and move freely where it is not; request plans get the longest requests; plans are paced to their reset.
+- **The client's bill does not depend on our routing**: two ledgers; a miss we cause is our cost, so the algorithm avoids it.
+- **Order**: seams and a decision record first, algorithm second, so every version is compared on the same data.

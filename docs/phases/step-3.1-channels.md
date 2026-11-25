@@ -152,6 +152,8 @@ Clients cannot choose a channel: that would let a public key reach a plan.
 
 ### 3.4 Where a request runs, from first principles (proposal, for the owner)
 
+The core algorithm, the meters for every billing scheme, caching and the space for the owner's algorithm: [../allocation.md](../allocation.md).
+
 "GPU, API, order among APIs" is how the places look from outside. The decision does not need that structure: start from what is
 scarce and from the data.
 
@@ -233,7 +235,7 @@ streamed token (measured‡ on one DeepSeek stream):
 parsing needs about 0.7 of a core (22 µs per 8K request); holding bodies for 1 s would need 1 GB, four times the current budget, which is why bodies are released at the first byte. Event
 relaying is bounded by writes, to be read from E2. **Splitting exists to save money and prefill, not bandwidth.**
 
-**What a GPU second is worth.** It replaces API spending, but how much depends on what it is spent on (same prices):
+**What a GPU second is worth** (prefill and full-batch decode only; KV memory can bind first for agent sessions, allocation.md §5). It replaces API spending, but how much depends on what it is spent on (same prices):
 
 | One 4090 second spent on | replaces | worth |
 |---|---|---|
@@ -381,10 +383,10 @@ reload in the middle of 2,000 streams; cancel between reserve and send; panic in
 |---|---|---|
 | 3.1a | config: `channels`, infinity limits, validation; one-channel behaviour unchanged | table tests; the existing suite is green |
 | 3.1b | `classify` as a pure function with recorded bodies (F6) | golden files, fuzz (never panics, bounded time), reset-time edges with a fake clock |
-| 3.1c | `capacity`: in-flight, windows, cooldown, budget | property test against a slow exact model; race list §5 |
+| 3.1c | `capacity`: in-flight, windows, cooldown, budget, all on the usage vector and meters (allocation.md §3) | property test against a slow exact model; race list §5 |
 | 3.1d | profiles (§3.2), key pool, `routing` order (§3.3) | golden request bodies per profile; the §1.1 table as a live test; unknown parameter refused; an override cannot set an identity header |
 | 3.1e | mock: limit windows, reset headers and bodies, early headers, per-event usage, comments | the live behaviours become reproducible faults |
-| 3.1f | retry on the next channel before the first byte, retry budget | chaos: one channel refuses, the client sees success; a retry never doubles the bill |
+| 3.1f | retry on the next channel before the first byte, retry budget; `Policy` seam (`ordered`) and the decision record (allocation.md §7) | chaos: one channel refuses, the client sees success; a retry never doubles the bill |
 | 3.1g | live smoke (opt-in `make live`, tiny, keys by env name) on both channels | both answer; log scanned for keys |
 | 3.1h | stress + race on two mock channels, numbers into the scorecard | `make full`, `make stress` |
 
@@ -392,6 +394,8 @@ Order reason: pure functions first (b), then state (c), then wiring (d, f), so a
 step the owner sees the types; after it, a walk-through.
 
 ## 7. Open for the owner
+
+Recommended answers to all other open questions: allocation.md §10.
 
 1. GPU limits (O-3), from the step-2 capacity results.
 2. Default order for `deepseek-flash`: proposed DeepSeek → DashScope CN → Command Code (official first). Configurable either way.
