@@ -82,10 +82,23 @@ var Instant = Profile{
 	BlockSize:        16,
 }
 
+// Paced gives every stream about 30 tokens/s however many are open: for holding thousands of
+// streams so that the gateway, not the model, is the limit. All streams tick together, which is
+// burstier than real backends (a worst case for the relay).
+var Paced = Profile{
+	Name:             "paced",
+	StepBase:         33 * time.Millisecond,
+	MaxNumSeqs:       1 << 20,
+	MaxBatchedTokens: 1 << 30,
+	KVTokens:         1 << 40,
+	BlockSize:        16,
+}
+
 var profiles = map[string]Profile{
 	A100_35B.Name:    A100_35B,
 	RTX4090_35B.Name: RTX4090_35B,
 	Instant.Name:     Instant,
+	Paced.Name:       Paced,
 }
 
 // Lookup returns a built-in profile by name.

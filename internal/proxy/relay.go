@@ -61,6 +61,9 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 		return nil
 	}
 	var pe *protocol.Error
+	if errors.Is(err, protocol.ErrClientGone) {
+		return err // net/http may cancel ctx only a moment later
+	}
 	isPE := errors.As(err, &pe)
 	if isPE && pe.Code == protocol.CodeClientTimeout {
 		return pe // the client is not reading (net/http then also cancels ctx): no error event
@@ -238,7 +241,7 @@ func (r *relay) write(f func() error) error {
 	}
 	if err != nil {
 		r.cancel(errClientWrite)
-		return &protocol.Error{Status: http.StatusRequestTimeout, Code: protocol.CodeClientTimeout, Message: "client stopped reading"}
+		return clientWriteError(err)
 	}
 	return nil
 }

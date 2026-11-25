@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: test fmt-check vet unit race linux bench corpus fuzz full it e2e load
+.PHONY: test fmt-check vet unit race linux bench corpus fuzz full it e2e stress load
 
 ## test: formatting, vet, and every unit/contract/component test with the race detector
 test: fmt-check vet unit
@@ -59,6 +59,12 @@ it:
 ## e2e: real gateway + mockllm binaries over TCP (ports 18100-18190)
 e2e:
 	scripts/e2e.sh
+
+## stress: high concurrency, overload and chaos against the real binaries, first the plain build
+## (numbers), then the race-detector build (correctness); ports 18200-18290, about 10 minutes
+stress:
+	scripts/stress.sh plain
+	scripts/stress.sh race
 
 load:
 	@echo "make load: the load generator arrives in step 2"; exit 1

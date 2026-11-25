@@ -89,7 +89,7 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 	rcw := http.NewResponseController(w)
 	_ = rcw.SetWriteDeadline(time.Now().Add(s.T.ClientWrite))
 	if _, err := w.Write(data); err != nil {
-		return &protocol.Error{Status: http.StatusRequestTimeout, Code: protocol.CodeClientTimeout, Message: "client stopped reading"}
+		return clientWriteError(err)
 	}
 	now = s.Clock.Now()
 	rc.Marks.Set(reqctx.ClFirst, now)

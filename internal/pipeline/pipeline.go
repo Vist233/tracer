@@ -83,7 +83,7 @@ func fail(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext,
 				rc.Outcome.ErrorClass = "internal"
 			}
 		}
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || errors.Is(err, protocol.ErrClientGone):
 		// The client left: nobody to answer.
 		rc.Outcome.ErrorClass = "client_gone"
 		rc.Outcome.ErrorCode = "client_gone"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -46,6 +47,15 @@ func streamError(upCtx context.Context, idle, first, total time.Duration) *proto
 		return timeout("request exceeded " + total.String())
 	}
 	return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream closed the stream early"}
+}
+
+// clientWriteError names a failed write to the client: only an expired write deadline means "stopped
+// reading"; a reset or closed connection means the client left (BUG-16).
+func clientWriteError(err error) error {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return &protocol.Error{Status: http.StatusRequestTimeout, Code: protocol.CodeClientTimeout, Message: "client stopped reading"}
+	}
+	return protocol.ErrClientGone
 }
 
 func timeout(msg string) *protocol.Error {

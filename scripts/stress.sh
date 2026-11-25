@@ -1,0 +1,46 @@
+#!/bin/sh
+# Stress run (make stress): usage scripts/stress.sh plain|race
+# The gateway binary is built plain or with the race detector; mock and client are always plain.
+# A data race makes the gateway exit 66, and its report stays in bin/stress-MODE/gateway.log.
+set -eu
+mode=${1:?plain or race}
+cd "$(dirname "$0")/.."
+work=bin/stress-$mode
+rm -rf "$work"; mkdir -p "$work/logs"
+flag=""; levels=500,1000,2000,5000; chaos=120s; cap=5000; step=200ms
+# The race runtime dies above 8128 goroutines; the gateway uses 4 per stream.
+if [ "$mode" = race ]; then flag=-race; levels=250,500,1000,1500; chaos=300s; cap=1600; fi
+go build $flag -o "$work/gateway" ./cmd/gateway
+(cd tools/mockllm && go build -o "../../$work/mockllm" ./cmd/mockllm)
+go test -c -tags stress -o "$work/stress.test" ./cmd/gateway
+
+cat > "$work/gateway.json" <<JSON
+{
+  "listen": {"public": "127.0.0.1:18280", "admin": "127.0.0.1:18281", "ops": "127.0.0.1:18290"},
+  "timeouts": {"drain": "20s", "idle_gap": "20s", "client_write": "20s"},
+  "upstream": {"name": "mock", "base_url": "http://127.0.0.1:18201", "models": ["qwen3.6"], "max_idle_conns": 8192},
+  "limits": {"max_context_tokens": 200000, "max_open_requests": $cap},
+  "request_log": {"dir": "$work/logs", "queue_size": 8192, "keep_days": 14}
+}
+JSON
+
+"$work/mockllm" -port 18201 -admin-port 18200 -backends 1 -profile paced -step $step >"$work/mock.log" 2>&1 &
+mock=$!
+GORACE="halt_on_error=1" "$work/gateway" -config "$work/gateway.json" >"$work/gateway.log" 2>&1 &
+gw=$!
+trap 'kill $gw $mock 2>/dev/null || true' EXIT
+ready=0
+for i in $(seq 1 100); do
+  if curl -fs http://127.0.0.1:18290/healthz >/dev/null && curl -fs http://127.0.0.1:18200/mock/stats >/dev/null; then ready=1; break; fi
+  sleep 0.1
+done
+[ $ready = 1 ] || { echo "gateway or mock did not start"; tail "$work/gateway.log" "$work/mock.log"; exit 1; }
+
+status=0
+(cd cmd/gateway && LLMGW_E2E_PUBLIC=127.0.0.1:18280 LLMGW_E2E_OPS=127.0.0.1:18290 LLMGW_E2E_MOCK_ADMIN=127.0.0.1:18200 \
+LLMGW_E2E_DIRECT=127.0.0.1:18201 LLMGW_E2E_GATEWAY_PID=$gw LLMGW_STRESS_LEVELS=$levels LLMGW_STRESS_CHAOS=$chaos LLMGW_STRESS_CAP=$cap \
+  ../../"$work/stress.test" -test.run Stress -test.v -test.timeout 30m) || status=$?
+kill -TERM $gw 2>/dev/null || true
+gwstatus=0; wait $gw || gwstatus=$?
+echo "stress $mode: tests exit $status, gateway exit $gwstatus, race reports: $(grep -c 'DATA RACE' "$work/gateway.log" || true), panics: $(grep -ci 'panic' "$work/gateway.log" || true)"
+[ $status = 0 ] && [ $gwstatus = 0 ]

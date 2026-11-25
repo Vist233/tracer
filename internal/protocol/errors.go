@@ -5,9 +5,13 @@ package protocol
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 )
+
+// ErrClientGone reports that the client closed its connection: there is nobody to answer.
+var ErrClientGone = errors.New("client gone")
 
 // Stable error codes (phase-1.md P1-1). Clients and dashboards may depend on them; never rename.
 const (

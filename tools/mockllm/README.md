@@ -50,7 +50,8 @@ go run ./cmd/mockllm -backends 3 -port 18001 -admin-port 18000 -profile a100-35b
 
 Profiles: `a100-35b` (fitted below), `4090-35b` (estimate: A100 scaled by bandwidth and compute,
 200K context, prefix caching on; replace with measured values after the 4090 runs), `instant`
-(no model cost, for measuring the gateway's own overhead). `-prefix-caching on|off|profile`.
+(no model cost, for measuring the gateway's own overhead), `paced` (30 tokens/s per stream at any
+concurrency, for holding thousands of streams). `-prefix-caching on|off|profile`.
 
 ## Tests
 

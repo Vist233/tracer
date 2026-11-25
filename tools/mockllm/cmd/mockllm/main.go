@@ -31,6 +31,7 @@ func main() {
 	profileName := flag.String("profile", engine.A100_35B.Name, fmt.Sprintf("engine profile %v", engine.ProfileNames()))
 	model := flag.String("model", "qwen3.6", "served model name")
 	prefix := flag.String("prefix-caching", "profile", "prefix caching: on, off or profile")
+	step := flag.Duration("step", 0, "override the profile's step base time (0: keep)")
 	defOut := flag.Int("default-output", 256, "output tokens when a request sets no limit")
 	seed := flag.Uint64("seed", 1, "seed for fault injection")
 	flag.Parse()
@@ -44,6 +45,9 @@ func main() {
 		p.PrefixCaching = true
 	case "off":
 		p.PrefixCaching = false
+	}
+	if *step > 0 {
+		p.StepBase = *step
 	}
 	if err := p.Validate(); err != nil {
 		fatal(err)

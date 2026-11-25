@@ -168,6 +168,7 @@ know it is correct?").
 
 | # | Step | Found by | Cause | Fix | Guard |
 |---|---|---|---|---|---|
+| BUG-16 | 2 stress | `make stress` chaos (2 of 63,365 requests) | any failed write to the client was recorded as `client_timeout`; a disconnect seen first by a write (EPIPE, reset) looked like a slow reader | only an expired deadline is a timeout; everything else is `ErrClientGone` | `TestBUG16DisconnectIsNotAClientTimeout` |
 | BUG-3 | 1.6 plan | design review | the 15 s response-header timeout would kill every non-stream answer longer than 15 s (vLLM sends non-stream headers only when generation ends) | header timer applies to streams only | `TestHeaderTimeoutOnlyForStreams` |
 | BUG-4 | 1.3 | `TestParseChatRejects` | a truncated body (`{"model":`) was reported as "model must be a string" (a type error) instead of invalid JSON | scanner distinguishes "no value" from "wrong type" (`mismatch`) | same test |
 | BUG-5 | 1.3 | fuzzing (`FuzzKeys`) | not a scanner bug: `encoding/json` rewrites invalid UTF-8 in keys to U+FFFD, the scanner keeps bytes; such a key can never equal an ASCII field name | documented; UTF-8 validity left to the upstream | corpus entry in `testdata/fuzz` |

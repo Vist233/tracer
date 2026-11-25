@@ -5,10 +5,15 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -260,5 +265,37 @@ func TestMultipleChoicesAndToolCalls(t *testing.T) {
 	var v map[string]any
 	if json.Unmarshal([]byte(events[0]), &v) != nil {
 		t.Fatal("tool event changed")
+	}
+}
+
+// failingWriter fails every write the way a connection would.
+type failingWriter struct {
+	http.ResponseWriter
+	err error
+}
+
+func (f failingWriter) Write([]byte) (int, error) { return 0, f.err }
+func (f failingWriter) FlushError() error         { return f.err }
+
+// BUG-16 (stress run): a client disconnect first seen as a failed write was recorded as
+// client_timeout. Only an expired deadline is a timeout.
+func TestBUG16DisconnectIsNotAClientTimeout(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		gone bool
+	}{
+		{&net.OpError{Op: "write", Err: syscall.EPIPE}, true},
+		{&net.OpError{Op: "write", Err: syscall.ECONNRESET}, true},
+		{&net.OpError{Op: "write", Err: os.ErrDeadlineExceeded}, false},
+	} {
+		w := failingWriter{httptest.NewRecorder(), c.err}
+		cancelled := false
+		r := &relay{s: &Stage{T: Timeouts{ClientWrite: time.Second}}, w: w, rcw: http.NewResponseController(w),
+			cancel: func(error) { cancelled = true }}
+		err := r.write(func() error { _, err := w.Write(nil); return err })
+		var pe *protocol.Error
+		if errors.Is(err, protocol.ErrClientGone) != c.gone || errors.As(err, &pe) == c.gone || !cancelled {
+			t.Errorf("%v → %v (cancelled %v)", c.err, err, cancelled)
+		}
 	}
 }
