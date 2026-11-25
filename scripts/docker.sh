@@ -1,0 +1,28 @@
+#!/bin/sh
+# Linux runs in a container on this machine (Docker): scripts/docker.sh test|stress|load SPEC...
+# The whole container gets 4 GB, which is stricter than 4 GB for the gateway alone. For load, the
+# gateway is pinned to CPUs 0-3 (a 4-core server); the mock and the load generator share CPUs 4-7.
+# No network: the repository is mounted read-only and copied; there are no third-party modules.
+set -eu
+cd "$(dirname "$0")/.."
+image=golang:1.26.4-bookworm
+commit=$(git describe --always --dirty --abbrev=12)
+mode=${1:?test, stress or load}; shift
+out="$PWD/bin/docker"; mkdir -p "$out"
+start='mkdir -p /w && cd /src && tar cf - --exclude=./bin --exclude=./.git . | tar xf - -C /w && cd /w && ulimit -n 1048576'
+case $mode in
+test)   cmd="go version && go vet ./... && go test -race ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...) && scripts/e2e.sh" ;;
+race)   cmd="make race" ;;
+stress) cmd="scripts/stress.sh plain; a=\$?; cp bin/stress-plain/gateway.log /out/stress-plain-gateway.log; scripts/stress.sh race; b=\$?; cp bin/stress-race/gateway.log /out/stress-race-gateway.log; [ \$a = 0 ] && [ \$b = 0 ]" ;;
+load)
+  cmd="go build -o bin/load/gateway ./cmd/gateway && (cd tools/mockllm && go build -o ../../bin/load/mockllm ./cmd/mockllm) && (cd tools/loadgen && go build -o ../../bin/load/experiment ./cmd/experiment)"
+  for s in "$@"; do
+    cmd="$cmd && { taskset -c 4-7 bin/load/experiment -spec experiments/$s.json -data /datasets -out /out/$s -gateway-prefix 'taskset -c 0-3' || echo $s FAILED; }"
+  done ;;
+*) echo "unknown mode $mode"; exit 2 ;;
+esac
+exec docker run --rm --init --name "llmgw-$mode" --network none --memory 4g --memory-swap 4g \
+  --ulimit nofile=1048576:1048576 --sysctl net.core.somaxconn=4096 --sysctl net.ipv4.ip_local_port_range="20000 65000" \
+  -e GOTOOLCHAIN=local -e GOPROXY=off -e GOFLAGS=-buildvcs=false -e LLMGW_COMMIT="$commit" \
+  -v "$PWD:/src:ro" -v "$PWD/../datasets:/datasets:ro" -v "$out:/out" -v llmgw-gocache:/root/.cache/go-build \
+  "$image" sh -c "$start && $cmd"

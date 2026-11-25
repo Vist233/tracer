@@ -35,6 +35,8 @@ type Usage struct {
 type Procs struct {
 	Gateway, Mock string // binaries
 	Work          string // scratch directory
+	// GatewayPrefix and MockPrefix run before the binary, for example taskset -c 0-3 (must exec).
+	GatewayPrefix, MockPrefix []string
 }
 
 const (
@@ -57,7 +59,7 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 	if s.Mock.Step != "" {
 		args = append(args, "-step", s.Mock.Step)
 	}
-	mock, err := p.start("mock", p.Mock, args...)
+	mock, err := p.start("mock", p.MockPrefix, p.Mock, args...)
 	if err != nil {
 		return run, nil, err
 	}
@@ -75,7 +77,7 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 		if err := writeJSON(cfg, merge(baseConfig(filepath.Join(p.Work, "logs")), v.Config)); err != nil {
 			return run, nil, err
 		}
-		if gw, err = p.start("gateway", p.Gateway, "-config", cfg); err != nil {
+		if gw, err = p.start("gateway", p.GatewayPrefix, p.Gateway, "-config", cfg); err != nil {
 			return run, nil, err
 		}
 		defer stop(gw)
@@ -141,7 +143,7 @@ func merge(base, patch map[string]any) map[string]any {
 	return out
 }
 
-func (p Procs) start(name, bin string, args ...string) (*exec.Cmd, error) {
+func (p Procs) start(name string, prefix []string, bin string, args ...string) (*exec.Cmd, error) {
 	if err := os.MkdirAll(filepath.Join(p.Work, "logs"), 0o755); err != nil {
 		return nil, err
 	}
@@ -150,7 +152,8 @@ func (p Procs) start(name, bin string, args ...string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	defer f.Close() // the child has its own copy
-	c := exec.Command(bin, args...)
+	argv := append(append(append([]string{}, prefix...), bin), args...)
+	c := exec.Command(argv[0], argv[1:]...)
 	c.Stdout, c.Stderr = f, f
 	return c, c.Start()
 }

@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: test fmt-check vet unit race linux bench corpus fuzz full it e2e stress load
+.PHONY: test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress load
 
 ## test: formatting, vet, and every unit/contract/component test with the race detector
 test: fmt-check vet unit
@@ -67,6 +67,12 @@ e2e:
 stress:
 	scripts/stress.sh plain
 	scripts/stress.sh race
+
+## docker-test / docker-stress: the same checks on Linux, in a 4 GB container (scripts/docker.sh)
+docker-test:
+	scripts/docker.sh test
+docker-stress:
+	scripts/docker.sh stress
 
 ## load: run an experiment spec, for example make load SPEC=e1 (result folder: bin/load/results/SPEC-TIME)
 SPEC ?= e1
