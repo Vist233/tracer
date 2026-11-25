@@ -200,3 +200,10 @@ databases only where needed, batched), then byte work (each byte touched once).
 - Seven ways to say "do not think", three providers: each accepts different ones and answers 200 to some it ignores. Found by reading
   `reasoning_tokens`, not the status code. The first conclusion (the provider is broken) was wrong: the request was.
 - Design consequence: one public spelling, a profile per provider, unknown spellings refused, live test on the effect.
+
+### 2.13 One decision instead of three layers (step 3.1 design)
+
+- **Question**: GPU or API, which GPU, which API. Seen from the data these are one question: of at most ten places, which are feasible for this request, and which
+  of those costs least? Two numbers per place (predicted first token, marginal money), both driven by the tokens the place does not yet hold.
+- **What falls out without extra rules**: GPUs first, overflow, plan quota before paid tokens, prefix affinity, sticky API sessions.
+- **Discipline**: facts are refreshed at the speed they change; the prediction is scored against the outcome; the simple order is the baseline it must beat (E6b).

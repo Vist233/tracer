@@ -138,7 +138,7 @@ Every field can be overridden per channel and per model:
 - Validation builds one sample request per channel at load time, so a bad override fails the reload, not a user.
 - DashScope's thinking control takes both its own and the OpenAI spelling; the profile sends `reasoning_effort`.
 
-### 3.3 Order is yours (L2b; the pool order is `groups`, §3.4): three places, one rule
+### 3.3 Order is yours (the tiers of §3.4): three places, one rule
 
 1. **Default order** per public model: `"routing": {"deepseek-flash": {"order": ["deepseek", "dashscope-cn", "commandcode"], "mode": "ordered"}}`.
    `mode`: `ordered` (first eligible), `weighted`, later `load` (E3). `fallback: false` pins the first one.
@@ -150,50 +150,73 @@ The most specific order wins: key → model default. `GET /admin/routing/{model}
 eligible right now and why not (cooling until …, limit, not granted). The same explanation is in the request log.
 Clients cannot choose a channel: that would let a public key reach a plan.
 
-### 3.4 Three decisions, not one (proposal, for the owner)
+### 3.4 Where a request runs, from first principles (proposal, for the owner)
 
-A request to one public model passes three decisions. They have different resources, different facts and different goals, so they are three knobs
-(design.md §4), not one score:
+"GPU, API, order among APIs" is how the places look from outside. The decision does not need that structure: start from what is
+scarce and from the data.
 
-| Level | Question | Scarce thing | Facts | Goal |
+**What is real**
+
+- Few places: 3 GPUs and a handful of channels. Looking at all of them costs well under a microsecond (about ten rows), so there is no need to decide in stages for speed.
+- Most models have one kind of place. `deepseek-flash` runs only at APIs. `qwen3.6` runs on our GPUs, and DashScope China lists the same model (`qwen3.6-35b-a3b`‡), so it is the natural overflow; whether weights
+  and quantization give the same quality is not checked.
+- The gateway sends every request itself, so its in-flight counts are exact, not stale. Power of two choices protects against many
+  routers reading the same stale load; with one instance a plain minimum over fresh counts is simpler. P2C stays a knob for E3 and for two instances (step 12).
+- GPU capacity is **prefill compute** (about 17K tokens/s on the A100, about 8 long requests); an API's is its quota and our money.
+- Some capacity is **perishable**: an idle GPU second and plan quota left at a reset are gone. Paid tokens are not.
+
+**One candidate list, two numbers each.** For a place `p`:
+
+```
+u(p)     = input tokens − tokens p already holds cached          (GPU prefix cache or provider prompt cache)
+ttft(p)  = base(p) + (prefill tokens ahead at p + u(p)) / rate(p)  (API: base = recent TTFT, rate = measured)
+money(p) = price_in × u + price_cached × (input − u) + price_out × expected output   (GPU and plan: 0 while they have room)
+```
+
+1. **Feasible**: granted, healthy, not resting, quota and budget reservable, context and parameters fit, `ttft ≤ promise`.
+2. **Choose**: the owner's tier (if set) → least money → least ttft.
+3. **None feasible**: the place with the earliest finish of waiting within the queue deadline; otherwise 429 with the earliest time any place frees.
+
+Everything else is a consequence, not another rule:
+
+| Wanted behaviour | Why it follows |
+|---|---|
+| GPUs and plans first | their marginal money is 0 while they have room (perishable) |
+| overflow to an API | the GPU's `ttft` passes the promise and it stops being feasible |
+| the owner's API order | it is the tier; without tiers the cheapest feasible one wins |
+| prefix affinity on GPUs | cached tokens lower `u`, so `ttft` |
+| sessions stay on one API | cached tokens lower `u`, so `money` (DeepSeek flash input: $0.15 vs $0.003 per million, off-peak†) |
+| a resting or full place is skipped | not feasible |
+
+So the three levels are the special case "tiers = [gpu], [api]". They stay available as a configuration; E6b compares them with the general rule.
+
+Stability: a place already chosen for the session wins ties within 20% (hysteresis), and reservations are taken before the next decision reads
+them, so a burst spreads instead of piling on one place.
+
+**What it does not know** (so it is honest): output length before it is produced (only an estimate enters `money`, never `ttft`); what another client
+of the same account is using; whether a provider's cache still holds the prefix. Each prediction is compared with the outcome and the error is a metric; if the error is large, the simple
+ordered rule is the fallback mode. Not in the first version: a shadow price for GPU time (which requests are cheapest to push out when full); it needs the E6 data first.
+
+### 3.4.1 The data behind the decision
+
+Each fact lives where it changes and is refreshed at its own speed. Nothing on the request path does I/O.
+
+| Fact | Changes every | Owner (writer) | Form | Read cost |
 |---|---|---|---|---|
-| L1 split | own GPUs or an API? | our seconds vs our money | predicted wait on the GPUs, budget, context fit, key grants | keep the TTFT promise at the least money |
-| L2a GPU pick | which of the three GPUs? | prefill compute | in-flight prefill tokens, running streams, prefix held | even load, cache hits |
-| L2b API order | which API channel? | quota and price | owner's order, eligibility (rest, windows, budget), price, sticky session | the owner's order; never a resting channel |
+| the request: input tokens, session, key grants | request | its goroutine | `RequestContext` | none |
+| prefill tokens ahead, open streams | dispatch, first token, end | the gateway itself | atomics per place | a few ns each |
+| which session is where, prefix held | request | `affinity` LRU | sharded map | one lock, tens of ns |
+| rest until, probe | refusal | the failing request | atomic timestamp | 1 ns |
+| windows, budget | request, reset | `capacity`, per place | small mutex, at reservation only | tens of ns, chosen place only |
+| base TTFT, rate, error of prediction | seconds to minutes | finished requests | EWMA, atomic | 1 ns |
+| waiting, KV usage on vLLM | 250–500 ms | scraper | snapshot | pointer load |
+| prices, order, profiles, grants | by hand | admin | snapshot | pointer load |
 
-**L1 split**, first version (`threshold`):
+Flow: `facts (about 100 bytes) → scan ≤ 10 rows → reserve one → send → first byte corrects the counts → finish corrects money, TTFT and cache belief`.
+The body is never touched by the decision. Target: under 2 µs and no allocation; measured in a benchmark before it is accepted.
 
-```
-wait(g)   = (prefill tokens in flight on g + mine − mine already cached on g) / measured prefill rate of g
-if best GPU can admit and wait ≤ promise (2 s) × margin     → GPUs
-else if an API channel is eligible and the budget allows    → APIs
-else if wait ≤ queue deadline                               → queue at the GPUs
-else                                                        → 429 with Retry-After = earliest of (GPU free, channel back)
-```
-
-Hysteresis: spilling starts above the limit and stops below 80% of it, or the decision flaps at the edge. Example with the A100 figure
-(about 17K prefill tokens/s): 40K tokens waiting and an 8K request → 2.8 s, over the 2 s promise → spill.
-
-The public model decides what L1 may choose: `groups` in the configuration lists the pools in order. `qwen3.6` → `["gpu", "api"]`,
-`deepseek-flash` → `["api"]` (we do not serve it). An API replacement for `qwen3.6` must be the same model family or be declared, never silent.
-
-**L2a GPU pick**: power of two choices on predicted wait, with bounded prefix affinity (step 3.2–3.3, E3/E4).
-
-**L2b API order**: filter (granted, healthy, window, budget, parameter support) → owner's order.
-
-| `mode` | Choice | Use |
-|---|---|---|
-| `ordered` | first eligible | default |
-| `weighted` | seeded random by weight among eligible | spread over keys or quota |
-| `cheapest` | lowest price for this request, cached input counted | later, needs the price table |
-| `expiring_first` | plans whose window resets soonest with quota left, then `ordered` | agents' plan channels |
-
-**Sticky sessions matter for APIs too**: DeepSeek flash input costs $0.15 per million tokens uncached and $0.003 cached (off-peak)†, 50 times less. Moving a
-conversation between channels to balance load would pay that again. So L2b keeps a session (key + hash of the first message) on its channel while it is
-eligible; only new sessions follow weights. Same idea as GPU affinity, so one small module (`affinity`) serves both levels.
-
-A failed attempt goes back to L2b with that channel removed; if L2b is empty, to L1 with that group removed. At most 3 attempts, all
-before the first byte, inside the retry budget. One state machine, one place.
+A failed attempt removes that place and runs the same function again: at most 3 sends, all before the first byte, inside the retry budget. One
+state machine, no special path for GPU or API.
 
 ### 3.5 A new provider that spells things differently: configuration, not code (proposal)
 
@@ -242,8 +265,9 @@ The `probe` is what we did by hand in §1.1: for the next unknown coding plan it
 
 | What | How | Must hold |
 |---|---|---|
-| L1 split | table; property test over random worlds | never an ungranted or over-budget channel; more load never moves a request from API back to a fuller GPU; no flapping inside the hysteresis band |
-| L2b order | table; seeded weighted draw, chi-square over 100K | order respected; resting channels never chosen; weights within 1% |
+| choice | pure function: table; property test over random worlds against a brute-force model | never an infeasible place; raising one place's load or price never makes it chosen more; tiers respected; no flapping inside the 20% band |
+| prediction | replay with the simulator and the mock | error of predicted TTFT reported; above the limit the ordered mode takes over |
+| cost of deciding | benchmark, 10 places | < 2 µs, 0 allocations |
 | stickiness | session trace | a session changes channel only when its channel is not eligible; share of cached input measured |
 | attempts | state machine, all failure sequences up to length 3 enumerated | at most 3 sends, none after the first byte, every lease returned, client sees one answer |
 | profile language | golden bodies; fuzz (profile × body) against a slow encoding/json model | same JSON meaning, untouched members byte-identical, never invalid JSON |
@@ -253,7 +277,7 @@ The `probe` is what we did by hand in §1.1: for the next unknown coding plan it
 | rights | every admin call × every role | 403 where the table says |
 | whole | mock with 3 GPUs and 3 APIs with limits and faults; experiments E5, E6 | goodput and money against the single-level baselines |
 
-New experiment **E6b**: one mixed score for all pools vs three levels, on the same trace: goodput, money, share of cached input, channel changes per session.
+New experiment **E6b**: the general rule vs the three levels vs plain order, on the same trace: goodput, money, share of cached input, channel changes per session.
 
 ## 4. Configuration
 
