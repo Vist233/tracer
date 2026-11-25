@@ -33,6 +33,31 @@ server size chosen for deployment; the mock runs on another machine so it does n
 | repeatability, the same thing twice | TTFT p50 −0.6%, p99 −1.6% | within ±5% and ±15% |
 | capacity of one simulated 4090 (estimate profile) | short 2.5/s, mixed 1.72/s, agent 0.48/s | 95% of requests within 2 s and 33 ms; long has none: even 0.1/s gives 75%, the long prompts alone take more than 2 s to prefill. The agent search met a noisy, non-monotone region (95.5% to 97.2%), so its figure is rough |
 
+### 1.2 Cloud rerun (2026-11-25, Colab, 8 vCPU Intel 2.2 GHz, gateway on 4 vCPU; commit baaffc4: with step 3.1, before BUG-23..27)
+
+Another and slower machine than §1.1 (direct alone takes 0.80 ms at 50/s here), so rows are comparable inside this table only. Repeatability and capacity were stopped before they finished.
+
+| Question | Number | Note |
+|---|---|---|
+| E1: first content from the actual send, gateway minus direct, p50 | 0.73 ms at 50/s, 0.63 at 200/s, 0.53 at 500/s, 0.47 at 1,000/s, 0.42 at 2,000/s | 3 repeats; target 0.5 ms missed below 1,000/s; same shape as §1.1 |
+| E1: same, p99 | 0.82, 0.78, 0.65, 0.92, 2.18 ms | at 2,000/s the generator was nearly late (lag p99 7 ms, spread 16%), so that row says little; target < 2 ms met below it |
+| E1: the gateway's own time, mean | 0.12–0.18 ms | without connecting (BUG-19 fixed); so most of the 0.4–0.7 ms is **not** the gateway's code (OPT-5) |
+| E1: CPU per 1,000 requests | 0.79 s at 2,000/s to 1.48 s at 50/s | |
+| E2: streams at 5 tokens/s | 4,060 open, valid, all complete; 8,240 also all complete but the generator was late | |
+| E2: 30 tokens/s each | 1,520 open (about 45,000 events/s), valid | above: generator late |
+| E2: memory per stream | 5 tokens/s: 77–100 KB RSS, 71–92 KB heap; 30 tokens/s: 113–137 KB RSS, 68–128 KB heap | target < 100 KB met for slow streams only |
+| E2: CPU | about 36 µs per forwarded event | 10.9 s per 1,000 requests of 300 tokens |
+
+### 1.3 A provider that fails 20% of its requests (experiment `flaky`, laptop, 200 requests/s, 3 repeats)
+
+| Version | One channel answers | Reached the provider | Two channels answer |
+|---|---|---|---|
+| before BUG-27 (d11a47b) | 0 of 16,885 | 67 | 100% |
+| overlap fixed only (42e8311) | 0% | 105 | 100% |
+| **overlap and time (cbfec0b and later)** | **80.0%** (the provider's own rate) | all 18,089 | 100% (20% of them at the second place) |
+
+One run of the first row ("two") was invalid (generator late); the 0% rows were valid. `limit`, `failover`, `overload`, `burst`: in progress, results in `bin/load/results/*-final`.
+
 ## 2. Billing under concurrency (the hot-account problem)
 
 One key, 500 concurrent requests; then 10,000 keys with light load each.

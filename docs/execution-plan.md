@@ -244,3 +244,29 @@ baseline; every optimization is the owner's decision with numbers before and aft
 | origin TLS (L11), backups, service file | 4.5 |
 
 Order after step 4: journal (8, D-8) → fairness and abuse (7) → comparison with new-api (10) → open run (12). Admin REST API (6) when something other than the owner's shell needs it.
+
+## 8. Small scope (D-55, proposed; replaces the later milestones if accepted)
+
+The purpose: learn backend work and be able to prove it. A feature stays only if it teaches something this project has not shown yet, or if going online needs it.
+
+| Version | Contents | Online for |
+|---|---|---|
+| **v1** | 4.1 keys (PostgreSQL) + 4.5 deploy (service file, Cloudflare, backup) | the owner and the owner's agents |
+| **v2** | 4.2 limits in memory + 4.3 balance in PostgreSQL + output cap | invited people |
+| **v3** | one Redis experiment (E7: row lock against Lua script), a comparison table with new-api (E1 and E2 only), the final report | nobody new: evidence |
+
+4.1 alone is **not** enough to go online: it answers who, not how much. With 4.5 it is enough for the owner, because the provider plan bounds the damage of a lost key and a key can be revoked within 5 s. Strangers need v2.
+
+| Dropped or later | Why |
+|---|---|
+| GPUs, simulator, queue, cache belief (3.2, 3.3) | D-53 |
+| local leases (billing v3, limiter) | one instance does not need them; explain, do not build |
+| Redis limiter (E8) | limits in memory are right for one instance; E7 already shows Redis scripts |
+| full encrypted journal (8) | large, and stores strangers' text; the request log (no text) stays. Changes D-8 |
+| abuse scores, fair queue (7) | no strangers in numbers; Cloudflare and per-key limits first |
+| admin REST API, rollups, self-service (6) | `gatewayctl` is enough |
+| outbox file for settlements | the hold in the database is already durable: released and reported at start (we pay) |
+| cache salt per account (4.4) | only when strangers share a channel; changes the launch gate for invited people to "they are told" |
+| 8-hour open run (12) | optional after v2 |
+
+What a reader can be shown at the end: streaming at 2,000/s with measured overhead; concurrency defined, enumerated and mutation-tested; a fault experiment from 0% to 80%; money exact under 500 concurrent users and kill −9; one honest comparison.

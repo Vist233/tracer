@@ -1,5 +1,7 @@
 # Step 4: accounts, limits, balances (plan, 2026-11-25)
 
+**Smaller scope proposed in execution-plan.md §8 (D-55): no outbox, no salt, no Redis limiter; order 4.1 → 4.5 → 4.2 → 4.3 → E7.**
+
 Plan only; nothing here is built. The owner decides §9. Replaces the step 4.1–4.3 sketches of execution-plan.md where they differ. GPUs are deferred (D-53), so the scarce things are **provider money** and **provider rate**.
 
 ## 1. The root
