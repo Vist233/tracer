@@ -23,7 +23,7 @@ func TestDefaultsAreValidAndDeriveBodyLimit(t *testing.T) {
 
 func TestExampleConfigLoads(t *testing.T) {
 	env := func(k string) string {
-		if k == "LLMGW_UPSTREAM_KEY" {
+		if k == "COMMANDCODE_API_KEY" {
 			return "test-key"
 		}
 		return ""
@@ -32,14 +32,14 @@ func TestExampleConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Upstream.APIKey != "test-key" {
+	if cfg.Channels[0].APIKey != "test-key" {
 		t.Fatal("secret not read from the environment")
 	}
 }
 
 func TestSecretNeverSerialized(t *testing.T) {
 	cfg := Default()
-	cfg.Upstream.APIKey = "very-secret"
+	cfg.Channels = []Channel{{ID: "a", APIKey: "very-secret"}}
 	b, _ := json.Marshal(cfg)
 	if strings.Contains(string(b), "very-secret") {
 		t.Fatal("secret appears in the JSON form")
@@ -51,17 +51,31 @@ func TestInvalidConfigs(t *testing.T) {
 		name, json, wantField string
 	}{
 		{"unknown field", `{"limits":{"max_body":1}}`, "unknown field"},
-		{"bad duration", `{"timeouts":{"drain":"soon"}}`, `invalid duration "soon"`},
+		{"removed setting", `{"timeouts":{"drain":"1s"}}`, "unknown field"},
+		{"bad duration", `{"test_timeouts":{"drain":"soon"}}`, `invalid duration "soon"`},
+		{"test timeouts in public", `{"test_timeouts":{"drain":"1s"}}`, "test_timeouts"},
 		{"admin exposed", `{"listen":{"admin":"0.0.0.0:8081"}}`, "listen.admin"},
 		{"ops exposed", `{"listen":{"ops":":9090"}}`, "listen.ops"},
 		{"no port", `{"listen":{"public":"localhost"}}`, "listen.public"},
-		{"idle gap over cloudflare", `{"timeouts":{"idle_gap":"100s"}}`, "timeouts.idle_gap"},
-		{"zero timeout", `{"timeouts":{"client_write":"0s"}}`, "timeouts.client_write"},
-		{"budget below one body", `{"limits":{"max_body_bytes":1000,"body_budget_bytes":999}}`, "limits.body_budget_bytes"},
+		{"idle gap over cloudflare", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"idle_gap":"100s"}}`, "timeouts.idle_gap"},
+		{"negative timeout", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"client_write":"-1s"}}`, "timeouts.client_write"},
+		{"budget below one body", `{"limits":{"max_context_tokens":1000,"body_budget_bytes":999}}`, "limits.body_budget_bytes"},
 		{"bad cidr", `{"trusted_proxies":["1.2.3.4"]}`, "trusted_proxies[0]"},
-		{"bad upstream", `{"upstream":{"base_url":"ftp://x"}}`, "upstream.base_url"},
-		{"missing secret", `{"upstream":{"api_key_env":"NOPE"}}`, "upstream.api_key_env"},
 		{"trailing data", `{} {}`, "unexpected data"},
+		{"bad url", `{"channels":[{"id":"a","base_url":"ftp://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
+		{"credentials in url", `{"channels":[{"id":"a","base_url":"http://u:p@x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
+		{"missing secret", `{"channels":[{"id":"a","base_url":"http://x","key_env":"NOPE","profile":"openai","models":{"m":"u"}}]}`, "channels[0].key_env"},
+		{"no profile", `{"channels":[{"id":"a","base_url":"http://x","models":{"m":"u"}}]}`, "channels[0].profile"},
+		{"no models", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai"}]}`, "channels[0].models"},
+		{"empty upstream model", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":""}}]}`, "channels[0].models"},
+		{"bad id", `{"channels":[{"id":"A b","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].id"},
+		{"duplicate id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}},{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "used twice"},
+		{"bad access", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"x"}]}`, "channels[0].access"},
+		{"plan channel in public", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"granted"}]}`, "channels[0].access"},
+		{"route to nowhere", `{"routing":{"m":["z"]}}`, "unknown channel"},
+		{"empty route", `{"routing":{"m":[]}}`, "at least one"},
+		{"route twice", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"m":["a","a"]}}`, "listed twice"},
+		{"route without model id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"other":["a"]}}`, "no model id"},
 	}
 	dir := t.TempDir()
 	for _, tc := range cases {
@@ -85,5 +99,40 @@ func TestAllErrorsReportedAtOnce(t *testing.T) {
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "max_open_requests") || !strings.Contains(err.Error(), "drain") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The settings an owner can write. A new one needs a decision (allocation.md §6), so this list must
+// be changed on purpose.
+func TestSettingsAreFew(t *testing.T) {
+	cfg := Default()
+	cfg.Channels = []Channel{{ID: "a", BaseURL: "http://x", APIKeyEnv: "K", Profile: json.RawMessage(`"p"`), Models: map[string]string{"m": "u"}, Access: AccessAll}}
+	cfg.Routing = map[string][]string{"m": {"a"}}
+	b, _ := json.Marshal(cfg)
+	var v map[string]any
+	_ = json.Unmarshal(b, &v)
+	n := 0
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch x := v.(type) {
+		case map[string]any:
+			if path == "/routing" || strings.HasSuffix(path, "/models") {
+				n++
+				return
+			}
+			for k, e := range x {
+				walk(e, path+"/"+k)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e, path)
+			}
+		default:
+			n++
+		}
+	}
+	walk(v, "")
+	if n != 15 {
+		t.Fatalf("%d settings, the list has 15: %s", n, b)
 	}
 }

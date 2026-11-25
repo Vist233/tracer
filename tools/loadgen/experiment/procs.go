@@ -119,10 +119,11 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 func baseConfig(logs string) map[string]any {
 	return map[string]any{
 		"listen":          map[string]any{"public": "127.0.0.1:18380", "admin": "127.0.0.1:18381", "ops": "127.0.0.1:18390"},
-		"upstream":        map[string]any{"name": "mock", "base_url": mockURL, "models": []any{"qwen3.6"}, "max_idle_conns": 16384},
+		"channels":        []any{map[string]any{"id": "mock", "base_url": mockURL, "profile": "openai", "models": map[string]any{"qwen3.6": "qwen3.6"}}},
+		"routing":         map[string]any{"qwen3.6": []any{"mock"}},
 		"limits":          map[string]any{"max_context_tokens": 200000},
 		"trusted_proxies": []any{"127.0.0.0/8"},
-		"request_log":     map[string]any{"dir": logs, "queue_size": 8192, "keep_days": 14},
+		"request_log":     map[string]any{"dir": logs},
 	}
 }
 

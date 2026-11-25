@@ -99,18 +99,76 @@ func (c *Config) Validate() error {
 		bad("request_log", "queue_size and keep_days must be positive")
 	}
 
-	u := c.Upstream
-	if pu, err := url.Parse(u.BaseURL); err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" {
-		bad("upstream.base_url", "want an http(s) URL, got %q", u.BaseURL)
+	loopback := func() bool {
+		host, _, err := net.SplitHostPort(c.Listen.Public)
+		ip, err2 := netip.ParseAddr(host)
+		return host == "localhost" || err == nil && err2 == nil && ip.IsLoopback()
 	}
-	if u.APIKeyEnv != "" && u.APIKey == "" {
-		bad("upstream.api_key_env", "environment variable %s is empty", u.APIKeyEnv)
+	if c.Test != nil && !loopback() {
+		bad("test_timeouts", "only allowed when listen.public is a loopback address")
 	}
-	if u.MaxIdleConns <= 0 {
-		bad("upstream.max_idle_conns", "must be positive")
+	ids := map[string]Channel{}
+	for i, ch := range c.Channels {
+		f := func(name string) string { return fmt.Sprintf("channels[%d].%s", i, name) }
+		if !validID(ch.ID) {
+			bad(f("id"), "want 1 to 40 of a-z 0-9 - _, got %q", ch.ID)
+		} else if _, dup := ids[ch.ID]; dup {
+			bad(f("id"), "%q is used twice", ch.ID)
+		}
+		ids[ch.ID] = ch
+		if pu, err := url.Parse(ch.BaseURL); err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" || pu.User != nil || pu.RawQuery != "" {
+			bad(f("base_url"), "want an http(s) URL without credentials or query, got %q", ch.BaseURL)
+		}
+		if ch.APIKeyEnv != "" && ch.APIKey == "" {
+			bad(f("key_env"), "environment variable %s is empty", ch.APIKeyEnv)
+		}
+		if len(ch.Profile) == 0 {
+			bad(f("profile"), "required: a built-in name or a profile object")
+		}
+		if len(ch.Models) == 0 {
+			bad(f("models"), "required: public model to the channel's model id")
+		}
+		for pub, up := range ch.Models {
+			if pub == "" || up == "" {
+				bad(f("models"), "empty model name in %q: %q", pub, up)
+			}
+		}
+		switch ch.Access {
+		case AccessAll:
+		case AccessGranted:
+			if !loopback() {
+				bad(f("access"), "granted channels need client keys (step 4.1); until then listen.public must be a loopback address")
+			}
+		default:
+			bad(f("access"), "want %q or %q, got %q", AccessAll, AccessGranted, ch.Access)
+		}
 	}
-	if u.IdleConnTimeout <= 0 {
-		bad("upstream.idle_conn_timeout", "must be positive")
+	for model, order := range c.Routing {
+		if len(order) == 0 {
+			bad("routing."+model, "needs at least one channel")
+		}
+		seen := map[string]bool{}
+		for _, id := range order {
+			ch, ok := ids[id]
+			switch {
+			case !ok:
+				bad("routing."+model, "unknown channel %q", id)
+			case seen[id]:
+				bad("routing."+model, "channel %q listed twice", id)
+			case ch.Models[model] == "":
+				bad("routing."+model, "channel %q has no model id for it", id)
+			}
+			seen[id] = true
+		}
 	}
 	return errors.Join(errs...)
+}
+
+func validID(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return len(s) > 0 && len(s) <= 40
 }

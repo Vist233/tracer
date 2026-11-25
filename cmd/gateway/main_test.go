@@ -33,8 +33,8 @@ func start(t *testing.T, upstreamURL string, tweak func(*config.Config)) *gw {
 	t.Helper()
 	cfg := config.Default()
 	cfg.Listen = config.Listen{Public: "127.0.0.1:0", Admin: "127.0.0.1:0", Ops: "127.0.0.1:0"}
-	cfg.Upstream.BaseURL = upstreamURL
-	cfg.Upstream.Models = []string{"qwen3.6"}
+	cfg.Channels = []config.Channel{{ID: "fake", BaseURL: upstreamURL, Profile: json.RawMessage(`"openai"`), Models: map[string]string{"qwen3.6": "qwen3.6"}}}
+	cfg.Routing = map[string][]string{"qwen3.6": {"fake"}}
 	cfg.Timeouts.Drain = config.D(2 * time.Second)
 	g := &gw{logDir: t.TempDir()}
 	cfg.RequestLog.Dir = g.logDir
@@ -227,7 +227,7 @@ func TestTwoThousandStreamsNoLeaks(t *testing.T) {
 		t.Skip("capacity test: needs at least 2 CPUs")
 	}
 	up := fakeUpstream(t, 80*time.Millisecond, 25) // ~2 s streams
-	g := start(t, up.URL, func(c *config.Config) { c.Upstream.MaxIdleConns = 4096 })
+	g := start(t, up.URL, func(c *config.Config) { c.Pool.MaxIdleConns = 4096 })
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 4096, MaxConnsPerHost: 0}}
 	defer client.CloseIdleConnections()
 
@@ -393,7 +393,7 @@ func TestShutdownUnderLoad(t *testing.T) {
 	defer up.Close()
 	g := start(t, up.URL, func(c *config.Config) {
 		c.Timeouts.Drain = config.D(300 * time.Millisecond)
-		c.Upstream.MaxIdleConns = 1024
+		c.Pool.MaxIdleConns = 1024
 	})
 	runtime.GC()
 	base := runtime.NumGoroutine()

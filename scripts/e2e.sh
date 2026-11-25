@@ -11,10 +11,11 @@ go build -o "$work/gateway" ./cmd/gateway
 cat > "$work/gateway.json" <<JSON
 {
   "listen": {"public": "127.0.0.1:18180", "admin": "127.0.0.1:18181", "ops": "127.0.0.1:18190"},
-  "timeouts": {"drain": "20s"},
-  "upstream": {"name": "mock", "base_url": "http://127.0.0.1:18101", "models": ["qwen3.6"], "max_idle_conns": 2048},
+  "test_timeouts": {"drain": "20s"},
+  "channels": [{"id": "mock", "base_url": "http://127.0.0.1:18101", "profile": "openai", "models": {"qwen3.6": "qwen3.6"}}],
+  "routing": {"qwen3.6": ["mock"]},
   "limits": {"max_context_tokens": 200000},
-  "request_log": {"dir": "$work/logs", "queue_size": 8192, "keep_days": 14}
+  "request_log": {"dir": "$work/logs"}
 }
 JSON
 

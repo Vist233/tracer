@@ -1,27 +1,11 @@
 {
   "listen": {
-    "public": ":8080",
+    "public": "127.0.0.1:8080",
     "admin": "127.0.0.1:8081",
     "ops": "127.0.0.1:9090"
   },
-  "timeouts": {
-    "client_header": "10s",
-    "client_body": "30s",
-    "upstream_connect": "3s",
-    "upstream_header": "15s",
-    "first_token": "120s",
-    "idle_gap": "60s",
-    "client_write": "30s",
-    "stream_total": "30m",
-    "non_stream_total": "10m",
-    "client_idle": "120s",
-    "drain": "30s",
-    "keep_alive_after": "30s",
-    "keep_alive_every": "20s"
-  },
   "limits": {
     "max_context_tokens": 200000,
-    "max_header_bytes": 65536,
     "max_open_requests": 10000,
     "body_budget_bytes": 268435456
   },
@@ -49,21 +33,24 @@
     "2a06:98c0::/29",
     "2c0f:f248::/32"
   ],
-  "upstream": {
-    "name": "mock",
-    "base_url": "http://127.0.0.1:18001",
-    "api_key_env": "LLMGW_UPSTREAM_KEY",
-    "models": ["qwen3.6"],
-    "max_idle_conns": 1024,
-    "idle_conn_timeout": "90s"
-  },
-  "estimate": {
-    "reserve_bytes_per_token": 3.8,
-    "settle_bytes_per_token": 4
-  },
   "request_log": {
-    "dir": "/var/log/llm-gateway",
-    "queue_size": 8192,
-    "keep_days": 14
+    "dir": "/var/log/llm-gateway"
+  },
+  "channels": [
+    {
+      "id": "commandcode",
+      "base_url": "https://api.commandcode.ai/provider",
+      "key_env": "COMMANDCODE_API_KEY",
+      "profile": "commandcode",
+      "models": {
+        "deepseek-flash": "deepseek/deepseek-v4.1-flash"
+      },
+      "access": "granted"
+    }
+  ],
+  "routing": {
+    "deepseek-flash": [
+      "commandcode"
+    ]
   }
 }

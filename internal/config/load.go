@@ -21,8 +21,10 @@ func Load(path string, getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("config %s: %w", path, err)
 		}
 	}
-	if cfg.Upstream.APIKeyEnv != "" {
-		cfg.Upstream.APIKey = getenv(cfg.Upstream.APIKeyEnv)
+	for i := range cfg.Channels {
+		if ch := &cfg.Channels[i]; ch.APIKeyEnv != "" {
+			ch.APIKey = getenv(ch.APIKeyEnv)
+		}
 	}
 	cfg.Derive()
 	if err := cfg.Validate(); err != nil {
@@ -46,10 +48,35 @@ func Decode(b []byte, cfg *Config) error {
 
 // Derive fills values computed from others when they are zero (idempotent).
 func (c *Config) Derive() {
+	if c.Test != nil {
+		overlay(&c.Timeouts, *c.Test)
+	}
+	for i := range c.Channels {
+		if c.Channels[i].Access == "" {
+			c.Channels[i].Access = AccessAll
+		}
+	}
 	if c.Limits.MaxBodyBytes == 0 {
 		c.Limits.MaxBodyBytes = c.Limits.MaxContextTokens * BytesPerTokenBound
 	}
 	if c.Limits.MaxResponseBytes == 0 {
 		c.Limits.MaxResponseBytes = c.Limits.MaxContextTokens * BytesPerTokenBound
+	}
+}
+
+// overlay copies the non-zero durations of src into dst.
+func overlay(dst *Timeouts, src Timeouts) {
+	for _, p := range []struct {
+		d *Duration
+		s Duration
+	}{
+		{&dst.ClientHeader, src.ClientHeader}, {&dst.ClientBody, src.ClientBody}, {&dst.UpstreamConnect, src.UpstreamConnect},
+		{&dst.UpstreamHeader, src.UpstreamHeader}, {&dst.FirstToken, src.FirstToken}, {&dst.IdleGap, src.IdleGap},
+		{&dst.ClientWrite, src.ClientWrite}, {&dst.StreamTotal, src.StreamTotal}, {&dst.NonStreamTotal, src.NonStreamTotal},
+		{&dst.ClientIdle, src.ClientIdle}, {&dst.Drain, src.Drain}, {&dst.KeepAliveAfter, src.KeepAliveAfter}, {&dst.KeepAliveEvery, src.KeepAliveEvery},
+	} {
+		if p.s != 0 {
+			*p.d = p.s
+		}
 	}
 }

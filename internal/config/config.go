@@ -1,5 +1,5 @@
 // Package config holds the static configuration read once at start: listeners, timeouts (P1-2),
-// size and capacity limits (P1-4, hop 1 caps), trusted proxy ranges and the phase-1 upstream.
+// size and capacity limits (P1-4, hop 1 caps), trusted proxy ranges, channels and routing (D-46 to D-51).
 //
 // Hides: file format, defaults, secret lookup from the environment, validation.
 // Invariant: a Config returned by Load is valid; secrets are never part of the JSON form
@@ -12,28 +12,60 @@ import (
 	"time"
 )
 
-// Config is the whole static configuration.
+// Config is the whole static configuration. A field is in the file only if it is a fact about the
+// outside the gateway cannot observe, or a preference only the owner has (allocation.md §6);
+// everything tagged `json:"-"` is a constant with its reason in Default.
 type Config struct {
-	Listen         Listen     `json:"listen"`
-	Timeouts       Timeouts   `json:"timeouts"`
-	Limits         Limits     `json:"limits"`
-	TrustedProxies []string   `json:"trusted_proxies"` // CIDRs whose CF-Connecting-IP is believed
-	Upstream       Upstream   `json:"upstream"`
-	Estimate       Estimate   `json:"estimate"`
-	RequestLog     RequestLog `json:"request_log"`
+	Listen         Listen              `json:"listen"`
+	TrustedProxies []string            `json:"trusted_proxies"` // CIDRs whose CF-Connecting-IP is believed
+	Limits         Limits              `json:"limits"`
+	RequestLog     RequestLog          `json:"request_log"`
+	Channels       []Channel           `json:"channels"`
+	Routing        map[string][]string `json:"routing"` // public model → channel ids, in order
+
+	// Test changes timing constants, for tests and stress runs. Refused unless the public listener is
+	// on a loopback address, so it cannot reach production by accident.
+	Test *Timeouts `json:"test_timeouts,omitempty"`
+
+	Timeouts Timeouts `json:"-"`
+	Estimate Estimate `json:"-"`
+	Pool     Pool     `json:"-"`
+}
+
+// Access says who may use a channel.
+const (
+	AccessAll     = "all"
+	AccessGranted = "granted" // only keys that were granted it (plan channels; keys come in step 4.1)
+)
+
+// Channel is one place requests can be sent: an address, a key, a profile and model names.
+type Channel struct {
+	ID        string            `json:"id"`
+	BaseURL   string            `json:"base_url"`
+	APIKeyEnv string            `json:"key_env"` // name of the environment variable holding the key
+	APIKey    string            `json:"-"`       // filled by Load, never serialized
+	Profile   json.RawMessage   `json:"profile"` // name of a built-in profile, or a profile object
+	Models    map[string]string `json:"models"`  // public model → the channel's own model id
+	Access    string            `json:"access"`  // default AccessAll
 }
 
 // Estimate holds the token-estimate divisors (D-42, D-43): reserve high, settle low when unsure.
 type Estimate struct {
-	ReserveBytesPerToken float64 `json:"reserve_bytes_per_token"` // 3.8: reservations and limits
-	SettleBytesPerToken  float64 `json:"settle_bytes_per_token"`  // 4: settlement without exact usage
+	ReserveBytesPerToken float64 // 3.8: reservations and limits
+	SettleBytesPerToken  float64 // 4: settlement without exact usage
+}
+
+// Pool sizes the upstream connection pool of one channel.
+type Pool struct {
+	MaxIdleConns    int
+	IdleConnTimeout time.Duration
 }
 
 // RequestLog configures the one-line-per-request log (D-40, D-43).
 type RequestLog struct {
-	Dir       string `json:"dir"`        // "" disables the file (tests, local runs)
-	QueueSize int    `json:"queue_size"` // lines buffered before new ones are dropped (and counted)
-	KeepDays  int    `json:"keep_days"`  // 14
+	Dir       string `json:"dir"` // "" disables the file (tests, local runs)
+	QueueSize int    `json:"-"`   // lines buffered before new ones are dropped (and counted)
+	KeepDays  int    `json:"-"`   // 14
 }
 
 // Listen holds the three listener addresses.
@@ -66,10 +98,10 @@ type Limits struct {
 	// is the router's; this only sizes the front-door body limit.
 	MaxContextTokens int64 `json:"max_context_tokens"`
 	// MaxBodyBytes defaults to MaxContextTokens × BytesPerTokenBound when zero.
-	MaxBodyBytes int64 `json:"max_body_bytes"`
+	MaxBodyBytes int64 `json:"-"`
 	// MaxResponseBytes bounds a buffered non-stream response; same derivation (D-44).
-	MaxResponseBytes int64 `json:"max_response_bytes"`
-	MaxHeaderBytes   int   `json:"max_header_bytes"`
+	MaxResponseBytes int64 `json:"-"`
+	MaxHeaderBytes   int   `json:"-"`
 	// MaxOpenRequests caps requests in progress per instance (provisional until experiment E2).
 	MaxOpenRequests int64 `json:"max_open_requests"`
 	// BodyBudgetBytes caps the bytes of request bodies held in memory at once, over all requests.
@@ -79,17 +111,6 @@ type Limits struct {
 // BytesPerTokenBound is the upper bound of JSON body bytes per token: about 4 bytes of text per
 // token, doubled for JSON escaping of non-ASCII text and message structure.
 const BytesPerTokenBound = 8
-
-// Upstream is the single upstream of phase 1 (channels replace it in phase 3).
-type Upstream struct {
-	Name            string   `json:"name"`
-	BaseURL         string   `json:"base_url"`
-	Models          []string `json:"models"`      // listed by /v1/models; phase 1 forwards any model name
-	APIKeyEnv       string   `json:"api_key_env"` // name of the environment variable holding the key
-	APIKey          string   `json:"-"`           // filled from APIKeyEnv by Load, never serialized
-	MaxIdleConns    int      `json:"max_idle_conns"`
-	IdleConnTimeout Duration `json:"idle_conn_timeout"`
-}
 
 // Default returns the configuration used when the file does not set a field.
 func Default() Config {
@@ -116,14 +137,10 @@ func Default() Config {
 			MaxOpenRequests:  10_000,
 			BodyBudgetBytes:  256 << 20,
 		},
-		Upstream: Upstream{
-			Name:            "mock",
-			BaseURL:         "http://127.0.0.1:18001",
-			MaxIdleConns:    1024,
-			IdleConnTimeout: D(90 * time.Second),
-		},
 		Estimate:   Estimate{ReserveBytesPerToken: 3.8, SettleBytesPerToken: 4},
 		RequestLog: RequestLog{QueueSize: 8192, KeepDays: 14},
+		// One idle connection per open request at the cap, so a full gateway never redials.
+		Pool: Pool{MaxIdleConns: 10_000, IdleConnTimeout: 90 * time.Second},
 	}
 }
 

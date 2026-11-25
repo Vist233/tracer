@@ -17,10 +17,11 @@ go test -c -tags stress -o "$work/stress.test" ./cmd/gateway
 cat > "$work/gateway.json" <<JSON
 {
   "listen": {"public": "127.0.0.1:18280", "admin": "127.0.0.1:18281", "ops": "127.0.0.1:18290"},
-  "timeouts": {"drain": "20s", "idle_gap": "20s", "client_write": "20s"},
-  "upstream": {"name": "mock", "base_url": "http://127.0.0.1:18201", "models": ["qwen3.6"], "max_idle_conns": 8192},
+  "test_timeouts": {"drain": "20s", "idle_gap": "20s", "client_write": "20s"},
+  "channels": [{"id": "mock", "base_url": "http://127.0.0.1:18201", "profile": "openai", "models": {"qwen3.6": "qwen3.6"}}],
+  "routing": {"qwen3.6": ["mock"]},
   "limits": {"max_context_tokens": 200000, "max_open_requests": $cap},
-  "request_log": {"dir": "$work/logs", "queue_size": 8192, "keep_days": 14}
+  "request_log": {"dir": "$work/logs"}
 }
 JSON
 

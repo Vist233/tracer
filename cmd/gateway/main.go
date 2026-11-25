@@ -5,14 +5,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
 	"runtime/metrics"
+	"slices"
 	"syscall"
 	"time"
 
@@ -57,8 +60,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	defer reqlog.Close()
 
 	t := cfg.Timeouts
-	up, err := proxy.NewUpstream(cfg.Upstream.Name, cfg.Upstream.BaseURL, cfg.Upstream.APIKey, proxy.UpstreamOptions{
-		MaxIdleConns: cfg.Upstream.MaxIdleConns, IdleConnTimeout: cfg.Upstream.IdleConnTimeout.Std(), ConnectTimeout: t.UpstreamConnect.Std(),
+	if len(cfg.Channels) == 0 {
+		return errors.New("config: no channels")
+	}
+	ch := cfg.Channels[0]
+	up, err := proxy.NewUpstream(ch.ID, ch.BaseURL, ch.APIKey, proxy.UpstreamOptions{
+		MaxIdleConns: cfg.Pool.MaxIdleConns, IdleConnTimeout: cfg.Pool.IdleConnTimeout, ConnectTimeout: t.UpstreamConnect.Std(),
 	})
 	if err != nil {
 		return err
@@ -81,7 +88,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	}
 	rec := observe.New(reg, reqlog, clk, pl.Names())
 
-	models := protocol.ModelList(cfg.Upstream.Models, time.Now().Unix(), "llm-gateway")
+	models := protocol.ModelList(slices.Sorted(maps.Keys(cfg.Routing)), time.Now().Unix(), "llm-gateway")
 	srv, err := server.New(server.Options{
 		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done,
 		Models: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
