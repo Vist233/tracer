@@ -1,6 +1,6 @@
 # Step 4: accounts, limits, balances (plan, 2026-11-25)
 
-**Smaller scope proposed in execution-plan.md §8 (D-55): no outbox, no salt, no Redis limiter; order 4.1 → 4.5 → 4.2 → 4.3 → E7.**
+**D-55: this is v1 and v2 of execution-plan.md §8. Redis stays (limits), PostgreSQL holds the money, the REST admin API is in v1, the salt stays. Where §1, §4 and §7 below say "limits in memory" or "no admin API", the memory version is the fallback when Redis is down, and the command line is a client of the API.**
 
 Plan only; nothing here is built. The owner decides §9. Replaces the step 4.1–4.3 sketches of execution-plan.md where they differ. GPUs are deferred (D-53), so the scarce things are **provider money** and **provider rate**.
 
@@ -127,8 +127,8 @@ Tests join both processes: user races and equations in `check`, kill −9, datab
 
 | # | Question | Recommendation | Why |
 |---|---|---|---|
-| P4-1 | libraries `pgx` (and later `go-redis`) must be downloaded | yes, pgx now, go-redis at 4.6 | decided in principle (D-32); a download needs a yes. Images `postgres:18`, `redis:7.4` are already here |
-| P4-2 | one instance: PostgreSQL only, Redis as an experiment | yes | §1; changes D-18 (Redis in the first version) |
+| P4-1 | `pgx` (v1) and `go-redis` (v2) must be downloaded | yes to both | dependencies decided in D-32, scope in D-55; the download itself needs a yes. Images `postgres:18`, `redis:7.4` are already here |
+| P4-2 | ~~PostgreSQL only, Redis as an experiment~~ | decided (D-55): Redis for limits from v2, local fallback | |
 | P4-3 | authenticate before reading the body | yes | §5; changes the order in controls.md §2 |
 | P4-4 | TPM may go into debt | yes | §4 |
 | P4-5 | crash: release old holds (we pay) or charge the estimate (client pays) | release | a client must not pay for our crash |

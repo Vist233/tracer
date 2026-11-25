@@ -245,28 +245,29 @@ baseline; every optimization is the owner's decision with numbers before and aft
 
 Order after step 4: journal (8, D-8) → fairness and abuse (7) → comparison with new-api (10) → open run (12). Admin REST API (6) when something other than the owner's shell needs it.
 
-## 8. Small scope (D-55, proposed; replaces the later milestones if accepted)
+## 8. Scope and versions: a small new-api (D-55; replaces the order of steps 4–12 above, whose contents stay the reference)
 
-The purpose: learn backend work and be able to prove it. A feature stays only if it teaches something this project has not shown yet, or if going online needs it.
+| Version | Contents | Interview point | Online for |
+|---|---|---|---|
+| **v1 keys** | PostgreSQL schema and migrations; keys (4.1); REST admin API for accounts, keys, channels (read), with an audit log and `gatewayctl` over it (D-33); deploy (4.5) | transactions, schema, snapshot and revocation, separate private listener | the owner and the owner's agents |
+| **v2 limits and money** | Redis limits by one Lua script with a local fallback (4.2); reserve and settle in PostgreSQL, two ledgers, output cap (4.3); prices and credit in the admin API; cache salt (4.4) | atomic scripts, conditional update, idempotency, what happens when a store dies; E7 (row lock against Redis script), E8 | invited people |
+| **v3 strangers** | full journal, encrypted, never blocks, never loses (8; E11); abuse signals, observe first (7); queue with deadline, fair between keys (E9) | async durable writes, kill −9, fairness, scoring | ready for the open run |
+| **v4 proof** | comparison with new-api (E12); soak; 8-hour open run; report | one honest table, real traffic | the open run |
 
-| Version | Contents | Online for |
-|---|---|---|
-| **v1** | 4.1 keys (PostgreSQL) + 4.5 deploy (service file, Cloudflare, backup) | the owner and the owner's agents |
-| **v2** | 4.2 limits in memory + 4.3 balance in PostgreSQL + output cap | invited people |
-| **v3** | one Redis experiment (E7: row lock against Lua script), a comparison table with new-api (E1 and E2 only), the final report | nobody new: evidence |
+**The queue without GPUs**: what is scarce is a channel's concurrency and the seconds until a rest ends. A request that no place can take now waits, if the earliest time is within its deadline, in a queue that is fair between keys; otherwise 429/503 with the time.
+The channel's concurrency is a fact of its contract (one optional setting per channel). Built in v3, because fairness needs keys.
 
-4.1 alone is **not** enough to go online: it answers who, not how much. With 4.5 it is enough for the owner, because the provider plan bounds the damage of a lost key and a key can be revoked within 5 s. Strangers need v2.
+**Where Redis and PostgreSQL stand**: limits are shared, short-lived and may be approximate → Redis. Money must be exact and durable → PostgreSQL. E7 also runs money in Redis, to show why not.
 
-| Dropped or later | Why |
+| Like new-api, kept | Left out |
 |---|---|
-| GPUs, simulator, queue, cache belief (3.2, 3.3) | D-53 |
-| local leases (billing v3, limiter) | one instance does not need them; explain, do not build |
-| Redis limiter (E8) | limits in memory are right for one instance; E7 already shows Redis scripts |
-| full encrypted journal (8) | large, and stores strangers' text; the request log (no text) stays. Changes D-8 |
-| abuse scores, fair queue (7) | no strangers in numbers; Cloudflare and per-key limits first |
-| admin REST API, rollups, self-service (6) | `gatewayctl` is enough |
-| outbox file for settlements | the hold in the database is already durable: released and reported at start (we pay) |
-| cache salt per account (4.4) | only when strangers share a channel; changes the launch gate for invited people to "they are told" |
-| 8-hour open run (12) | optional after v2 |
+| OpenAI chat in and out, several channels with failover, model mapping | 40+ provider formats, Anthropic and Gemini formats, images, audio, embeddings, rerank, realtime, task APIs |
+| keys with models, limits, expiry; accounts with a balance | user sign-up, OAuth logins, groups and ratios, teams, invitations |
+| prices per model, ledger, usage queries | payments, top-up, redemption codes, subscriptions, invoices |
+| REST admin API, command line | web console, themes, announcements, chat page, playground |
+| request log and full journal | drawing logs, data boards |
+| ours only: measured overhead, defined concurrency, abuse scoring, fair queue, fault experiments | GPUs, simulator, cache belief (D-53); local leases; response cache; plugins |
 
-What a reader can be shown at the end: streaming at 2,000/s with measured overhead; concurrency defined, enumerated and mutation-tested; a fault experiment from 0% to 80%; money exact under 500 concurrent users and kill −9; one honest comparison.
+Can it go online after 4.1? 4.1 alone no; **v1** for the owner (the provider plan bounds the damage of a lost key, revoked within 5 s); invited people need v2; strangers need v3.
+
+Estimated size (a guess from what was built so far): v1 and v2 about the size of step 3.1 each, v3 somewhat larger.

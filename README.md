@@ -67,7 +67,7 @@ timeouts, limits, request ids, forced usage, connection pool (D-39); backups loc
 Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here (2026-11-25).** Built: phase 1 (approved), step 2 (load generator, experiments), step 3.1 (channels, profiles, placement; D-52). GPUs deferred, APIs first (D-53); small scope proposed (D-55, execution-plan §8). BUG-1..27 in `docs/bugs.md`.
+**Resume here (2026-11-25).** Built: phase 1 (approved), step 2 (load generator, experiments), step 3.1 (channels, profiles, placement; D-52). GPUs deferred, APIs first (D-53); scope: a small new-api (D-55, execution-plan §8). BUG-1..27 in `docs/bugs.md`.
 Read in this order: `docs/walkthroughs/step-2-and-3.1.md`, `docs/walkthroughs/concurrency.md` §1 (what is correct), `docs/phases/step-4-accounts.md` (plan, owner decides §9), `docs/execution-plan.md` §7 (gaps), `docs/allocation.md`.
 
 Running when this was written (check first): the experiments `limit`, `failover`, `overload`, `burst` (logs `bin/*-final.out`, `bin/flakyv-*.out`) (Colab is stopped; its E1 and E2 are in scorecard §1.2). Then `make release` on the current code (the earlier run was stopped for BUG-23..27).
@@ -76,7 +76,7 @@ Next:
 1. With the owner: review the concurrency defects (BUG-23..27, concurrency.md §1, its open spots: cut answers never rest, a hanging provider needs 45 s, one channel rests up to 36 s too long (OPT-6)).
    Then record the running experiments (scorecard §1.3), run `make release` and the cloud run on the next version.
 2. Owner: read the walk-through, approve step 2 and 3.1 in `docs/modules.md`; decide phases/step-4-accounts.md §9 (pgx download first).
-3. Build v1 (4.1 + 4.5), v2 (4.2 + 4.3), v3 (E7, comparison, report): execution-plan §8.
+3. Build v1 keys → v2 limits and money → v3 journal, abuse, queue → v4 comparison and open run: execution-plan §8.
 
 Waiting for the owner: whether to download `staticcheck` and `govulncheck`; a real "limit reached" answer from Command Code (not provoked); OpenCode needs a subscription to be measured.
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.
