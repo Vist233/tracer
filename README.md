@@ -29,7 +29,7 @@ many clients so that every stream keeps ≥ 30 tok/s and TTFT p99 < 2 s, and it 
 | 5 | [master-plan.md](docs/master-plan.md) | practices, testing, invariants, failure policies, budgets, milestones A–D |
 | 5b | [execution-plan.md](docs/execution-plan.md) | every step from now to the end: decisions, files, tests, numbers, exit criteria, decision calendar |
 | 6 | [roadmap.md](docs/roadmap.md) | phases 0–13 with decisions, experiments and milestones |
-| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-52), open questions, AI defaults |
+| 7 | [decisions.md](docs/decisions.md) | owner decisions (D-1…D-54), open questions, AI defaults |
 
 Reference:
 [allocation.md](docs/allocation.md) (the core algorithm), [research-allocation.md](docs/research-allocation.md) (papers, simulation, measurements behind it),
@@ -67,18 +67,16 @@ timeouts, limits, request ids, forced usage, connection pool (D-39); backups loc
 Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here (2026-11-25).** Built: phase 1 (approved), step 2 (load generator, experiments), step 3.1 (channels, profiles, placement; D-52). BUG-1..22 in `docs/bugs.md`.
-Read in this order: `docs/allocation.md` (the core), `docs/walkthroughs/placement.md`, `docs/phases/step-3.1-channels.md` §8, `docs/design.md` §1.1, `docs/scorecard.md` §1.1 (speed).
+**Resume here (2026-11-25).** Built: phase 1 (approved), step 2 (load generator, experiments), step 3.1 (channels, profiles, placement; D-52). GPUs deferred, APIs first (D-53). BUG-1..27 in `docs/bugs.md`.
+Read in this order: `docs/walkthroughs/step-2-and-3.1.md`, `docs/walkthroughs/concurrency.md` §1 (what is correct), `docs/phases/step-4-accounts.md` (plan, owner decides §9), `docs/execution-plan.md` §7 (gaps), `docs/allocation.md`.
 
-Running when this was written (check first): `make release` (log `bin/release.out`, table `bin/test/release/summary.txt`) and the Colab rerun of E1, E2, repeatability and capacity on current code
-(results arrive as `bin/colab-results.tgz`; the waiter stops the session after the download; `colab sessions` shows whether one is still open).
+Running when this was written (check first): the experiments `flaky` (three versions), `limit`, `failover`, `overload`, `burst` (logs `bin/*-final.out`, `bin/flakyv-*.out`) and the Colab rerun (`bin/colab-results.tgz`; the waiter
+stops the session after the download). Then `make release` on the current code (the earlier run was stopped for BUG-23..27).
 
 Next:
-1. Record both results (scorecard §1.1); fix what the release run finds; explain the 0.4–0.7 ms (OPT-5).
-2. Owner walk-throughs: step 2 and placement.md; approve in `docs/modules.md`.
-3. Bursty and overload (0.5× → 2×) specs from the measured capacities.
-4. Step 3.2: simulator, GPUs as rows (scrape vLLM, "somebody is waiting"), admission queue, E3, E5, E6.
-5. Then 3.3 (cache belief, E4), 4.x (keys, limits, balances, two ledgers), launch gate (allocation.md §8).
+1. Record the experiments and Colab results (scorecard), run `make release`, fix what it finds.
+2. Owner: read the walk-through, approve step 2 and 3.1 in `docs/modules.md`; decide phases/step-4-accounts.md §9 (pgx download first).
+3. Build 4.1 → 4.6, then journal, fairness, new-api comparison, open run (execution-plan §7).
 
 Waiting for the owner: whether to download `staticcheck` and `govulncheck`; a real "limit reached" answer from Command Code (not provoked); OpenCode needs a subscription to be measured.
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.
