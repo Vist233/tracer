@@ -72,11 +72,20 @@ Read in this order: `docs/walkthroughs/step-2-and-3.1.md`, `docs/walkthroughs/co
 
 Running when this was written (check first): the experiments `limit`, `failover`, `overload`, `burst` (logs `bin/*-final.out`, `bin/flakyv-*.out`) (Colab is stopped; its E1 and E2 are in scorecard §1.2). Then `make release` on the current code (the earlier run was stopped for BUG-23..27).
 
-Next:
-1. With the owner: review the concurrency defects (BUG-23..27, concurrency.md §1, its open spots: cut answers never rest, a hanging provider needs 45 s, one channel rests up to 36 s too long (OPT-6)).
-   Then record the running experiments (scorecard §1.3), run `make release` and the cloud run on the next version.
-2. Owner: read the walk-through, approve step 2 and 3.1 in `docs/modules.md`; decide phases/step-4-accounts.md §9 (pgx download first).
-3. Build v1 keys → v2 limits and money → v3 journal, abuse, queue → v4 comparison and open run: execution-plan §8.
+Next, in this order (owner, 2026-11-25): **errors first, then the versions**.
+1. Go through the errors with the owner: BUG-23..27 (bugs.md; concurrency.md §1; walkthroughs/step-2-and-3.1.md §E4). Decide and fix the open ones:
+
+   | Open | Today | Possible fix |
+   |---|---|---|
+   | answers cut without a word | never rest a channel | count them like overloads (5 s without a sign of life) |
+   | a provider that hangs | noticed after three timeouts that know of each other, about 45 s | let a timeout count from the send time |
+   | one channel, provider healed | rests up to 36 s more (OPT-6) | earlier probes when nothing else is feasible |
+   | thinking not off by default for APIs (D-24) | Command Code thinks by default | one profile rule (P4-8) |
+   | body read before anybody is authenticated | 8 MB per stranger | key check in the server (P4-3, with v1) |
+   | `TestTwoThousandStreamsNoLeaks` needs overlap | fails on a busy machine | hold the streams until all are open |
+2. Record the running experiments (`bin/load/results/*-final`; scorecard §1.3), then `make release` on the fixed code; the cloud run again with the next version.
+3. Owner reads the walk-through and approves step 2 and 3.1 (modules.md); answers phases/step-4-accounts.md §9 (first: download pgx and go-redis).
+4. Build v1 keys → v2 limits and money → v3 journal, abuse, queue → v4 comparison and open run: execution-plan §8.
 
 Waiting for the owner: whether to download `staticcheck` and `govulncheck`; a real "limit reached" answer from Command Code (not provoked); OpenCode needs a subscription to be measured.
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.
