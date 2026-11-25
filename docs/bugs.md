@@ -175,6 +175,11 @@ know it is correct?").
 | BUG-20 | 3.1 study | `TestLiveStreamsCutAtEveryByte` on its first run | a JSON string cut at the end of the stream: the scanner returned positions together with an error and the classifier sliced with them before looking at the error: **panic** (slice bounds); related: facts of half an event were recorded | `Str` returns an empty range on error; `ClassifyChunk` returns no facts on error | `TestBUG20EveryPrefixIsAnErrorWithoutFacts`, `FuzzClassifyChunk` |
 | BUG-21 | 3.1f, before commit | `TestUsersDuringReloadsAndFailures` (a user race), and the exhaustive sequence test | a nil error meant both "answered" and "this place said later", so after a rate limit the client got an empty 200 and no other place was tried | the loop decides on "may another place be tried", not on the error | `TestEveryFailureSequence` (all 8³ sequences), the same user-race test |
 | BUG-22 | release run, 3.1h | `make release` on 1 CPU: a pooled connection the upstream had just closed gave a 502 | one dead connection was classified as overload and rested the whole channel for 30 s, with one channel an outage for everybody | overload with no named time rests a place only after three failures in a row; a failed probe rests at once | `TestBUG22ItTakesSeveralFailuresInARow` |
+| BUG-23 | 3.1 review | reading `capacity` while writing its walk-through; then a test | failures were counted per request: 50 requests that met an empty account together climbed the money ladder from 30 minutes to 7 days | a failure counts only if its request was sent after the last counted one was known (`streak`) | `TestBUG23ABurstOfFailuresCountsOnce`, `TestEveryInterleaving` |
+| BUG-24 | 3.1 review | same | a request sent with the old key (or holding the old table) rested the channel after a reload had brought a new key: 10 minutes | state belongs to the configuration object, not to the channel's name; `Clear` deleted (a first fix with an epoch counter did not cover requests that reserve after the reload) | `TestBUG24AnOldTableSaysNothingAboutTheNewKey` |
+| BUG-25 | 3.1 review | same | a 402 or 429 that arrived after our keep-alive had begun was classified *cut*: nothing rested, the named reset time was lost | `Started` forbids a retry; the meaning comes from what the provider said | `TestClassify` (three cases) |
+| BUG-26 | 3.1 review | same, then e2e: 503 while the probe streamed | after a rest everybody waited for the *end* of the probe's answer (minutes) | the first content ends the rest (`Lease.Answered`) | `TestE2EBUG26…`, `TestBUG26AnAnsweringProbeOpensThePlace` |
+| BUG-27 | experiment `flaky` | 0 of 16,885 requests answered in front of a provider that answers 80%: it was closed for 30 s again and again | overload rests counted overlapping failures as "in a row"; and a count alone fires in proportion to traffic, with failures known before successes | in a row **and** over at least 5 s without a sign of life | `TestBUG27…` (two), `TestE2EBUG27AFlakyProviderIsNotClosed`, experiment `flaky` with a pass mark |
 | BUG-3 | 1.6 plan | design review | the 15 s response-header timeout would kill every non-stream answer longer than 15 s (vLLM sends non-stream headers only when generation ends) | header timer applies to streams only | `TestHeaderTimeoutOnlyForStreams` |
 | BUG-4 | 1.3 | `TestParseChatRejects` | a truncated body (`{"model":`) was reported as "model must be a string" (a type error) instead of invalid JSON | scanner distinguishes "no value" from "wrong type" (`mismatch`) | same test |
 | BUG-5 | 1.3 | fuzzing (`FuzzKeys`) | not a scanner bug: `encoding/json` rewrites invalid UTF-8 in keys to U+FFFD, the scanner keeps bytes; such a key can never equal an ASCII field name | documented; UTF-8 validity left to the upstream | corpus entry in `testdata/fuzz` |
@@ -204,7 +209,18 @@ detector's bookkeeping, not a gateway leak. That the kill was out-of-memory is l
 
 Earlier wrong conclusion, corrected: "Command Code ignores thinking off" was our wrong parameter (step-3.1 brief §1.1).
 
+## BUG-23 to BUG-27: wrong meaning, correct memory
+
+No data race in any of them. The definition of "correct" that they led to, and the audit with it: [walkthroughs/concurrency.md](walkthroughs/concurrency.md) §1. Three lessons about the *tests*:
+fake providers answered instantly, so a probe never lasted (26) and failures were never faster than successes (27); tests ended one request before the next began, so nothing was ever out together (23, 27);
+a chaos test checked what must not be left over, not what must be believed (23, 24).
+
+Also found by the same experiment: the report read a missing target as zero, so "good" was 0% (`TestOneTargetGivenKeepsTheDefaultOfTheOther`).
+Known flake: `TestTwoThousandStreamsNoLeaks` needs its 2,000 streams to overlap and fails its own precondition (peak 1,542) when everything else is compiled at the same time; alone it passes.
+
 ## Do the tests catch what they claim? (mutations, 2026-11-25)
+
+Since 2026-11-25 `scripts/mutate.sh` does this for `capacity` in every release: ten damages, all caught.
 
 | Deliberate damage | Caught by |
 |---|---|

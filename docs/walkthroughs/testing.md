@@ -5,8 +5,8 @@
 | Command | When | What | Takes |
 |---|---|---|---|
 | `make quick` | before every commit (hook) | formatting, vet, static rules | seconds |
-| `make check` | before every push (hook) | everything once: unit tests under the race detector, user races, end to end with the real binaries, nine fuzz targets, Linux build | about 1.5 minutes |
-| `make release` | before a version | check, then races 5× on 1, 4 and 8 CPUs (one process each), long user races, large inputs under the race detector, fuzz 60 s each, corpus, stress plain and race, repeatability, benchmarks, Linux container tests and stress; `LIVE=1` adds the provider | 1 to 2 hours |
+| `make check` | before every push (hook) | everything once: unit tests under the race detector, user races, end to end with the real binaries, nine fuzz targets, Linux build; every interleaving (short), flaky provider, reset and probe with real binaries | about 1.5 minutes |
+| `make release` | before a version | check, then races 5× on 1, 4 and 8 CPUs (one process each), long user races, large inputs under the race detector, fuzz 60 s each, corpus, every interleaving to depth 11, mutations (`scripts/mutate.sh`), fault and load experiments with pass marks (`flaky`, `limit`, `failover`, `overload`, `burst`), stress plain and race, repeatability, benchmarks, Linux container tests and stress; `LIVE=1` adds the provider | 1 to 2 hours |
 | `make live` | by hand | about 25 small paid calls | 1 minute |
 
 `make hooks` installs the hooks. Every step runs even after a failure; a table and the exit code say what failed; logs in `bin/test/`.

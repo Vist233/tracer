@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -58,6 +59,12 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 	t, err := w.Trace()
 	if err != nil {
 		return run, nil, err
+	}
+	for _, u := range []string{mockAdmin, opsURL} { // a stranger's answer would be measured as ours
+		if c, err := net.DialTimeout("tcp", strings.TrimPrefix(u, "http://"), time.Second); err == nil {
+			c.Close()
+			return run, nil, fmt.Errorf("%s is in use: another experiment is running", u)
+		}
 	}
 	args := []string{"-port", "18301", "-admin-port", "18300", "-backends", strconv.Itoa(max(s.Mock.Backends, 1)), "-profile", s.Mock.Profile}
 	if s.Mock.Step != "" {

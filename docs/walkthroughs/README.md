@@ -13,7 +13,8 @@ tested, what went wrong while building it.
 | 4 | [proxy.md](proxy.md) | `proxy`, `cmd/gateway` | hops 9–10: send and relay |
 | 5 | [telemetry.md](telemetry.md) | `telemetry`, `observe` | hop 12 (basic): numbers and the request log |
 | 5b | [placement.md](placement.md) | `provider`, `capacity`, `route`, `dispatch` | which channel, how, and what a failure means (step 3.1) |
-| 6 | [concurrency.md](concurrency.md) | all | every shared spot, the tool chosen and why |
+| 5c | [step-2-and-3.1.md](step-2-and-3.1.md) | `loadgen`, step 3.1 | the detailed walk-through from the real code, with interview questions |
+| 6 | [concurrency.md](concurrency.md) | all | what is correct, every shared spot, the tool chosen and why |
 | 7 | [testing.md](testing.md) | all | how correctness and speed are proven |
 
-Phase 1 approved 2026-11-24. Pending walk-through: step 2 (`tools/loadgen`) and placement.md.
+Phase 1 approved 2026-11-24. Pending walk-through: step 2 (`tools/loadgen`) and step-2-and-3.1.md.

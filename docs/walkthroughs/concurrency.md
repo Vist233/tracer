@@ -1,4 +1,51 @@
-# Walk-through: concurrency, every shared spot and why its tool fits
+# Walk-through: concurrency, what is correct, and every shared spot
+
+## 1. What is correct? (from first principles)
+
+Five defects (BUG-23 to BUG-27) passed the race detector, the chaos tests and code review, because each access was synchronised and only the *meaning* was wrong. So "no data race" is not the definition of correct. This is:
+
+> **Shared state is what we believe about the world. It is correct when it is what one careful observer would believe who saw every observation once, knew when each was known, and knew what each was about.**
+
+From that definition five questions follow, to ask of every shared variable. Each one was broken once:
+
+| # | Question | Principle | Broken |
+|---|---|---|---|
+| 1 | **How many observations is this really?** | requests that were out together saw one event; a second observation is one that was *sent after the first was known* (happens-before) | BUG-23: an empty account met by 50 requests climbed the ladder to 7 days. BUG-27: overlapping failures counted as "in a row" |
+| 2 | **When is it known?** | a fact counts when it is known, not when a resource is given back | BUG-26: a probe's first content proves health; everybody waited for its last |
+| 3 | **What is it about?** | evidence is about the configuration, time and thing it observed; state belongs to that identity, not to a name | BUG-24: the old key's 401 closed the channel of the new key |
+| 4 | **Is one value answering two questions?** | two questions, two values | BUG-25: "bytes were sent" also meant "the provider began"; earlier BUG-2, 16, 21 |
+| 5 | **Does the rule depend on the traffic?** | a threshold on a *count* fires in proportion to load; a threshold on *time without a sign of life* does not. And failures are known sooner than successes, so any race between them is biased | BUG-27, second half: three in a row is a 0.8% event at 20% failures, which is once a second at 200/s |
+
+And three mechanical rules:
+
+- **Several fields, one invariant → one critical section.** Six correct atomics were one wrong place. One number → atomic.
+- **Take, then at once register the give-back**; give back exactly once (a flag with CAS).
+- **Ask what the operation is atomic *with*.** "Check, then act" is the same bug in Go, in Redis and in SQL; in step 4 it is `UPDATE … WHERE balance - held >= $1`.
+
+### How it is tested
+
+With one lock per place every concurrent run equals some order of its operations (linearizability), so the *meaning* can be tested by enumerating orders, without threads: `TestEveryInterleaving` runs 1.5 million histories (depth 11 in
+`make release`) of three requests, a reload and the clock against rules written without looking at the code. The race detector then only has to show that the lock is really held. `scripts/mutate.sh` damages the rules one by one; a damage that survives fails the release.
+
+### What the method cannot see
+
+Enumeration checks the rule we wrote, not whether the rule is right. "Three in a row" passed 1.5 million histories and answered **0 of 16,885** requests in front of a provider that answers 80%. Only an experiment with
+realistic rates and delays showed it, and it also showed that my first fix was not enough. So: **a rule about the world needs an experiment, an implementation of a rule needs enumeration.** Both are now in the release process.
+
+### Audit of every other shared spot with the five questions (2026-11-25)
+
+| Spot | Result |
+|---|---|
+| open requests, body budget | one number each, CAS, nothing is inferred from them: correct |
+| channel table | immutable snapshot, a request keeps its own: correct |
+| keep-alive and phase timers | one writer after `stop()`; a phase label may be the neighbour's at the same nanosecond (accepted, bugs.md) |
+| metrics, request log | sums; losing a line is counted, never silent |
+| key `probing` when the probe's client leaves | given back, the next one probes: correct, tested |
+| provider cuts answers without a word | never rests (question 1 is open: whose fault is a cut?); known, not changed |
+| provider that hangs | three failures that know of each other need three timeouts (45 s); known, accepted while there is one channel |
+| two gateway instances | each learns alone; harmless for rests, **not** for balances (step 4 puts those in PostgreSQL) |
+
+## 2. Which tool
 
 Goroutines are scheduled by the Go runtime; channels are one communication tool among several. The
 rule of thumb (Go wiki): channels to pass ownership of data, wake waiters or return async results;
@@ -55,17 +102,15 @@ none of them per stream event.
 | keep-alive timer (row 8) | restarted after each event before content (BUG-17); each instance has its own mutex and is stopped before any other write, so there is still one writer at a time |
 | client write failure | an expired deadline and a closed connection are told apart (BUG-16) |
 
-## Step 3.1, as built
+## Step 3.1, as built (after BUG-23 to BUG-27)
 
 | Spot | Shared between | Tool | Why |
 |---|---|---|---|
 | channel table | all requests, reload | `atomic.Pointer` to an immutable table | one load per request; a request keeps the table it started with |
-| in-flight count | requests of a place | atomic add | no limit to enforce yet, only a count |
-| rest until | failing requests, deciding requests | CAS loop that only goes up | a late answer with an earlier time cannot shorten it |
-| probe | everybody at the reset instant | CAS on a flag, then the rest is read again | the second read closes the gap between "rest is over" and "probe is mine" |
-| success from before the rest | old requests | ignored: only a probe's success ends a rest | an answer that started earlier proves nothing about now |
+| state of a place (in flight, rest, probe, rows of failures) | requests of a place | **one mutex** | the fields change together; 47 ns alone, 290 ns with 8 cores on one place |
+| state of a channel | old and new configuration | an object owned by the configuration | an old request holds the old object |
 | lease end | finalizer, normal path, panic | CAS on a flag | given back exactly once |
-| place map | all requests | read-write lock, written only for a new name | read-mostly |
+| models of a channel | all requests | read-write lock, written only for a new name | read-mostly |
 
 **Two kinds of race, two kinds of test.** A *data race* is two goroutines on one variable without order: the race detector sees it, in every test. A *user race* is correct memory and a wrong result (two probes,
 a budget passed for an instant, a half reload): only invariants under many users see it. A mutation showed the difference: replacing the CAS by check-then-act is clean for the race detector and fails the user-race tests.

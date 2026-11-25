@@ -194,7 +194,7 @@ Why not decode into a map and encode again? It loses number formats (`1.0` → `
 | money | our account is empty | channel | ladder 30 min → 7 days |
 | rate | per second, per minute, concurrency | model | 60–72 s |
 | plan | a 5-hour or weekly window | channel | 15 min |
-| overload | cannot answer now | model (channel when unreachable) | 30–36 s after 3 in a row |
+| overload | cannot answer now | model (channel when unreachable) | 30–36 s, after 3 in a row over at least 5 s without a sign of life |
 | cut | broke without a word after it began | nothing | – |
 
 Order of evidence: the profile's own rules → the status → words in the message. A 429 that says "insufficient balance" is *money*; a 429 that is back in two hours is a *plan*, whatever it is called.
@@ -233,7 +233,7 @@ A request holds two places: the whole channel and one model on it. A 401 rests t
 ### E2. The life of a place
 
 ```
-working ──one clear refusal, or 3 overloads in a row──► resting until T ──► one probe ──first content──► working
+working ──one clear refusal, or only overloads for 5 s──► resting until T ──► one probe ──first content──► working
                                                              ▲                  │
                                                              └──── failure ─────┘
 ```
@@ -261,7 +261,7 @@ Four rules, from asking *what does one observation really tell us?* They are der
 
 | Rule | Broken, it was |
 |---|---|
-| **Out together = one observation.** A failure counts as "another one in a row" only if its request was sent *after* the previous failure was known | BUG-23: 50 requests meet an empty account at the same moment and climb the whole ladder: 7 days instead of 30 minutes. BUG-27: a provider that fails 20% of requests was closed for 30 s again and again: 0 of 16,885 requests answered |
+| **Out together = one observation.** A failure counts as "another one in a row" only if its request was sent *after* the previous failure was known | BUG-23: 50 requests meet an empty account at the same moment and climb the whole ladder: 7 days instead of 30 minutes. BUG-27: overlapping failures were "three in a row" |
 | **Known when known, not when given back.** The first content proves the place works, although the answer takes two more minutes | BUG-26: after every rest, everybody waited for the end of the probe's whole answer |
 | **Evidence is about what it observed.** A 401 of the old key says nothing about the new key | BUG-24: a request from before a reload closed the repaired channel for 10 minutes |
 | **Newer does not mean later to arrive.** A success that was sent before the rest does not end it | prevented by design (`only a probe ends a rest`) |
@@ -275,6 +275,16 @@ func (s *streak) add(order, entered uint64) {
 ```
 
 `order` is when *this* request entered; `last` is how many had entered when the previous failure was counted. `order > last` is exactly "sent after it was known" (a happens-before relation, the idea of Lamport clocks, with one counter).
+
+### E4b. Count or time? (the rule that needed an experiment)
+
+The first rule was "three overloads in a row". Against a provider that fails 20% of its requests the gateway answered **0 of 16,885**; directly, 80% succeed. Fixing the overlap (above) changed nothing: still 0%. Two reasons:
+
+1. *Failures are known sooner than successes*: an error takes 1 ms, a first content 55 ms or 2 s. In the first moments only failures are known.
+2. *A count fires in proportion to traffic*: 0.2³ = 0.8% of triples, which at 200 requests/s is more than once a second.
+
+The question was wrong. Not "how many failed in a row?" but **"how long has nothing worked?"**, which does not depend on the traffic. So: three in a row **and** the first of them known at least 5 s before, with no sign of life between.
+Cost: a dead provider is noticed after 5 s instead of at once. Those requests fail in milliseconds or go to the next channel.
 
 ### E5. Why a mutex and not atomics
 
@@ -330,7 +340,8 @@ Why not a read-write lock? A reader would hold it for the length of a stream (mi
 | every sequence | `TestEveryFailureSequence` | 8³ = 512 sequences of outcomes: at most 3 sends, none after the client received anything, every lease back |
 | **every interleaving** | `TestEveryInterleaving` | 1.5 million orders of three requests, a reload and the clock against rules written without looking at the code: one probe, rests only lengthen, only a probe ends one, never stuck, the number of failures = the longest chain of failures that knew of each other |
 | user races | `TestUsersAtTheResetInstant`, `TestUsersDuringReloadsAndFailures`, `TestChaosLeavesNothing` | real servers, hundreds of users |
-| mutations | nine deliberate damages to `capacity` | all nine caught (bugs.md) |
+| mutations | ten deliberate damages to `capacity`, `scripts/mutate.sh` | all ten caught |
+| experiments with pass marks | `flaky`, `limit`, `failover`, `overload`, `burst` | the rules hold at realistic rates and delays |
 | every byte | `TestLiveStreamsCutAtEveryByte` | recorded provider streams cut everywhere |
 | fuzz | 9 targets | parser, editor, classifier, profiles |
 | real binaries | `make e2e` | limit and reset, provider habits, BUG-26 |
@@ -349,14 +360,14 @@ the race detector covers the claim that the lock is really held.
 | Why retry only before the first byte? | The client already holds part of an answer; a second model run is different text. |
 | What if the provider charged for the failed attempt? | It may have, for input. Attempts are in the log; the second ledger (step 4.3) counts our cost per attempt. Three attempts bound it. |
 | Circuit breaker? | This is one with two differences: the provider's own time beats ours, and "half open" lets exactly one through and opens at its first content. |
-| Why three failures, not a rate? | One dead pooled connection must not close the only channel (BUG-22); a rate needs a window and a threshold, two settings. Three *in a row, each knowing of the last*, means nothing has worked in between. |
+| Why three failures, not a rate? | One dead pooled connection must not close the only channel (BUG-22); a count fires in proportion to traffic (BUG-27). So both: three that knew of each other, over 5 s without a sign of life. No settings. |
 | A 20% failing provider then never rests? | Right: at 80% it is better than nothing, and the next channel takes the failed ones. Measured in the `flaky` experiment. |
 | Where could this be wrong? | A provider that hangs: three in a row need three header timeouts, 45 s, during which each request waits 15 s before the next channel. Known, accepted while there is one channel. |
 | Two gateway instances? | Each learns alone: one probe per instance, rests not shared. Harmless (a few extra refused requests). Balances are different and need a shared store (step 4). |
 | Mutex contention? | 47 ns alone, 290 ns with eight cores on one channel; 2,000 requests/s use 0.2% of a core. |
 | Why no Redis here? | It would add a round trip to learn what one process already knows. |
 | Data race or race condition? | A data race is about memory (the detector sees it). BUG-23, 24, 26, 27 had no data race at all: each access was synchronised, and the *meaning* was wrong. |
-| How did you find them? | Reading the code with one question, "what does this observation prove, and when was it known?", then a failing test for each. BUG-27's size came from an experiment. |
+| How did you find them? | Reading the code with one question, "what does this observation prove, and when was it known?", then a failing test for each. BUG-27 came from an experiment, and so did the proof that my first fix was not enough. |
 | What is missing? | Windows of our own, shared state between instances, resting state in `/metrics`, client keys. |
 
 ---

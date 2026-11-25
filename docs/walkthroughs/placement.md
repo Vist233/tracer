@@ -16,7 +16,7 @@ Everything is written to the request log: the places, why not, each attempt with
 ## Rests, in one picture
 
 ```
-working ──3 overloads in a row, or one clear refusal──► resting until T ──T reached──► one probe
+working ──overloads for 5 s without a sign of life, or one clear refusal──► resting until T ──T reached──► one probe
    ▲                                                         ▲                          │     │
    └───────────────────────── success ───────────────────────┼──────────────────────────┘     │
                                                              └────────── failure ─────────────┘

@@ -168,7 +168,7 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 |---|---|
 | `internal/provider/classify.go` | failure → verdict (kind, scope, time); default rests |
 | `internal/provider/profile.go`, `profiles/*.json` | profiles: rules, checks, translation |
-| `internal/capacity/capacity.go` | leases, rests, probes, strikes |
+| `internal/capacity/capacity.go` | leases, rests, probes, rows of failures, per configured channel |
 | `internal/route/route.go` | rows, policy seam, plain order |
 | `internal/dispatch/dispatch.go` | table, attempts, reload, decision record |
 

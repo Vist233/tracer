@@ -198,9 +198,10 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 ### M5b `capacity`: who can take a request now (built, step 3.1)
 
 - **Hides**: in-flight counts, rests, half-open probes, strikes.
-- **Interface**: `Ready`, `Reserve → Lease`, `lease.Success / Fail / Cancel`, `Clear`.
+- **Interface**: one `Channel` per configured channel: `Ready`, `Reserve → Lease`; `lease.Answered / Success / Fail / Cancel`.
+- **Inside**: one mutex per place; a failure counts as another one only if it was sent after the last was known (`streak`); state belongs to a configuration (BUG-24).
 - **Invariants**: a lease is given back exactly once; failures only lengthen a rest; exactly one probe when it is over. A leaf: imports nothing internal.
-- **Tests**: 1,000 requests at the reset instant give one probe (50 rounds), chaos of 64 users, both orders of two failures. **Cost**: 176 ns per request.
+- **Tests**: every interleaving of three requests, a reload and the clock (1.5 million histories), 1,000 requests at the reset instant, chaos of 64 users, ten mutations. **Cost**: 47 ns alone, 290 ns with 8 cores on one place.
 
 ### M5c `route`: the order (built, step 3.1; the algorithm is 3.2)
 
@@ -210,7 +211,7 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 
 - **Responsibility**: table → policy → reserve → translate → send → classify → give back → maybe the next place. The only package that knows all four.
 - **Invariants**: at most 3 sends, none after the client received anything; one table per request; the body is never copied; every lease comes back.
-- **State**: `atomic.Pointer` to an immutable table; `capacity` outlives reloads.
+- **State**: `atomic.Pointer` to an immutable table; an unchanged channel keeps its `capacity.Channel` across reloads, a changed one gets a new one.
 - **Failure**: no place → 503 with `Retry-After`; unknown model → 404; our credentials or limits at a provider are never shown to the client.
 - **Tests**: all 512 failure sequences, reload under load with real servers, panics, bad policies. **Cost**: 0.9 µs per request including translation (two places).
 

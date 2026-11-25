@@ -12,6 +12,7 @@ and how to prove it. Baselines live in `bench/` (`make bench NAME=...`).
 | OPT-3 | `observe.Done` (once per request) | concurrency review, 2026-11-24 | `CounterVec.With` joins label values into a key: one small allocation per request (not per event) | keep the `*Counter` handles for the fixed label sets (status class × error code) in an array | allocs per request in a pipeline benchmark; E1 throughput | waiting: E1 |
 | OPT-4 | `dispatch.Run` (once per request) | step 3.1f benchmark | 0.9 µs, 21 allocations, 1.6 KB per request; half of it the editor and rows | fixed arrays for rows and edits | `BenchmarkRun8K` allocations, E1 | waiting |
 | OPT-5 | time to first content at low rates | E1 on Colab | +0.4 to +0.7 ms p50 against 0.15 ms of own time: the rest is the extra network hop and thread wake-ups (assumed) | first measure where it goes (trace, perf); then decide | E1 stage by stage | waiting: rerun numbers |
+| OPT-6 | rest after overload with one channel | experiment `failover` | after a provider heals, the only channel may rest up to 36 s more | a probe earlier (5 s, doubling to 30 s) when no other place is feasible | experiment `failover`: last refused second after healing; upstream requests during the outage | waiting |
 
 ### OPT-1 in detail (owner's note, 2026-11-24)
 

@@ -187,7 +187,7 @@ databases only where needed, batched), then byte work (each byte touched once).
 
 - One question for every kind of capacity, "can you take it, and if not, when?", covers GPUs, rate limits, 5-hour plans and budgets.
 - The provider's refusal beats our count; every refusal becomes a time; exactly one probe at that time.
-- No limit is set unless a contract has one; spending is counted from day one; public use is limited by balance and per-user, per-model limits.
+- No limit is set unless a contract has one; spending will be counted from step 4.3 (the field exists, nothing fills it yet); public use is limited by balance and per-user, per-model limits.
 
 ### 2.11 Cut the input everywhere (BUG-20)
 
@@ -257,3 +257,12 @@ Definition from first principles → literature → cheapest test that can kill 
 - **User races** next to data races: 1,000 requests at the reset instant give one probe; users, reloads and failing providers at once leave nothing behind. A mutation proved the point: check-then-act instead of CAS is
   clean for the race detector and fails the user-race test.
 - The process found its own author's mistakes: an empty 200 after a rate limit (BUG-21, before commit) and one dead connection closing a channel (BUG-22, in the first release run).
+
+### 3.7 What is correct? (BUG-23 to BUG-27)
+
+- **Story**: before the owner's walk-through I read my own code with one question, "what does this observation prove, and when was it known?" Four defects in an afternoon, none of them a data race. A fifth showed up as a number: a provider that
+  fails 20% of requests, behind the gateway, answered **0%**.
+- **Definition**: shared state is a belief; it is correct when it is what one careful observer would believe. Five questions follow (how many observations, known when, about what, one value for two questions, does the rule depend on traffic).
+- **Method**: one lock per place makes every concurrent run some order; so enumerate the orders (1.5 million histories), damage the rules on purpose (ten, all caught), and test the *rule* with an experiment, because enumeration
+  only checks that the code does what the rule says. My first fix of the fifth passed every test and still answered 0%.
+- **Payoff**: less code, faster (180 → 47 ns), and a definition that carries over to balances, where "check, then act" is the same bug in SQL.

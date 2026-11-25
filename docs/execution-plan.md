@@ -67,7 +67,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Numbers (first look)**: added TTFT p50/p99 vs direct (`instant` profile); memory per stream.
 - **Exit**: phase 1 done; walk-through of server, protocol, proxy.
 
-### Step 2 · Load generator and experiment runner (phase 2) ← next (phase-1 walk-through done 2026-11-24)
+### Step 2 · Load generator and experiment runner (phase 2)
 - **Owner decides**: the standard workloads (short chat, long input, mixed, agent sessions) and
   their length distributions; open-loop arrival rates.
 - **Status 2026-11-25**: built (D-45); first cloud numbers in scorecard.md §1.1; rerun on current code pending.
@@ -79,7 +79,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Experiments**: **E1** (added latency, stage by stage) and **E2** (streams per instance, memory per
   stream) properly measured. First entries in `scorecard.md`.
 
-### Step 3.1 · Channels and control (phase 3) — built 2026-11-25 (brief §8), walk-through pending
+### Step 3.1 · Channels and control (phase 3) — built 2026-11-25 (brief §8), walk-through: walkthroughs/step-2-and-3.1.md
 - **Brief**: phases/step-3.1-channels.md; built as 3.1a–3.1h (its §6).
 - **Decided**: Command Code only, no budget setting, no capacity numbers (D-51).
 - **Build**: profiles, translation as pieces, verdicts, reserve/settle with windows, policy seam and decision record (allocation.md §10); `control` (scrape, Prometheus parser)
@@ -87,7 +87,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Tests**: golden request bodies per provider (thinking flags too); parser on real vLLM metric text;
   staleness; key cooldown with a fake clock.
 
-### Step 3.2 · Router and simulator (phase 3) ← next, after the 3.1 walk-through
+### Step 3.2 · Router and simulator (phase 3): **deferred (D-53)**
 - **Core design**: allocation.md (one table, policy seam); the seams are built in 3.1, the algorithm here.
 - **Build**: `control` (scrape vLLM), GPUs as rows of the table, admission queue, `cmd/sim` (router policies + the mock's engine in virtual time).
 - **Tests**: policies as pure-function tables; ledger returns to zero after every e2e; queue cancel;
@@ -97,11 +97,13 @@ baseline; every optimization is the owner's decision with numbers before and aft
 - **Owner decides**: whether anything beats greedy by enough to keep.
 - **Exit**: four-policy chart (sim + mock).
 
-### Step 3.3 · Prefix-cache affinity (phase 3b)
+### Step 3.3 · Prefix-cache affinity (phase 3b): **deferred (D-53)**
 - Cache belief per session and place; T5 on the real GPU sets the cached-prefill weight (allocation.md §4).
 - **Build**: cache belief (which place holds how much of a session); mock with prefix caching on (`4090-35b` profile).
 - **Experiment**: **E4** on agent-session workloads: hit rate, TTFT, load imbalance;
   load only vs uncached tokens vs forced affinity. Nothing to tune.
+
+### Step 4 · ← next. Plan: [phases/step-4-accounts.md](phases/step-4-accounts.md), which replaces the sketches below where they differ
 
 ### Step 4.1 · Store, keys, auth (phase 4)
 - **Owner decides**: schema, key format, default limits for new keys (controls.md §10).
@@ -221,3 +223,24 @@ baseline; every optimization is the owner's decision with numbers before and aft
   `scorecard.md` (measured values), `decisions.md`, `memo/projects-map.md`.
 - **Learning**: each step's brief lists the two or three ideas it needs (learning.md); the owner's
   two-minute explanation closes the step.
+
+## 7. Gaps found in the audit of 2026-11-25 (documents against code)
+
+| Gap | Where it belongs |
+|---|---|
+| no client keys: whoever reaches the address can spend. Since today a channel with a key refuses to start on a non-loopback address | 4.1 |
+| the body is read before anybody is authenticated | 4.1 (P4-3) |
+| thinking is not off by default for APIs, although D-24 says so | P4-8, one profile rule |
+| no output cap when the client sets none | 4.3 (P4-7) |
+| `capacity` has a spent counter that nothing fills; highlights claimed otherwise (corrected) | 4.3, or delete it |
+| a resting channel is visible in the request log only, not in `/metrics` | small; with 4.5 alerts |
+| no check that a prompt fits a model's context; the provider's 400 is passed on | later; cheap once prices per model exist |
+| answers cut without a word never rest a channel | owner's question, concurrency.md §1 |
+| attempts that fail are not priced | 4.3, second ledger |
+| with one channel, a rest can outlive a short outage by up to 36 s | measured in `failover`; OPT-6 |
+| `config` constants and `Estimate` for reservations exist and are unused until 4.3 | 4.3 |
+| no dependency or vulnerability scan (`govulncheck`, `staticcheck` not downloaded) | waiting for a yes |
+| no CI server; the hooks and `make release` are the process | after the repository is pushed |
+| origin TLS (L11), backups, service file | 4.5 |
+
+Order after step 4: journal (8, D-8) → fairness and abuse (7) → comparison with new-api (10) → open run (12). Admin REST API (6) when something other than the owner's shell needs it.
