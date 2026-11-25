@@ -1,0 +1,60 @@
+package route
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+func TestOrdered(t *testing.T) {
+	rows := []Row{{Feasible: false}, {Feasible: true}, {Feasible: false}, {Feasible: true}}
+	if got := Ordered(rows); !reflect.DeepEqual(got, []int{1, 3}) {
+		t.Fatal(got)
+	}
+}
+
+// Whatever a policy returns, only feasible rows come out, each once.
+func TestApplyKeepsThePromises(t *testing.T) {
+	rows := []Row{{Feasible: true}, {Feasible: false}, {Feasible: true}}
+	for name, c := range map[string]struct {
+		p    Policy
+		want []int
+		ok   bool
+	}{
+		"ordered":    {Ordered, []int{0, 2}, true},
+		"reversed":   {func([]Row) []int { return []int{2, 1, 0} }, []int{2, 0}, true},
+		"duplicates": {func([]Row) []int { return []int{2, 2, 0, 2} }, []int{2, 0}, true},
+		"nothing":    {func([]Row) []int { return nil }, nil, true},
+		"infeasible": {func([]Row) []int { return []int{1} }, nil, true},
+		"outside":    {func([]Row) []int { return []int{7} }, []int{0, 2}, false},
+		"negative":   {func([]Row) []int { return []int{-1} }, []int{0, 2}, false},
+		"panic":      {func([]Row) []int { panic("x") }, []int{0, 2}, false},
+		"nil policy": {nil, []int{0, 2}, false},
+	} {
+		got, ok := Apply(c.p, rows)
+		if ok != c.ok || len(got) != len(c.want) || len(got) > 0 && !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v %v", name, got, ok)
+		}
+	}
+}
+
+func TestEarliest(t *testing.T) {
+	a, b := time.Unix(10, 0), time.Unix(20, 0)
+	if got := Earliest([]Row{{Until: b}, {}, {Until: a}}); !got.Equal(a) {
+		t.Fatal(got)
+	}
+	if !Earliest(nil).IsZero() {
+		t.Fatal("empty")
+	}
+}
+
+func BenchmarkDecide10(b *testing.B) {
+	rows := make([]Row, 10)
+	for i := range rows {
+		rows[i].Feasible = i%2 == 0
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		Apply(Ordered, rows)
+	}
+}
