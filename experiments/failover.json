@@ -70,5 +70,11 @@
         }
       }
     }
-  ]
+  ],
+  "expect": {
+    "two": {
+      "min_ok": 0.99,
+      "max_upstream": 1.1
+    }
+  }
 }

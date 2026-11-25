@@ -19,7 +19,7 @@ step() { # name command...
   if [ $r = FAIL ]; then grep -E -m 3 -- '--- FAIL|DATA RACE|panic:|FAIL|rror' "$out/$name.log" | sed 's/^/    /'; fi
 }
 note() { # one fact from the log, where there is one
-  grep -hE -o 'DATA RACE|complete [0-9]+, refused [0-9]+, reported cuts [0-9]+|ok [0-9]+, refused [0-9]+, left [0-9]+|race reports: [0-9]+|heap \+[0-9.]+ KB per stream' "$out/$1.log" 2>/dev/null | sort -u | tr '\n' ';' | cut -c1-100
+  grep -hE -o 'DATA RACE|complete [0-9]+, refused [0-9]+, reported cuts [0-9]+|ok [0-9]+, refused [0-9]+, left [0-9]+|race reports: [0-9]+|heap \+[0-9.]+ KB per stream|[0-9]+ histories|flaky provider: ok [0-9]+ of [0-9]+|NOT APPLIED.*|SURVIVED.*' "$out/$1.log" 2>/dev/null | sort -u | tr '\n' ';' | cut -c1-100
 }
 # The user-race tests, by name, so a new one named TestUsers... or ...Race... joins by itself.
 users='Users|Race|Chaos|Stress|Probe|Reload|Concurrent|Leak|Shutdown'
@@ -46,12 +46,15 @@ else
   for cpu in 1 4 8; do for rep in 1 2 3 4 5; do
     step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/gateway"
   done; done
+  step interleavings "LLMGW_DEPTH=11 go test -count=1 -v -timeout 30m -run EveryInterleaving ./internal/capacity"
+  step mutations   'scripts/mutate.sh'
   step users-long  "go test -race -count=5 -v -timeout 30m -run 'Users|Chaos|Probe|Reload' ./internal/dispatch ./internal/capacity"
   step large-race  "go test -race -count=3 -v -timeout 30m -run 'LargeInputs' ./cmd/gateway"
   fuzz 60
   step corpus      'make corpus'
   step stress      'scripts/stress.sh plain && scripts/stress.sh race'
   step repeatable  'make load SPEC=repeatability'
+  for e in flaky limit failover overload burst; do step "experiment-$e" "make load SPEC=$e"; done
   step bench       'scripts/bench.sh release'
   if docker info >/dev/null 2>&1; then
     step docker-tests  'scripts/docker.sh test'

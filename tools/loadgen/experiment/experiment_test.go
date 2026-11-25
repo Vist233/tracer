@@ -125,3 +125,18 @@ func TestParseMetrics(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+func TestExpectations(t *testing.T) {
+	s := Spec{Expect: map[string]Expect{"v": {MinOK: 0.9, MaxUpstream: 1.5}}}
+	run := func(ok, all int, sent uint64, valid bool) []Run {
+		return []Run{{Variant: "v", Sent: []uint64{sent}, Summary: report.Summary{Counted: all, Valid: valid, Classes: map[string]int{load.OK: ok}}}, {Variant: "other"}}
+	}
+	if err := s.check(run(95, 100, 120, true)); err != nil {
+		t.Error(err)
+	}
+	for i, r := range [][]Run{run(80, 100, 100, true), run(95, 100, 200, true), run(95, 100, 100, false), nil} {
+		if s.check(r) == nil {
+			t.Errorf("case %d passed", i)
+		}
+	}
+}

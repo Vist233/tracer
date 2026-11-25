@@ -36,5 +36,13 @@
     {
       "name": "nocap"
     }
-  ]
+  ],
+  "expect": {
+    "cap500": {
+      "min_ok": 0.5
+    },
+    "nocap": {
+      "min_ok": 0.99
+    }
+  }
 }

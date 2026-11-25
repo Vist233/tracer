@@ -2,6 +2,8 @@ package capacity
 
 import (
 	"math/rand/v2"
+	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -457,6 +459,9 @@ func TestEveryInterleaving(t *testing.T) {
 	if testing.Short() {
 		depth = 7
 	}
+	if d, err := strconv.Atoi(os.Getenv("LLMGW_DEPTH")); err == nil { // the release process goes deeper
+		depth = d
+	}
 	var walk func(h []int)
 	walk = func(h []int) {
 		histories++
@@ -470,4 +475,25 @@ func TestEveryInterleaving(t *testing.T) {
 	}
 	walk(nil)
 	t.Logf("%d histories", histories)
+}
+
+// BUG-27, second half: how many in a row depends on the traffic, how long nothing has worked does not.
+func TestBUG27ManyInARowInAMomentIsAMoment(t *testing.T) {
+	b := &Channel{}
+	fail := func(at time.Duration) bool {
+		now := t0.Add(at)
+		return take(t, b, now).Fail(Rest{Channel: true, Until: now.Add(time.Minute), After: 3, Over: 5 * time.Second, At: now})
+	}
+	for i := range 1000 {
+		if fail(time.Duration(i) * 4 * time.Millisecond) {
+			t.Fatalf("rested after %d ms", 4*i)
+		}
+	}
+	take(t, b, t0).Success(0) // a sign of life starts over
+	if fail(4*time.Second) || fail(6*time.Second) || fail(8900*time.Millisecond) {
+		t.Fatal("rested although it worked less than five seconds ago")
+	}
+	if !fail(9 * time.Second) {
+		t.Fatal("five seconds of nothing but failures")
+	}
 }

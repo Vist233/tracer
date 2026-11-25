@@ -35,9 +35,13 @@ import (
 
 const maxAttempts = 3
 
-// overloadStrikes is how many overload failures in a row, with no time named, rest a place: one can be a dead
-// pooled connection or a moment (BUG-22).
-const overloadStrikes = 3
+// Overload failures with no time named rest a place after overloadStrikes in a row over at least overloadOver
+// without a sign of life: one can be a dead pooled connection (BUG-22), many can be one moment or a provider
+// that fails now and then (BUG-27).
+const (
+	overloadStrikes = 3
+	overloadOver    = 5 * time.Second
+)
 
 // Spec describes one channel of a configuration.
 type Spec struct {
@@ -244,11 +248,11 @@ func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.R
 	case v.Kind.Retryable():
 		channelWide := v.Scope == provider.ScopeChannel
 		until = v.RestUntil(now, lease.Fails(channelWide), s.rnd())
-		after := 1
+		rest := capacity.Rest{Channel: channelWide, Until: until, At: now}
 		if v.Kind == provider.Overload && v.RetryAt.IsZero() {
-			after = overloadStrikes
+			rest.After, rest.Over = overloadStrikes, overloadOver
 		}
-		if !lease.Fail(capacity.Rest{Channel: channelWide, Until: until, After: after}) {
+		if !lease.Fail(rest) {
 			until = time.Time{}
 		}
 	default:

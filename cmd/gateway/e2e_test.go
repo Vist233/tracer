@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -340,6 +341,38 @@ func TestE2EBUG26OthersNeedNotWaitForTheProbesEnd(t *testing.T) {
 			t.Fatalf("while the probe is still answering: %d", a.status)
 		}
 	}
+}
+
+// TestE2EBUG27: a provider that fails one request in five is still a provider. Many users at once: their
+// failures overlap, and overlapping failures are not "in a row".
+func TestE2EBUG27AFlakyProviderIsNotClosed(t *testing.T) {
+	e2eSkip(t)
+	defer mockFaults(t, `{}`)
+	mockFaults(t, `{"error_rate":0.2,"error_status":503}`)
+	var ok, all atomic.Int64
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			for range 15 {
+				all.Add(1)
+				resp, err := http.Post("http://"+e2ePublic+"/v1/chat/completions", "application/json", strings.NewReader(chatBody(true, 2)))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				b, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if resp.StatusCode == 200 && strings.Contains(string(b), "[DONE]") {
+					ok.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if 100*ok.Load() < 65*all.Load() {
+		t.Fatalf("%d of %d answered; the provider answers 80%%", ok.Load(), all.Load())
+	}
+	t.Logf("flaky provider: ok %d of %d", ok.Load(), all.Load())
 }
 
 // mockRequests returns the mock's request counter as text, so any change shows.

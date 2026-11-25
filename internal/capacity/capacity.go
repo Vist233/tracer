@@ -45,11 +45,15 @@ type place struct {
 // streak counts failures in a row. A failure counts only if its request was sent after the previous counted one
 // was known: requests that were out together are one observation, however many there are (BUG-23, BUG-27).
 type streak struct {
-	n    int
-	last uint64 // requests entered when the last one was counted
+	n     int
+	last  uint64    // requests entered when the last one was counted
+	first time.Time // when the first one was known
 }
 
-func (s *streak) add(order, entered uint64) {
+func (s *streak) add(order, entered uint64, at time.Time) {
+	if s.n == 0 {
+		s.first = at
+	}
 	if s.n == 0 || order > s.last {
 		s.n, s.last = s.n+1, entered
 	}
@@ -164,9 +168,14 @@ func (h *hold) leave() {
 type Rest struct {
 	Channel bool // the whole channel, else only the model
 	Until   time.Time
-	// After is how many failures in a row it takes (0 or 1: the first). One dead pooled connection must not
-	// close a channel (BUG-22). A failed probe rests at once.
+	// After and Over ask for more than one failure: After of them in a row, the first known at least Over before
+	// this one (At), and no sign of life in between. A number alone is not enough: failures are known at
+	// once and successes later, and at 200 requests a second, three in a row happen every second to a provider
+	// that answers 80% (BUG-27). How long nothing has worked does not depend on the traffic. A failed probe
+	// rests at once.
 	After int
+	Over  time.Duration
+	At    time.Time
 }
 
 // Fails is the number of rests in a row before this request was sent. Requests that were out together see the
@@ -240,13 +249,13 @@ func (h *hold) end(ok bool, r Rest, microUSD int64) (rested bool) {
 		h.healthyLocked()
 	}
 	if !r.Until.IsZero() {
-		p.strikes.add(h.order, p.entered)
-		if p.strikes.n >= r.After || h.probe {
+		p.strikes.add(h.order, p.entered, r.At)
+		if h.probe || p.strikes.n >= r.After && r.At.Sub(p.strikes.first) >= r.Over {
 			rested = true
 			if r.Until.After(p.rest) { // a rest is only ever lengthened
 				p.rest = r.Until
 			}
-			p.fails.add(h.order, p.entered)
+			p.fails.add(h.order, p.entered, r.At)
 		}
 	}
 	if h.probe {

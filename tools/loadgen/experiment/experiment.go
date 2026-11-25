@@ -22,19 +22,21 @@ import (
 
 // Spec describes one experiment.
 type Spec struct {
-	Name      string        `json:"name"`
-	Mock      Mock          `json:"mock"`
-	Workload  workload.Spec `json:"workload"`
-	Rates     []float64     `json:"rates"`
-	Repeats   int           `json:"repeats"`
-	WarmupS   float64       `json:"warmup_s"`
-	TTFTms    float64       `json:"target_ttft_ms"` // 0: default targets
-	TPOTms    float64       `json:"target_tpot_ms"`
-	MaxLagMS  float64       `json:"max_lag_ms"`
-	Variants  []Variant     `json:"variants"`
-	Capacity  *Capacity     `json:"capacity,omitempty"` // search instead of fixed rates
-	KeepRaw   bool          `json:"keep_raw,omitempty"`
-	CooldownS float64       `json:"cooldown_s,omitempty"` // pause between runs (default 1)
+	Name     string        `json:"name"`
+	Mock     Mock          `json:"mock"`
+	Workload workload.Spec `json:"workload"`
+	Rates    []float64     `json:"rates"`
+	Repeats  int           `json:"repeats"`
+	WarmupS  float64       `json:"warmup_s"`
+	TTFTms   float64       `json:"target_ttft_ms"` // 0: default targets
+	TPOTms   float64       `json:"target_tpot_ms"`
+	MaxLagMS float64       `json:"max_lag_ms"`
+	Variants []Variant     `json:"variants"`
+	Capacity *Capacity     `json:"capacity,omitempty"` // search instead of fixed rates
+	KeepRaw  bool          `json:"keep_raw,omitempty"`
+	// Expect makes the experiment a test: per variant, over all its runs.
+	Expect    map[string]Expect `json:"expect,omitempty"`
+	CooldownS float64           `json:"cooldown_s,omitempty"` // pause between runs (default 1)
 }
 
 // Mock is the simulated backend.
@@ -57,6 +59,39 @@ type Variant struct {
 	Name   string         `json:"name"`
 	Direct bool           `json:"direct,omitempty"`
 	Config map[string]any `json:"config,omitempty"`
+}
+
+// Expect is what must hold for a variant.
+type Expect struct {
+	MinOK       float64 `json:"min_ok"`                 // share of counted requests that complete
+	MaxUpstream float64 `json:"max_upstream,omitempty"` // requests sent upstream per counted request, all backends (0: any)
+}
+
+// check reports every expectation that does not hold.
+func (s Spec) check(runs []Run) error {
+	var errs []error
+	for name, e := range s.Expect {
+		ok, all, sent := 0, 0, uint64(0)
+		for _, r := range runs {
+			if r.Variant != name {
+				continue
+			}
+			if !r.Summary.Valid {
+				errs = append(errs, fmt.Errorf("%s at %g/s: invalid run: %s", name, r.Rate, r.Summary.Why))
+			}
+			ok, all = ok+r.Summary.Classes[load.OK], all+r.Summary.Counted
+			for _, n := range r.Sent {
+				sent += n
+			}
+		}
+		if got := float64(ok) / float64(max(all, 1)); got < e.MinOK {
+			errs = append(errs, fmt.Errorf("%s: %.1f%% ok, want %.1f%%", name, 100*got, 100*e.MinOK))
+		}
+		if got := float64(sent) / float64(max(all, 1)); e.MaxUpstream > 0 && got > e.MaxUpstream {
+			errs = append(errs, fmt.Errorf("%s: %.3f upstream requests per request, want at most %g", name, got, e.MaxUpstream))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Capacity searches the highest rate at which at least Good of the requests meet the targets.
@@ -87,6 +122,11 @@ func (s Spec) Validate() error {
 		names[v.Name] = true
 		if v.Direct && v.Config != nil {
 			return fmt.Errorf("variant %q: direct has no gateway config", v.Name)
+		}
+	}
+	for name := range s.Expect {
+		if !names[name] {
+			return fmt.Errorf("expect names an unknown variant %q", name)
 		}
 	}
 	switch {
@@ -161,7 +201,10 @@ func Do(ctx context.Context, s Spec, dir, commit string, exec Exec, progress fun
 	if err != nil {
 		return runs, err
 	}
-	return runs, os.WriteFile(filepath.Join(dir, "table.md"), []byte(Table(s, runs)+extra), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "table.md"), []byte(Table(s, runs)+extra), 0o644); err != nil {
+		return runs, err
+	}
+	return runs, s.check(runs)
 }
 
 // sweep runs every rate, repeat and variant; the variant order rotates, so slow drift of the

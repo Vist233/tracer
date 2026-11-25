@@ -28,5 +28,10 @@
     {
       "name": "gateway"
     }
-  ]
+  ],
+  "expect": {
+    "gateway": {
+      "min_ok": 1
+    }
+  }
 }
