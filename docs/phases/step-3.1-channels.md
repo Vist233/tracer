@@ -195,7 +195,7 @@ them, so a burst spreads instead of piling on one place.
 
 **What it does not know** (so it is honest): output length before it is produced (only an estimate enters `money`, never `ttft`); what another client
 of the same account is using; whether a provider's cache still holds the prefix. Each prediction is compared with the outcome and the error is a metric; if the error is large, the simple
-ordered rule is the fallback mode. Not in the first version: a shadow price for GPU time (which requests are cheapest to push out when full); it needs the E6 data first.
+ordered rule is the fallback mode. Not in the first version: the price of a GPU second (λ, §3.4.2); E6 decides.
 
 ### 3.4.1 The data behind the decision
 
@@ -217,6 +217,59 @@ The body is never touched by the decision. Target: under 2 µs and no allocation
 
 A failed attempt removes that place and runs the same function again: at most 3 sends, all before the first byte, inside the retry budget. One
 state machine, no special path for GPU or API.
+
+### 3.4.2 One gigabyte per second: where the scarcity is, and how fine to split
+
+If the gateway carried 1 GB/s (bytes; divide by 8 for a gigabit link), at DeepSeek flash off-peak prices† (peak is double), 3.8 bytes per input token, and 310 bytes per
+streamed token (measured‡ on one DeepSeek stream):
+
+| 1 GB/s of | is | would cost at the API | our three 4090s could take |
+|---|---|---|---|
+| prompts, nothing cached | 263M tokens/s (33K requests/s of 8K tokens) | $39.5/s = **$142K per hour** | about 32K tokens/s = 121 KB/s: **1/8,250** of it |
+| prompts, all cached | the same | $0.79/s = $2.8K per hour (50 times less) | only the uncached part costs prefill |
+| streamed answers | 3.2M tokens/s | $1.94/s = $7.0K per hour | about 5.3K tokens/s = 1.7 MB/s |
+
+(4090 figures are the A100 measurements scaled, not measured.) So bytes are almost free, and compute and money are thousands of times scarcer. The gateway's own job at 1 GB/s:
+parsing needs about 0.7 of a core (22 µs per 8K request); holding bodies for 1 s would need 1 GB, four times the current budget, which is why bodies are released at the first byte. Event
+relaying is bounded by writes, to be read from E2. **Splitting exists to save money and prefill, not bandwidth.**
+
+**What a GPU second is worth.** It replaces API spending, but how much depends on what it is spent on (same prices):
+
+| One 4090 second spent on | replaces | worth |
+|---|---|---|
+| input nobody has cached | 10.6K tokens | $0.0016 |
+| output | 1.8K tokens (full batch) | $0.0011 |
+| input the API already has cached | 10.6K tokens | $0.00003 |
+
+About 50 times between the best and the worst use. So "GPU first until full" wastes GPU seconds on sessions that are nearly free at the API. The rule:
+
+```
+value(request) = money it would cost at the cheapest feasible API ÷ GPU seconds it needs here   ($ per GPU second)
+money(GPU)     = λ × GPU seconds it needs here          (replaces the 0 in §3.4)
+λ              = 0 when GPUs are idle; rises as predicted wait nears the promise; falls again   (one number per pool, updated every 250 ms)
+```
+
+A request goes to the GPU when its value beats λ. Cold prompts and sessions warm on our GPU win; sessions warm at an API stay there; at peak price GPU seconds are worth double, so less spills.
+With λ = 0 this is exactly the rule of §3.4, which is therefore the first implementation; λ is a knob compared in E6. Prices must be those of the same model, so
+for `qwen3.6` they come from the DashScope price table, not from this example.
+
+**How fine to split: each thing at the size where splitting it still changes something**
+
+| Grain | Used for | Why not finer |
+|---|---|---|
+| provider account | concurrency and balance limits | the provider counts there |
+| key on a channel | rests after 401/429, quota windows | the refusal names a key or an account |
+| model on a channel | price, parameters, per-model limits and rests | behaviour differs per model |
+| client key | fairness, budget, grants | abuse and money are per client |
+| session | staying where the prefix is cached | moving half a conversation loses the cache |
+| **request** | **the placement decision** | one answer is generated in one place |
+| prefix block | how many input tokens are still to compute (2,096 tokens on our vLLM, unknown at APIs) | caches work in blocks |
+| token | reservation, settlement, GPU load | the unit of cost and compute |
+| micro-dollar | budgets, ledger | integers; a cached token costs $0.000000003, so money is summed per request before rounding |
+| event / byte | forwarding only | no decision depends on it |
+| **not split**: one request over two places | – | needs generation state to move between engines; vLLM's job if ever |
+
+In time: λ and rates every 250 ms, TTFT averages per finished request, windows at their reset, prices and order by hand.
 
 ### 3.5 A new provider that spells things differently: configuration, not code (proposal)
 
@@ -267,6 +320,7 @@ The `probe` is what we did by hand in §1.1: for the next unknown coding plan it
 |---|---|---|
 | choice | pure function: table; property test over random worlds against a brute-force model | never an infeasible place; raising one place's load or price never makes it chosen more; tiers respected; no flapping inside the 20% band |
 | prediction | replay with the simulator and the mock | error of predicted TTFT reported; above the limit the ordered mode takes over |
+| λ (E6) | simulator and mock with a price table | money saved against λ = 0 and "GPU first"; no oscillation after a load step; TTFT promise kept |
 | cost of deciding | benchmark, 10 places | < 2 µs, 0 allocations |
 | stickiness | session trace | a session changes channel only when its channel is not eligible; share of cached input measured |
 | attempts | state machine, all failure sequences up to length 3 enumerated | at most 3 sends, none after the first byte, every lease returned, client sees one answer |

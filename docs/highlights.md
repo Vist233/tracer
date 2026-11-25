@@ -207,3 +207,9 @@ databases only where needed, batched), then byte work (each byte touched once).
   of those costs least? Two numbers per place (predicted first token, marginal money), both driven by the tokens the place does not yet hold.
 - **What falls out without extra rules**: GPUs first, overflow, plan quota before paid tokens, prefix affinity, sticky API sessions.
 - **Discipline**: facts are refreshed at the speed they change; the prediction is scored against the outcome; the simple order is the baseline it must beat (E6b).
+
+### 2.14 What is one gigabyte per second worth? (why splitting exists)
+
+- 1 GB/s of uncached prompts is 263M tokens/s: $142K per hour at a cheap API, and 8,250 times what three 4090s can prefill (scaled estimate). Bytes are free; compute and money are not.
+- The same GPU second is worth about 50 times more on a cold prompt than on a session the API has cached. So the placement rule prices GPU time (λ) instead of "GPU first".
+- The decision is per request, the state per session, the accounting per token: each at the size where splitting still changes something.
