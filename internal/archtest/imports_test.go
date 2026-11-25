@@ -38,6 +38,8 @@ var allowed = map[string][]string{
 	"parse":    stageDeps,
 	"proxy":    stageDeps,
 	"upstream": stageDeps,
+	// the one place that joins placement: what can take it, how it is spelled, how it is sent
+	"dispatch": {"reqctx", "protocol", "telemetry", "clock", "provider", "capacity", "route", "proxy"},
 	// background and side modules
 	"control": {"reqctx", "protocol", "telemetry", "clock", "config", "store"},
 	"observe": {"reqctx", "protocol", "telemetry", "clock"},

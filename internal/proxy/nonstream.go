@@ -15,7 +15,7 @@ import (
 // nonStream handles a request without stream: wait for the whole answer (bounded), read its usage,
 // write it once. If the answer takes longer than KeepAliveAfter, spaces keep the connection alive
 // (D-44).
-func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext,
+func (s *call) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext,
 	req *http.Request, bodyLen int, total time.Duration) error {
 
 	ka := startKeepAlive(w, s.T, false, false)
@@ -36,10 +36,11 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 		}
 	}
 	defer stop()
-	resp, err := s.Up.client.Do(req)
+	resp, err := s.up.client.Do(req)
 
 	fail := func(pe *protocol.Error) error {
 		stop()
+		s.fail.Started = started
 		if started { // status 200 is already out: report inside the body
 			s.M.LateErrors.Inc()
 			_, _ = w.Write(pe.JSON())
@@ -57,8 +58,9 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 	defer resp.Body.Close()
 	rc.Marks.Set(reqctx.UpFirst, s.Clock.Now())
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return fail(statusError(resp.StatusCode, b, s.Up))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxFailureBody))
+		s.fail = Failure{Status: resp.StatusCode, Header: resp.Header, Body: b}
+		return fail(statusError(resp.StatusCode, b, s.up))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, s.MaxResponseBytes+1))
 	stop()
@@ -80,7 +82,8 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 	if cerr == nil && chunk.Err != nil {
 		// A 200 reply that is an error object: report it in our format, sanitized (BUG-14), instead
 		// of forwarding the upstream's text byte for byte.
-		chunk.Err.Message = sanitize(chunk.Err.Message, s.Up)
+		s.fail = Failure{Status: http.StatusOK, Header: resp.Header, Body: data[:min(len(data), maxFailureBody)]}
+		chunk.Err.Message = sanitize(chunk.Err.Message, s.up)
 		return fail(chunk.Err)
 	}
 	if cerr == nil {
@@ -103,6 +106,7 @@ func (s *Stage) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc 
 	rcw := http.NewResponseController(w)
 	_ = rcw.SetWriteDeadline(time.Now().Add(s.T.ClientWrite))
 	if _, err := w.Write(data); err != nil {
+		s.fail.Started = true
 		return clientWriteError(err)
 	}
 	now = s.Clock.Now()

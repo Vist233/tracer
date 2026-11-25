@@ -75,12 +75,16 @@ func sse(w http.ResponseWriter, gap time.Duration, events ...string) {
 // ---- gateway side: the proxy stage behind a minimal handler ----
 
 type harness struct {
-	t     *testing.T
-	stage *Stage
-	reg   *telemetry.Registry
-	url   string
-	up    *upstreamSeen
-	done  chan *reqctx.RequestContext
+	t              *testing.T
+	stage          *Sender
+	upstream       *Upstream
+	upstreamServer *httptest.Server
+	mu             sync.Mutex
+	failure        Failure // of the last request
+	reg            *telemetry.Registry
+	url            string
+	up             *upstreamSeen
+	done           chan *reqctx.RequestContext
 }
 
 func testTimeouts() Timeouts {
@@ -92,7 +96,7 @@ func testTimeouts() Timeouts {
 	}
 }
 
-func newHarness(t *testing.T, upstream http.HandlerFunc, tweak func(*Stage)) *harness {
+func newHarness(t *testing.T, upstream http.HandlerFunc, tweak func(*Sender)) *harness {
 	t.Helper()
 	h := &harness{t: t, up: &upstreamSeen{}, reg: telemetry.NewRegistry(), done: make(chan *reqctx.RequestContext, 100)}
 	upSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +110,9 @@ func newHarness(t *testing.T, upstream http.HandlerFunc, tweak func(*Stage)) *ha
 		t.Fatal(err)
 	}
 	t.Cleanup(up.CloseIdle)
-	h.stage = &Stage{Up: up, Clock: clock.Real{}, T: testTimeouts(), MaxResponseBytes: 1 << 20, SettleBytesPerToken: 4, M: NewMetrics(h.reg)}
+	h.upstream = up
+	h.upstreamServer = upSrv
+	h.stage = &Sender{Clock: clock.Real{}, T: testTimeouts(), MaxResponseBytes: 1 << 20, SettleBytesPerToken: 4, M: NewMetrics(h.reg)}
 	if tweak != nil {
 		tweak(h.stage)
 	}
@@ -138,7 +144,12 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	rc.Req = chat
 	sw := &started{ResponseWriter: w}
-	err := h.stage.Run(r.Context(), sw, rc)
+	e := chat.Edit()
+	e.Rewrite(protocol.Rewrite{IncludeUsage: true})
+	failure, err := h.stage.Send(r.Context(), sw, rc, h.upstream, e.Build())
+	h.mu.Lock()
+	h.failure = failure
+	h.mu.Unlock()
 	var pe *protocol.Error
 	if errors.As(err, &pe) {
 		rc.Outcome.ErrorCode = pe.Code
@@ -290,7 +301,7 @@ func TestUpstreamStatusMapping(t *testing.T) {
 		w.WriteHeader(int(status.Load()))
 		fmt.Fprintf(w, `{"error":{"message":"context too long for model at %s with key upstream-secret-key"}}`, upURL)
 	}, nil)
-	upURL = h.stage.Up.BaseURL
+	upURL = h.upstream.BaseURL
 	cases := []struct {
 		up         int
 		wantStatus int
@@ -307,7 +318,7 @@ func TestUpstreamStatusMapping(t *testing.T) {
 			if st != c.wantStatus || code != c.wantCode {
 				t.Errorf("upstream %d: got %d %s", c.up, st, code)
 			}
-			if strings.Contains(msg, "secret") || strings.Contains(msg, upURL) || strings.Contains(msg, h.stage.Up.host) {
+			if strings.Contains(msg, "secret") || strings.Contains(msg, upURL) || strings.Contains(msg, h.upstream.host) {
 				t.Errorf("upstream %d: message leaks: %q", c.up, msg)
 			}
 		}
@@ -320,7 +331,7 @@ func TestUpstreamUnreachable(t *testing.T) {
 	addr := ln.Addr().String()
 	ln.Close() // nothing listens here now
 	up, _ := NewUpstream("dead", "http://"+addr, "", UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second})
-	h.stage.Up = up
+	h.upstream = up
 	st, code, msg := errCode(t, h.post(streamReq))
 	h.result()
 	if st != 502 || code != "upstream_error" || strings.Contains(msg, addr) {
@@ -439,7 +450,7 @@ func TestClientCancelAlwaysCancelsUpstream(t *testing.T) {
 			fmt.Fprintf(w, "data: %s\n\n", evContent("x"))
 			f.Flush()
 		}
-	}, func(s *Stage) { s.T.IdleGap = time.Minute; s.T.FirstContent = time.Minute })
+	}, func(s *Sender) { s.T.IdleGap = time.Minute; s.T.FirstContent = time.Minute })
 	const n = 40
 	for i := 0; i < n; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -481,7 +492,7 @@ func TestSlowClientIsCutAndUpstreamCancelled(t *testing.T) {
 			}
 		}
 		cancelled.Store(true)
-	}, func(s *Stage) { s.T.ClientWrite = 200 * time.Millisecond })
+	}, func(s *Sender) { s.T.ClientWrite = 200 * time.Millisecond })
 	// A raw client that sends the request and never reads the answer.
 	addr := strings.TrimPrefix(h.url, "http://")
 	c, err := net.Dial("tcp", addr)
@@ -507,7 +518,10 @@ func TestNonStreamKeepAlive(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(150 * time.Millisecond)
 		io.WriteString(w, nonStream)
-	}, func(s *Stage) { s.T.KeepAliveAfter = 30 * time.Millisecond; s.T.KeepAliveEvery = 20 * time.Millisecond })
+	}, func(s *Sender) {
+		s.T.KeepAliveAfter = 30 * time.Millisecond
+		s.T.KeepAliveEvery = 20 * time.Millisecond
+	})
 	resp := h.post(plainReq)
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -528,7 +542,10 @@ func TestNonStreamKeepAliveThenError(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(100 * time.Millisecond)
 		w.WriteHeader(500)
-	}, func(s *Stage) { s.T.KeepAliveAfter = 30 * time.Millisecond; s.T.KeepAliveEvery = 20 * time.Millisecond })
+	}, func(s *Sender) {
+		s.T.KeepAliveAfter = 30 * time.Millisecond
+		s.T.KeepAliveEvery = 20 * time.Millisecond
+	})
 	resp := h.post(plainReq)
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -547,7 +564,7 @@ func TestNonStreamKeepAliveThenError(t *testing.T) {
 func TestNonStreamResponseTooLarge(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"choices":[{"message":{"content":"`+strings.Repeat("x", 2000)+`"}}]}`)
-	}, func(s *Stage) { s.MaxResponseBytes = 1000 })
+	}, func(s *Sender) { s.MaxResponseBytes = 1000 })
 	st, code, _ := errCode(t, h.post(plainReq))
 	h.result()
 	if st != 502 || code != "upstream_error" {
@@ -575,7 +592,7 @@ func TestKeepAliveRaceStress(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(time.Duration(rand.IntN(4000)) * time.Microsecond)
 		io.WriteString(w, nonStream)
-	}, func(s *Stage) { s.T.KeepAliveAfter = 2 * time.Millisecond; s.T.KeepAliveEvery = time.Millisecond })
+	}, func(s *Sender) { s.T.KeepAliveAfter = 2 * time.Millisecond; s.T.KeepAliveEvery = time.Millisecond })
 	for i := 0; i < 300; i++ {
 		resp := h.post(plainReq)
 		b, _ := io.ReadAll(resp.Body)
@@ -607,7 +624,7 @@ func TestPhaseTimerRaceStress(t *testing.T) {
 			w.(http.Flusher).Flush()
 		}
 		fmt.Fprintf(w, "data: [DONE]\n\n")
-	}, func(s *Stage) { s.T.IdleGap = 5 * time.Millisecond; s.T.FirstContent = 5 * time.Millisecond })
+	}, func(s *Sender) { s.T.IdleGap = 5 * time.Millisecond; s.T.FirstContent = 5 * time.Millisecond })
 	completed, timedOut := 0, 0
 	for i := 0; i < 200; i++ {
 		events := readEvents(t, h.post(streamReq))

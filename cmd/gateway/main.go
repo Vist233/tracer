@@ -5,27 +5,29 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
-	"maps"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
 	"runtime/metrics"
-	"slices"
 	"syscall"
 	"time"
 
+	"llmgateway/internal/capacity"
 	"llmgateway/internal/clock"
 	"llmgateway/internal/config"
+	"llmgateway/internal/dispatch"
 	"llmgateway/internal/observe"
 	"llmgateway/internal/parse"
 	"llmgateway/internal/pipeline"
 	"llmgateway/internal/protocol"
+	"llmgateway/internal/provider"
 	"llmgateway/internal/proxy"
+	"llmgateway/internal/route"
 	"llmgateway/internal/server"
 	"llmgateway/internal/telemetry"
 )
@@ -41,7 +43,15 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, logger, nil); err != nil {
+	reload := make(chan func() (config.Config, error))
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() { // ends with the process
+		for range hup {
+			reload <- func() (config.Config, error) { return config.Load(*path, os.Getenv) }
+		}
+	}()
+	if err := run(ctx, cfg, logger, nil, reload); err != nil {
 		logger.Error("gateway stopped", "err", err)
 		os.Exit(1)
 	}
@@ -49,7 +59,7 @@ func main() {
 
 // run builds the gateway and serves until ctx is cancelled. ready, if set, receives the bound
 // addresses (tests use port 0).
-func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func(public, admin, ops string)) error {
+func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func(public, admin, ops string), reload <-chan func() (config.Config, error)) error {
 	clk := clock.Real{}
 	reg := telemetry.NewRegistry()
 
@@ -60,20 +70,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	defer reqlog.Close()
 
 	t := cfg.Timeouts
-	if len(cfg.Channels) == 0 {
-		return errors.New("config: no channels")
-	}
-	ch := cfg.Channels[0]
-	up, err := proxy.NewUpstream(ch.ID, ch.BaseURL, ch.APIKey, proxy.UpstreamOptions{
-		MaxIdleConns: cfg.Pool.MaxIdleConns, IdleConnTimeout: cfg.Pool.IdleConnTimeout, ConnectTimeout: t.UpstreamConnect.Std(),
-	})
-	if err != nil {
-		return err
-	}
-	defer up.CloseIdle()
-
-	proxyStage := &proxy.Stage{
-		Up: up, Clock: clk, M: proxy.NewMetrics(reg),
+	sender := &proxy.Sender{
+		Clock: clk, M: proxy.NewMetrics(reg),
 		MaxResponseBytes: cfg.Limits.MaxResponseBytes, SettleBytesPerToken: cfg.Estimate.SettleBytesPerToken,
 		T: proxy.Timeouts{
 			UpstreamHeader: t.UpstreamHeader.Std(), FirstContent: t.FirstToken.Std(), IdleGap: t.IdleGap.Std(),
@@ -81,19 +79,24 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 			KeepAliveAfter: t.KeepAliveAfter.Std(), KeepAliveEvery: t.KeepAliveEvery.Std(),
 		},
 	}
+	d := dispatch.New(sender.Send, capacity.New(), route.Ordered, clk, rand.Float64, dispatch.NewMetrics(reg))
+	if err := loadTable(d, cfg); err != nil {
+		return err
+	}
+	defer d.Close()
 	// Phase 1 order. Later phases insert auth, guard, estimate, limiter, billing and router here.
-	pl, err := pipeline.New(clk, parse.Stage{Clock: clk}, proxyStage)
+	pl, err := pipeline.New(clk, parse.Stage{Clock: clk}, d)
 	if err != nil {
 		return err
 	}
 	rec := observe.New(reg, reqlog, clk, pl.Names())
 
-	models := protocol.ModelList(slices.Sorted(maps.Keys(cfg.Routing)), time.Now().Unix(), "llm-gateway")
+	start := time.Now().Unix()
 	srv, err := server.New(server.Options{
 		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done,
 		Models: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(models)
+			_, _ = w.Write(protocol.ModelList(d.Models(), start, "llm-gateway"))
 		}),
 		Metrics: reg.Handler(),
 	})
@@ -111,13 +114,39 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	if ready != nil {
 		ready(srv.Addrs())
 	}
-	select {
-	case <-ctx.Done():
-		return srv.Shutdown()
-	case err := <-srv.Err():
-		_ = srv.Shutdown()
-		return fmt.Errorf("listener failed: %w", err)
+	for {
+		select {
+		case <-ctx.Done():
+			return srv.Shutdown()
+		case err := <-srv.Err():
+			_ = srv.Shutdown()
+			return fmt.Errorf("listener failed: %w", err)
+		case next := <-reload:
+			// Channels and routing only; a bad file changes nothing.
+			if next, err := next(); err != nil {
+				logger.Error("reload refused", "err", err)
+			} else if err := loadTable(d, next); err != nil {
+				logger.Error("reload refused", "err", err)
+			} else {
+				logger.Info("reloaded", "channels", len(next.Channels))
+			}
+		}
 	}
+}
+
+// loadTable builds the channel table of a configuration and swaps it in.
+func loadTable(d *dispatch.Stage, cfg config.Config) error {
+	var specs []dispatch.Spec
+	for _, ch := range cfg.Channels {
+		p, err := provider.Parse(ch.Profile)
+		if err != nil {
+			return fmt.Errorf("channel %s: %w", ch.ID, err)
+		}
+		specs = append(specs, dispatch.Spec{ID: ch.ID, BaseURL: ch.BaseURL, APIKey: ch.APIKey, Profile: p, Models: ch.Models})
+	}
+	return d.Load(specs, cfg.Routing, proxy.UpstreamOptions{
+		MaxIdleConns: cfg.Pool.MaxIdleConns, IdleConnTimeout: cfg.Pool.IdleConnTimeout, ConnectTimeout: cfg.Timeouts.UpstreamConnect.Std(),
+	})
 }
 
 // heapBytes reads live heap object bytes from runtime/metrics (no stop-the-world, unlike

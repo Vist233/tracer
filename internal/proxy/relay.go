@@ -13,7 +13,7 @@ import (
 )
 
 // stream handles a streaming request: wait for headers, then relay events one by one.
-func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFunc, w http.ResponseWriter,
+func (s *call) stream(ctx, upCtx context.Context, cancel context.CancelCauseFunc, w http.ResponseWriter,
 	rc *reqctx.RequestContext, req *http.Request, bodyLen int, total time.Duration) error {
 
 	timer := &phaseTimer{cancel: cancel}
@@ -25,8 +25,9 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 	r := relay{s: s, w: w, rc: rc, rcw: http.NewResponseController(w), timer: timer, cancel: cancel,
 		ka: startKeepAlive(w, s.T, true, false)}
 	defer r.stopKeepAlive()
+	defer func() { s.fail.Started = s.fail.Started || r.started }()
 
-	resp, err := s.Up.client.Do(req)
+	resp, err := s.up.client.Do(req)
 	if err != nil {
 		pe, ok := connectError(ctx, upCtx, err, s.T.UpstreamHeader, total)
 		if !ok {
@@ -38,15 +39,17 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 	rc.Marks.Set(reqctx.UpFirst, s.Clock.Now())
 	if resp.StatusCode != http.StatusOK {
 		timer.stop()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return r.failEarly(statusError(resp.StatusCode, b, s.Up))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxFailureBody))
+		s.fail = Failure{Status: resp.StatusCode, Header: resp.Header, Body: b}
+		return r.failEarly(statusError(resp.StatusCode, b, s.up))
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
 		// Status 200 but not a stream (some providers answer errors this way): report the
 		// upstream's message instead of a vague "closed early" (BUG-13).
 		timer.stop()
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return r.failEarly(notStreamError(b, s.Up))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxFailureBody))
+		s.fail = Failure{Status: resp.StatusCode, Header: resp.Header, Body: b}
+		return r.failEarly(notStreamError(b, s.up))
 	}
 	timer.set(phaseFirstContent, s.T.FirstContent)
 
@@ -86,7 +89,7 @@ func (s *Stage) stream(ctx, upCtx context.Context, cancel context.CancelCauseFun
 
 // relay is the state of one stream's event loop.
 type relay struct {
-	s                *Stage
+	s                *call
 	w                http.ResponseWriter
 	rc               *reqctx.RequestContext
 	rcw              *http.ResponseController
@@ -146,7 +149,8 @@ func (r *relay) loop(body io.Reader) error {
 		if chunk.Err != nil {
 			// The upstream reported an error mid-stream; its text may name the upstream's address or
 			// key, so it is sanitized like every other upstream message (BUG-14).
-			chunk.Err.Message = sanitize(chunk.Err.Message, r.s.Up)
+			r.s.fail = Failure{Status: http.StatusOK, Body: append([]byte(nil), ev.Data[:min(len(ev.Data), maxFailureBody)]...)}
+			chunk.Err.Message = sanitize(chunk.Err.Message, r.s.up)
 			return chunk.Err
 		}
 		if chunk.FinishReason != "" {

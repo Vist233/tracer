@@ -24,6 +24,7 @@ import (
 
 type gw struct {
 	public, ops string
+	reload      chan func() (config.Config, error)
 	logDir      string
 	stop        func()
 }
@@ -36,7 +37,7 @@ func start(t *testing.T, upstreamURL string, tweak func(*config.Config)) *gw {
 	cfg.Channels = []config.Channel{{ID: "fake", BaseURL: upstreamURL, Profile: json.RawMessage(`"openai"`), Models: map[string]string{"qwen3.6": "qwen3.6"}}}
 	cfg.Routing = map[string][]string{"qwen3.6": {"fake"}}
 	cfg.Timeouts.Drain = config.D(2 * time.Second)
-	g := &gw{logDir: t.TempDir()}
+	g := &gw{logDir: t.TempDir(), reload: make(chan func() (config.Config, error))}
 	cfg.RequestLog.Dir = g.logDir
 	if tweak != nil {
 		tweak(&cfg)
@@ -49,7 +50,7 @@ func start(t *testing.T, upstreamURL string, tweak func(*config.Config)) *gw {
 	ready := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, cfg, slog.New(slog.DiscardHandler), func(p, _, o string) { g.public, g.ops = p, o; close(ready) })
+		done <- run(ctx, cfg, slog.New(slog.DiscardHandler), func(p, _, o string) { g.public, g.ops = p, o; close(ready) }, g.reload)
 	}()
 	select {
 	case <-ready:
@@ -444,4 +445,49 @@ func TestShutdownUnderLoad(t *testing.T) {
 		t.Fatalf("cut %d of 300, shutdown took %v", cut.Load(), took)
 	}
 	t.Logf("300 open streams: shutdown in %v (drain 300 ms + cancel), all upstreams released", took.Round(time.Millisecond))
+}
+
+// Reload swaps channels while streams run; a bad configuration changes nothing.
+func TestReloadDuringStreams(t *testing.T) {
+	a, b := fakeUpstream(t, 10*time.Millisecond, 60), fakeUpstream(t, 10*time.Millisecond, 60)
+	g := start(t, a.URL, nil)
+	load := func(url, profile string) {
+		cfg := config.Default()
+		cfg.Channels = []config.Channel{{ID: "fake", BaseURL: url, Profile: json.RawMessage(profile), Models: map[string]string{"qwen3.6": "qwen3.6"}}}
+		cfg.Routing = map[string][]string{"qwen3.6": {"fake"}}
+		g.reload <- func() (config.Config, error) { return cfg, nil }
+	}
+	var wg sync.WaitGroup
+	var bad atomic.Int64
+	for range 40 {
+		wg.Go(func() {
+			for range 3 {
+				resp, err := http.Post("http://"+g.public+"/v1/chat/completions", "application/json", strings.NewReader(streamBody()))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				out, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if err != nil || resp.StatusCode != 200 || strings.Count(string(out), `"tok"`) != 60 || !strings.Contains(string(out), "[DONE]") {
+					bad.Add(1)
+				}
+			}
+		})
+	}
+	for i := range 60 {
+		switch i % 3 {
+		case 0:
+			load(b.URL, `"openai"`)
+		case 1:
+			load(a.URL, `"no such profile"`) // refused
+		default:
+			load(a.URL, `"openai"`)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Fatalf("%d streams were disturbed by reloads", bad.Load())
+	}
 }

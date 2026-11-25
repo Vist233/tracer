@@ -1,0 +1,289 @@
+// Package dispatch is the stage that places a request: it builds the table of places that serve the model,
+// lets the policy order it, and tries them one after another until one answers or nothing may be tried. It
+// joins capacity (who can take it), provider (how it is spelled and what a failure means), route (the
+// order) and the sender (the wire); none of those know each other.
+//
+// Invariants:
+//   - at most maxAttempts sends per request, and none after the client received anything;
+//   - every lease is given back exactly once, also on panic, cancel and reload;
+//   - a request uses one table from start to end; a reload affects later requests only;
+//   - the received body is never copied (pieces), however many attempts there are.
+package dispatch
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"net/http"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"llmgateway/internal/capacity"
+	"llmgateway/internal/clock"
+	"llmgateway/internal/protocol"
+	"llmgateway/internal/provider"
+	"llmgateway/internal/proxy"
+	"llmgateway/internal/reqctx"
+	"llmgateway/internal/route"
+	"llmgateway/internal/telemetry"
+)
+
+const maxAttempts = 3
+
+// Spec describes one channel of a configuration.
+type Spec struct {
+	ID, BaseURL, APIKey string
+	Profile             *provider.Profile
+	Models              map[string]string // public → the channel's id
+}
+
+// Send is the sender's method (proxy.Sender.Send), a field so tests can replace the wire.
+type Send func(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext, up *proxy.Upstream, body protocol.Pieces) (proxy.Failure, error)
+
+type channel struct {
+	Spec
+	up *proxy.Upstream
+}
+
+// table is an immutable configuration.
+type table struct {
+	channels map[string]*channel
+	order    map[string][]*channel // public model → places in the owner's order
+	models   []string
+}
+
+// Metrics are the stage's numbers.
+type Metrics struct {
+	Attempts telemetry.CounterVec
+	Decide   *telemetry.Histogram
+	Fallback *telemetry.Counter
+	Refused  *telemetry.Counter
+}
+
+// NewMetrics registers them.
+func NewMetrics(r *telemetry.Registry) *Metrics {
+	return &Metrics{
+		Attempts: r.CounterVec("llmgw_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
+		Decide:   r.Histogram("llmgw_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
+		Fallback: r.Counter("llmgw_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
+		Refused:  r.Counter("llmgw_no_place_total", "Requests refused because no place could take them."),
+	}
+}
+
+// Stage places requests.
+type Stage struct {
+	send   Send
+	book   *capacity.Book
+	policy route.Policy
+	clock  clock.Clock
+	rnd    func() float64
+	m      *Metrics
+	tab    atomic.Pointer[table]
+}
+
+// New returns a stage without channels; call Load.
+func New(send Send, book *capacity.Book, policy route.Policy, clk clock.Clock, rnd func() float64, m *Metrics) *Stage {
+	s := &Stage{send: send, book: book, policy: policy, clock: clk, rnd: rnd, m: m}
+	s.tab.Store(&table{})
+	return s
+}
+
+func (*Stage) Name() string { return "proxy" } // the name metrics and logs have used since phase 1
+
+// Load builds a table and swaps it in. A failure changes nothing. Channels that did not change keep their
+// connections; those that did lose their rests, because a new key or address deserves a try.
+func (s *Stage) Load(specs []Spec, routing map[string][]string, o proxy.UpstreamOptions) error {
+	old := s.tab.Load()
+	t := &table{channels: map[string]*channel{}, order: map[string][]*channel{}}
+	var changed []string
+	for _, sp := range specs {
+		if prev := old.channels[sp.ID]; prev != nil && prev.BaseURL == sp.BaseURL && prev.APIKey == sp.APIKey {
+			t.channels[sp.ID] = &channel{Spec: sp, up: prev.up}
+			if !sameProfile(prev.Profile, sp.Profile) {
+				changed = append(changed, sp.ID)
+			}
+			continue
+		}
+		up, err := proxy.NewUpstream(sp.ID, sp.BaseURL, sp.APIKey, o)
+		if err != nil {
+			return fmt.Errorf("channel %s: %w", sp.ID, err)
+		}
+		t.channels[sp.ID] = &channel{Spec: sp, up: up}
+		changed = append(changed, sp.ID)
+	}
+	for model, ids := range routing {
+		for _, id := range ids {
+			ch := t.channels[id]
+			if ch == nil || ch.Models[model] == "" {
+				return fmt.Errorf("routing %s: channel %q does not serve it", model, id)
+			}
+			t.order[model] = append(t.order[model], ch)
+		}
+	}
+	t.models = slices.Sorted(maps.Keys(t.order))
+	s.tab.Store(t)
+	for _, id := range changed {
+		s.book.Clear(id)
+	}
+	for id, ch := range old.channels {
+		if now := t.channels[id]; now == nil || now.up != ch.up {
+			ch.up.CloseIdle() // connections in use finish on their own
+		}
+	}
+	return nil
+}
+
+func sameProfile(a, b *provider.Profile) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+// Models lists the public models.
+func (s *Stage) Models() []string { return s.tab.Load().models }
+
+// Close closes idle upstream connections.
+func (s *Stage) Close() {
+	for _, ch := range s.tab.Load().channels {
+		ch.up.CloseIdle()
+	}
+}
+
+// Run implements the pipeline stage.
+func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) error {
+	t0 := s.clock.Now()
+	model := rc.Req.Model
+	places := s.tab.Load().order[model]
+	if len(places) == 0 {
+		return &protocol.Error{Status: http.StatusNotFound, Code: protocol.CodeModelNotFound, Message: "model " + quote(model) + " does not exist", Param: "model"}
+	}
+	rows := make([]route.Row, len(places))
+	rc.Decision.Rows = make([]reqctx.DecisionRow, len(places))
+	for i, ch := range places {
+		ok, until := s.book.Ready(ch.ID, model, t0)
+		rows[i] = route.Row{Channel: ch.ID, Feasible: ok, Until: until, Inflight: s.book.Inflight(ch.ID)}
+		if !ok {
+			rows[i].Why = "resting"
+		}
+		rc.Decision.Rows[i] = reqctx.DecisionRow{Channel: ch.ID, Feasible: ok, Why: rows[i].Why, Inflight: rows[i].Inflight}
+	}
+	order, sane := route.Apply(s.policy, rows)
+	if !sane {
+		rc.Decision.Fallback = true
+		s.m.Fallback.Inc()
+	}
+	rc.Decision.DecideTime = s.clock.Since(t0)
+	s.m.Decide.Observe(rc.Decision.DecideTime)
+	rc.Marks.Set(reqctx.Routed, s.clock.Now())
+
+	var last error // why the last place that was tried did not answer
+	sends := 0
+	for _, i := range order {
+		if sends == maxAttempts {
+			break
+		}
+		ch := places[i]
+		lease, until := s.book.Reserve(ch.ID, model, s.clock.Now())
+		if lease == nil { // taken by someone else since the table was built
+			rows[i].Until = until
+			continue
+		}
+		rc.OnFinish(func(*reqctx.RequestContext) { lease.Cancel() }) // panic, cancel: give it back
+		body, perr := ch.Profile.Translate(rc.Req, ch.Models[model])
+		if perr != nil { // this place cannot take the request as it is; another may
+			lease.Cancel()
+			last = perr
+			continue
+		}
+		sends++
+		again, until, err := s.attempt(ctx, w, rc, ch, lease, body)
+		if !again { // answered, or nothing more may be tried
+			return err
+		}
+		last = err // nil when the place only said "later": refuse then answers with the time
+		rows[i].Until = until
+	}
+	return s.refuse(rows, last)
+}
+
+// attempt sends once and gives the lease back. again reports whether another place may be tried.
+func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext, ch *channel, lease *capacity.Lease, body protocol.Pieces) (again bool, until time.Time, err error) {
+	start := s.clock.Now()
+	note := func(verdict string) {
+		a := reqctx.Attempt{Channel: ch.ID, Verdict: verdict, MS: float64(s.clock.Since(start).Microseconds()) / 1000}
+		if !until.IsZero() {
+			a.RestS = math.Round(until.Sub(s.clock.Now()).Seconds()*10) / 10
+		}
+		rc.Decision.Attempts = append(rc.Decision.Attempts, a)
+		s.m.Attempts.With(ch.ID, verdict).Inc()
+	}
+	f, err := s.send(ctx, w, rc, ch.up, body)
+	var pe *protocol.Error
+	switch {
+	case err == nil:
+		lease.Success(0)
+		note(provider.OK.String())
+		return false, until, nil
+	case ctx.Err() != nil, errors.Is(err, protocol.ErrClientGone), errors.As(err, &pe) && pe.Code == protocol.CodeClientTimeout:
+		lease.Cancel() // the client left: says nothing about the place
+		note("client_gone")
+		return false, until, err
+	}
+	now := s.clock.Now()
+	v := ch.Profile.Classify(provider.Failure{Status: f.Status, Header: f.Header, Body: f.Body, Started: f.Started}, now)
+	switch {
+	case v.Kind == provider.Client:
+		lease.Success(0) // the place is well: it judged the request
+	case v.Kind.Retryable():
+		channelWide := v.Scope == provider.ScopeChannel
+		until = v.RestUntil(now, lease.Fails(channelWide), s.rnd())
+		lease.Fail(capacity.Rest{Channel: channelWide, Until: until})
+	default:
+		lease.Cancel()
+	}
+	note(v.Kind.String())
+	if f.Started || !v.Kind.Retryable() {
+		return false, until, err
+	}
+	// What the failed attempt recorded is not the request's outcome.
+	rc.Outcome = reqctx.Outcome{}
+	return true, until, clientError(v, err)
+}
+
+// clientError is what the client is told if this was the last place: our limits and credentials at a
+// provider are not the client's business.
+func clientError(v provider.Verdict, err error) error {
+	switch v.Kind {
+	case provider.Rate, provider.Plan:
+		return nil // refuse() answers with the time
+	case provider.Auth, provider.Money, provider.Config:
+		return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream error"}
+	}
+	return err
+}
+
+// refuse ends a request no place answered.
+func (s *Stage) refuse(rows []route.Row, last error) error {
+	if last != nil {
+		return last
+	}
+	s.m.Refused.Inc()
+	e := &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "no capacity for this model right now", RetryAfter: 1}
+	if t := route.Earliest(rows); !t.IsZero() {
+		e.RetryAfter = int(min(max(math.Ceil(t.Sub(s.clock.Now()).Seconds()), 1), 24*3600))
+	}
+	return e
+}
+
+func quote(s string) string {
+	if len(s) > 100 {
+		s = s[:100]
+	}
+	b, _ := json.Marshal(s)
+	return string(b)
+}

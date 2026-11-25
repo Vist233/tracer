@@ -122,26 +122,29 @@ func statusClass(s int) string {
 
 // logLine is the request log record. Field names are a contract with whatever reads the log.
 type logLine struct {
-	Time         string             `json:"time"`
-	ID           string             `json:"id"`
-	ClientID     string             `json:"client_id,omitempty"`
-	ClientIP     string             `json:"client_ip"`
-	Model        string             `json:"model,omitempty"`
-	Stream       bool               `json:"stream"`
-	Status       int                `json:"status"`
-	ErrorCode    string             `json:"error_code,omitempty"`
-	EndedIn      string             `json:"ended_in,omitempty"`
-	Upstream     string             `json:"upstream,omitempty"`
-	Prompt       int64              `json:"prompt_tokens"`
-	Completion   int64              `json:"completion_tokens"`
-	Cached       int64              `json:"cached_tokens"`
-	UsageSource  string             `json:"usage_source,omitempty"`
-	FinishReason string             `json:"finish_reason,omitempty"`
-	Events       int                `json:"events"`
-	KeepAlive    bool               `json:"keep_alive,omitempty"`
-	BytesIn      int                `json:"bytes_in"`
-	BytesOut     int64              `json:"bytes_out"`
-	MS           map[string]float64 `json:"ms"`
+	Time         string               `json:"time"`
+	ID           string               `json:"id"`
+	ClientID     string               `json:"client_id,omitempty"`
+	ClientIP     string               `json:"client_ip"`
+	Model        string               `json:"model,omitempty"`
+	Stream       bool                 `json:"stream"`
+	Status       int                  `json:"status"`
+	ErrorCode    string               `json:"error_code,omitempty"`
+	EndedIn      string               `json:"ended_in,omitempty"`
+	Upstream     string               `json:"upstream,omitempty"`
+	Prompt       int64                `json:"prompt_tokens"`
+	Completion   int64                `json:"completion_tokens"`
+	Cached       int64                `json:"cached_tokens"`
+	UsageSource  string               `json:"usage_source,omitempty"`
+	FinishReason string               `json:"finish_reason,omitempty"`
+	Events       int                  `json:"events"`
+	KeepAlive    bool                 `json:"keep_alive,omitempty"`
+	BytesIn      int                  `json:"bytes_in"`
+	BytesOut     int64                `json:"bytes_out"`
+	MS           map[string]float64   `json:"ms"`
+	Rows         []reqctx.DecisionRow `json:"places,omitempty"`
+	Attempts     []reqctx.Attempt     `json:"attempts,omitempty"`
+	Fallback     bool                 `json:"policy_fallback,omitempty"`
 }
 
 func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
@@ -152,6 +155,7 @@ func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
 		Prompt: o.Usage.PromptTokens, Completion: o.Usage.CompletionTokens, Cached: o.Usage.CachedTokens,
 		UsageSource: o.UsageSource, FinishReason: o.FinishReason, Events: o.Events, KeepAlive: o.KeepAlive,
 		BytesOut: rc.Response.Bytes, MS: map[string]float64{},
+		Rows: rc.Decision.Rows, Attempts: rc.Decision.Attempts, Fallback: rc.Decision.Fallback,
 	}
 	if rc.ClientIP.IsValid() {
 		l.ClientIP = rc.ClientIP.String() // full address, kept 14 days (D-43)
@@ -177,6 +181,7 @@ func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
 	ms("connect", d, ok)
 	d, ok = m.Between(reqctx.Recv, reqctx.Done)
 	ms("total", d, ok)
+	ms("decide", rc.Decision.DecideTime, rc.Decision.DecideTime > 0)
 	for i, n := range r.stageNames {
 		if rc.StageTime[i] > 0 {
 			l.MS["stage_"+n] = float64(rc.StageTime[i].Microseconds()) / 1000

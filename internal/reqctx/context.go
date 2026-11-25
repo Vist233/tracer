@@ -36,6 +36,7 @@ type RequestContext struct {
 	Body     []byte         // the request body as received; released at the first byte to the client
 	Req      *protocol.Chat // what the parse stage learned from Body
 	Upstream string         // name of the upstream that served the request
+	Decision Decision       // where it could have run, and what was tried
 	Response Response       // what has been sent to the client so far
 	Outcome  Outcome        // how the request ended
 
@@ -58,6 +59,30 @@ func (rc *RequestContext) ReleaseBody() {
 		rc.bodyRelease = nil
 		f()
 	}
+}
+
+// Decision is the record of one placement: every place in the table and every attempt. No text.
+type Decision struct {
+	Rows       []DecisionRow
+	Attempts   []Attempt
+	Fallback   bool          // the policy misbehaved and the plain order was used
+	DecideTime time.Duration // building the table and ordering it
+}
+
+// DecisionRow is one place as it was when the decision was made.
+type DecisionRow struct {
+	Channel  string `json:"channel"`
+	Feasible bool   `json:"feasible"`
+	Why      string `json:"why,omitempty"`
+	Inflight int64  `json:"inflight"`
+}
+
+// Attempt is one send.
+type Attempt struct {
+	Channel string  `json:"channel"`
+	Verdict string  `json:"verdict"`
+	RestS   float64 `json:"rest_s,omitempty"` // how long the place now rests
+	MS      float64 `json:"ms"`
 }
 
 // Response tracks bytes already sent: once Status is set, an error can no longer change it.

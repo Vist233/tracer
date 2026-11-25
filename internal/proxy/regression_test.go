@@ -27,7 +27,7 @@ func TestBUG1KeepAliveFiresImmediately(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(2 * time.Millisecond)
 		io.WriteString(w, nonStream)
-	}, func(s *Stage) { s.T.KeepAliveAfter = 0; s.T.KeepAliveEvery = time.Millisecond })
+	}, func(s *Sender) { s.T.KeepAliveAfter = 0; s.T.KeepAliveEvery = time.Millisecond })
 	for i := 0; i < 100; i++ {
 		resp := h.post(plainReq)
 		b, _ := io.ReadAll(resp.Body)
@@ -39,7 +39,7 @@ func TestBUG1KeepAliveFiresImmediately(t *testing.T) {
 	}
 }
 
-func keepAliveStage(s *Stage) {
+func keepAliveStage(s *Sender) {
 	s.T.KeepAliveAfter = 20 * time.Millisecond
 	s.T.KeepAliveEvery = 10 * time.Millisecond
 }
@@ -75,7 +75,7 @@ func TestBUG11StreamKeepAliveThenUpstreamError(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(60 * time.Millisecond)
 		w.WriteHeader(500)
-	}, func(s *Stage) { keepAliveStage(s); s.T.UpstreamHeader = time.Second })
+	}, func(s *Sender) { keepAliveStage(s); s.T.UpstreamHeader = time.Second })
 	resp := h.post(streamReq)
 	events := readEvents(t, resp)
 	h.result()
@@ -93,7 +93,7 @@ func TestBUG11StreamKeepAliveThenFirstContentTimeout(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
-	}, func(s *Stage) { keepAliveStage(s); s.T.FirstContent = 80 * time.Millisecond })
+	}, func(s *Sender) { keepAliveStage(s); s.T.FirstContent = 80 * time.Millisecond })
 	events := readEvents(t, h.post(streamReq))
 	rc := h.result()
 	if len(events) != 1 || lastEventError(t, events) != "upstream_timeout" || rc.Outcome.ErrorCode != "upstream_timeout" {
@@ -165,7 +165,7 @@ func TestBUG14UpstreamErrorTextIsSanitizedEverywhere(t *testing.T) {
 	}, nil)
 	check := func(text string) {
 		t.Helper()
-		for _, secret := range []string{"upstream-secret-key", h.stage.Up.host, h.stage.Up.hostname} {
+		for _, secret := range []string{"upstream-secret-key", h.upstream.host, h.upstream.hostname} {
 			if strings.Contains(text, secret) {
 				t.Fatalf("%s leaks %q: %s", mode, secret, text)
 			}
@@ -291,7 +291,7 @@ func TestBUG16DisconnectIsNotAClientTimeout(t *testing.T) {
 	} {
 		w := failingWriter{httptest.NewRecorder(), c.err}
 		cancelled := false
-		r := &relay{s: &Stage{T: Timeouts{ClientWrite: time.Second}}, w: w, rcw: http.NewResponseController(w),
+		r := &relay{s: &call{Sender: &Sender{T: Timeouts{ClientWrite: time.Second}}}, w: w, rcw: http.NewResponseController(w),
 			cancel: func(error) { cancelled = true }}
 		err := r.write(func() error { _, err := w.Write(nil); return err })
 		var pe *protocol.Error
@@ -336,7 +336,7 @@ func TestBUG17KeepAliveRestartStress(t *testing.T) {
 			time.Sleep(2 * time.Millisecond)
 		}
 		sse(w, 0, evContent("a"), evStop, "[DONE]")
-	}, func(s *Stage) { s.T.KeepAliveAfter = 2 * time.Millisecond; s.T.KeepAliveEvery = time.Millisecond })
+	}, func(s *Sender) { s.T.KeepAliveAfter = 2 * time.Millisecond; s.T.KeepAliveEvery = time.Millisecond })
 	resp := h.post(streamReq)
 	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -355,7 +355,10 @@ func TestBUG18NonStreamKeepAliveUntilTheBodyIsComplete(t *testing.T) {
 		w.(http.Flusher).Flush()
 		time.Sleep(120 * time.Millisecond)
 		io.WriteString(w, nonStream)
-	}, func(s *Stage) { s.T.KeepAliveAfter = 30 * time.Millisecond; s.T.KeepAliveEvery = 20 * time.Millisecond })
+	}, func(s *Sender) {
+		s.T.KeepAliveAfter = 30 * time.Millisecond
+		s.T.KeepAliveEvery = 20 * time.Millisecond
+	})
 	resp := h.post(plainReq)
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -414,5 +417,27 @@ func TestRunningUsageOnEveryEvent(t *testing.T) {
 		if o.Usage.CompletionTokens != want || o.UsageSource != src {
 			t.Errorf("cut %v: %+v", cut, o)
 		}
+	}
+}
+
+// The body is made of pieces, so the transport must be able to read it again: a pooled connection that the
+// upstream closed meanwhile is replaced by a new one without the client noticing.
+func TestPooledConnectionClosedByTheUpstream(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if !json.Valid(b) || int64(len(b)) != r.ContentLength {
+			t.Errorf("body %q length %d", b, r.ContentLength)
+		}
+		io.WriteString(w, nonStream)
+	}, nil)
+	for range 40 {
+		resp := h.post(plainReq)
+		if resp.StatusCode != 200 {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		resp.Body.Close()
+		h.result()
+		h.upstreamServer.CloseClientConnections()
 	}
 }

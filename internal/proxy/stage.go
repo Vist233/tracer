@@ -1,8 +1,8 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptrace"
 	"sync"
@@ -54,9 +54,9 @@ func NewMetrics(r *telemetry.Registry) *Metrics {
 	}
 }
 
-// Stage is the last pipeline stage: it writes the response itself.
-type Stage struct {
-	Up                  *Upstream
+// Sender sends one request to one upstream and relays the answer. It decides nothing: which upstream, which
+// body and what a failure means are the dispatch stage's.
+type Sender struct {
 	Clock               clock.Clock
 	T                   Timeouts
 	MaxResponseBytes    int64
@@ -64,16 +64,40 @@ type Stage struct {
 	M                   *Metrics
 }
 
-func (*Stage) Name() string { return "proxy" }
+// Failure is what the upstream did when Send returns an error, for whoever decides what it means. Status 0
+// means no usable response (connect error, timeout, broken answer).
+type Failure struct {
+	Status  int
+	Header  http.Header
+	Body    []byte // at most 64 KB
+	Started bool   // the client has received a status line: nothing else may be tried
+}
+
+const maxFailureBody = 64 << 10
+
+// call is one Send.
+type call struct {
+	*Sender
+	up   *Upstream
+	fail Failure
+}
 
 var bufPool = sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}
 
-// Run sends the request and relays the answer.
-func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) error {
-	chat := rc.Req
-	body := chat.Apply(protocol.Rewrite{IncludeUsage: true}) // forced usage (P1-7); no copy if unchanged
-	rc.Upstream = s.Up.Name
+// Send sends body to up and relays the answer to w. On success the answer is complete and Failure is empty.
+// An error with nothing sent to the client (Started false) has left w untouched, so another upstream may be tried.
+func (s *Sender) Send(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext, up *Upstream, body protocol.Pieces) (Failure, error) {
+	c := &call{Sender: s, up: up}
+	err := c.run(ctx, w, rc, body)
+	if err == nil {
+		return Failure{}, nil
+	}
+	return c.fail, err
+}
 
+func (s *call) run(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext, body protocol.Pieces) error {
+	chat := rc.Req
+	rc.Upstream = s.up.Name
 	total := s.T.NonStreamTotal
 	if chat.Stream {
 		total = s.T.StreamTotal
@@ -85,11 +109,14 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 	defer cancel(nil)
 
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(upCtx, s.trace(rc)),
-		http.MethodPost, s.Up.BaseURL+"/v1/chat/completions", bytes.NewReader(body))
+		http.MethodPost, s.up.BaseURL+"/v1/chat/completions", body.Reader())
 	if err != nil {
 		return protocol.Internal()
 	}
-	setUpstreamHeaders(req.Header, rc.ID, s.Up.APIKey, chat.Stream, len(body))
+	// The pieces can be read again, so the transport can resend on a pooled connection that turned out dead.
+	req.ContentLength = int64(body.Len())
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(body.Reader()), nil }
+	setUpstreamHeaders(req.Header, rc.ID, s.up.APIKey, chat.Stream, body.Len())
 
 	if chat.Stream {
 		return s.stream(ctx, upCtx, cancel, w, rc, req, len(rc.Body), total)
@@ -98,7 +125,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 }
 
 // trace records when the connection was obtained and whether it came from the pool.
-func (s *Stage) trace(rc *reqctx.RequestContext) *httptrace.ClientTrace {
+func (s *call) trace(rc *reqctx.RequestContext) *httptrace.ClientTrace {
 	return &httptrace.ClientTrace{GetConn: func(string) {
 		rc.Marks.Set(reqctx.UpGetConn, s.Clock.Now())
 	}, GotConn: func(info httptrace.GotConnInfo) {
