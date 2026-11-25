@@ -6,7 +6,8 @@
 // Invariants:
 //   - a lease is given back exactly once, however the request ends;
 //   - a rest is only ever lengthened by failures; only a successful probe ends it early or at its end;
-//   - when a rest is over, exactly one request goes through as a probe until its result is known.
+//   - when a rest is over, exactly one request goes through as a probe until the place begins to answer;
+//   - failures of requests that were out together count once; those from before Clear not at all.
 //
 // Windows (5 hours, week) are not here: the provider's refusal is the only signal (D-52). They would be a
 // new kind of state in this package and nowhere else.
@@ -27,14 +28,18 @@ type Book struct {
 // key is a channel, or one model on it.
 type key struct{ channel, model string }
 
+// place has one small lock: its fields must change together, and a string of atomics let a burst of failures
+// count many times (BUG-23). It is held for a few instructions and never together with another place's.
 type place struct {
-	inflight atomic.Int64
-	rest     atomic.Int64 // Unix nanoseconds; 0 = not resting
-	probing  atomic.Bool
-	fails    atomic.Int64 // failures in a row that caused a rest
-	strikes  atomic.Int64 // failures in a row, resting or not
-	requests atomic.Uint64
-	spent    atomic.Int64 // micro-dollars
+	mu       sync.Mutex
+	inflight int64
+	requests uint64
+	spent    int64     // micro-dollars
+	rest     time.Time // zero = not resting
+	probing  bool
+	fails    int    // rests in a row
+	strikes  int    // failures in a row, resting or not
+	epoch    uint64 // counts Clear: what an older request learned is about the old configuration (BUG-24)
 }
 
 // New returns an empty book.
@@ -56,11 +61,19 @@ func (b *Book) place(k key) *place {
 	return p
 }
 
-// Lease is one request's hold on a channel and a model.
+// Lease is one request's hold on a channel and a model. Its methods belong to the request's goroutine; ending
+// it twice is safe from any.
 type Lease struct {
-	channel, model           *place
-	probeChannel, probeModel bool
-	done                     atomic.Bool
+	channel, model hold
+	done           atomic.Bool
+}
+
+// hold is what one request knew about a place when it entered.
+type hold struct {
+	p     *place
+	probe bool
+	fails int
+	epoch uint64
 }
 
 // probeRetry is when to ask again while somebody else's probe is out.
@@ -68,8 +81,7 @@ const probeRetry = time.Second
 
 // Ready reports whether the place could take a request now, without taking it; until is when to ask again.
 func (b *Book) Ready(channel, model string, now time.Time) (ok bool, until time.Time) {
-	c, m := b.place(key{channel, ""}), b.place(key{channel, model})
-	u1, u2 := c.blocked(now), m.blocked(now)
+	u1, u2 := b.place(key{channel, ""}).blocked(now), b.place(key{channel, model}).blocked(now)
 	if u2.After(u1) {
 		u1 = u2
 	}
@@ -77,13 +89,18 @@ func (b *Book) Ready(channel, model string, now time.Time) (ok bool, until time.
 }
 
 func (p *place) blocked(now time.Time) time.Time {
-	r := p.rest.Load()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.blockedLocked(now)
+}
+
+func (p *place) blockedLocked(now time.Time) time.Time {
 	switch {
-	case r == 0:
+	case p.rest.IsZero():
 		return time.Time{}
-	case now.UnixNano() < r:
-		return time.Unix(0, r)
-	case p.probing.Load():
+	case now.Before(p.rest):
+		return p.rest
+	case p.probing:
 		return now.Add(probeRetry)
 	}
 	return time.Time{}
@@ -91,43 +108,42 @@ func (p *place) blocked(now time.Time) time.Time {
 
 // Reserve takes the place, or says when to ask again.
 func (b *Book) Reserve(channel, model string, now time.Time) (*Lease, time.Time) {
-	l := &Lease{channel: b.place(key{channel, ""}), model: b.place(key{channel, model})}
-	var until time.Time
-	if l.probeChannel, until = l.channel.enter(now); !until.IsZero() {
+	l := &Lease{channel: hold{p: b.place(key{channel, ""})}, model: hold{p: b.place(key{channel, model})}}
+	if until := l.channel.enter(now); !until.IsZero() {
 		return nil, until
 	}
-	if l.probeModel, until = l.model.enter(now); !until.IsZero() {
-		if l.probeChannel {
-			l.channel.probing.Store(false) // give the first probe back: this request does not go out
-		}
+	if until := l.model.enter(now); !until.IsZero() {
+		l.channel.leave() // give the channel back, its probe too: this request does not go out
 		return nil, until
-	}
-	for _, p := range []*place{l.channel, l.model} {
-		p.inflight.Add(1)
-		p.requests.Add(1)
 	}
 	return l, time.Time{}
 }
 
-func (p *place) enter(now time.Time) (probe bool, until time.Time) {
-	r := p.rest.Load()
-	switch {
-	case r == 0:
-		return false, time.Time{}
-	case now.UnixNano() < r:
-		return false, time.Unix(0, r)
-	case !p.probing.CompareAndSwap(false, true):
-		return false, now.Add(probeRetry)
+func (h *hold) enter(now time.Time) (until time.Time) {
+	p := h.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if until = p.blockedLocked(now); !until.IsZero() {
+		return until
 	}
-	// The probe is ours, but a failure may have lengthened the rest, or a success ended it, since r was read.
-	if r = p.rest.Load(); r == 0 || now.UnixNano() < r {
-		p.probing.Store(false)
-		if r == 0 {
-			return false, time.Time{}
-		}
-		return false, time.Unix(0, r)
+	h.probe = !p.rest.IsZero()
+	p.probing = p.probing || h.probe
+	h.fails, h.epoch = p.fails, p.epoch
+	p.inflight++
+	p.requests++
+	return time.Time{}
+}
+
+// leave undoes enter.
+func (h *hold) leave() {
+	p := h.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inflight--
+	p.requests--
+	if h.probe && h.epoch == p.epoch {
+		p.probing = false
 	}
-	return true, time.Time{}
 }
 
 // Rest says what must rest after a failure. A zero Until rests nothing.
@@ -139,12 +155,41 @@ type Rest struct {
 	After int
 }
 
-// Fails is the number of failures in a row that rested the channel or the model, before this one.
+// Fails is the number of rests in a row before this request was sent. Requests that were out together see the
+// same number, so a burst that fails together is one step of a ladder, not many (BUG-23).
 func (l *Lease) Fails(channel bool) int {
 	if channel {
-		return int(l.channel.fails.Load())
+		return l.channel.fails
 	}
-	return int(l.model.fails.Load())
+	return l.model.fails
+}
+
+// Answered says that the place has begun to answer. The lease stays; a probe has proved its point, so others
+// need not wait for the end of a long answer (BUG-26).
+func (l *Lease) Answered() {
+	if l.done.Load() {
+		return
+	}
+	l.channel.answered()
+	l.model.answered()
+}
+
+func (h *hold) answered() {
+	if !h.probe { // the common case takes no lock
+		return
+	}
+	p := h.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	h.recoverLocked()
+}
+
+// recoverLocked ends the rest this hold is the probe of.
+func (h *hold) recoverLocked() {
+	if h.probe && h.epoch == h.p.epoch {
+		h.p.rest, h.p.probing, h.p.fails, h.p.strikes = time.Time{}, false, 0, 0
+	}
+	h.probe, h.fails = false, 0
 }
 
 // Success gives the lease back: the place answered.
@@ -161,41 +206,45 @@ func (l *Lease) end(ok bool, r Rest, microUSD int64) (rested bool) {
 	if !l.done.CompareAndSwap(false, true) {
 		return false
 	}
-	for _, e := range []struct {
-		p       *place
-		probe   bool
-		resting bool
-	}{{l.channel, l.probeChannel, r.Channel && !r.Until.IsZero()}, {l.model, l.probeModel, !r.Channel && !r.Until.IsZero()}} {
-		e.p.inflight.Add(-1)
-		e.p.spent.Add(microUSD)
-		if ok {
-			e.p.strikes.Store(0)
-		}
-		if e.resting && (e.p.strikes.Add(1) >= int64(r.After) || e.probe) {
-			e.p.lengthen(r.Until)
-			e.p.fails.Add(1)
-			rested = true
-		}
-		if e.probe {
-			if ok {
-				e.p.rest.Store(0)
-				e.p.fails.Store(0)
-			}
-			e.p.probing.Store(false) // last: the next probe must see the result
-		}
+	a, b := r, r
+	if r.Channel {
+		b.Until = time.Time{}
+	} else {
+		a.Until = time.Time{}
 	}
-	return rested
+	ra, rb := l.channel.end(ok, a, microUSD), l.model.end(ok, b, microUSD)
+	return ra || rb
 }
 
-// lengthen moves the rest to a later time, never an earlier one.
-func (p *place) lengthen(until time.Time) {
-	n := until.UnixNano()
-	for {
-		cur := p.rest.Load()
-		if cur >= n || p.rest.CompareAndSwap(cur, n) {
-			return
+func (h *hold) end(ok bool, r Rest, microUSD int64) (rested bool) {
+	p := h.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inflight--
+	p.spent += microUSD
+	if h.epoch != p.epoch {
+		return false // it ran on a configuration that is gone
+	}
+	if ok {
+		p.strikes = 0
+		h.recoverLocked()
+	}
+	if !r.Until.IsZero() {
+		p.strikes++
+		if p.strikes >= r.After || h.probe {
+			rested = true
+			if r.Until.After(p.rest) { // a rest is only ever lengthened
+				p.rest = r.Until
+			}
+			if p.fails == h.fails {
+				p.fails++
+			}
 		}
 	}
+	if h.probe {
+		p.probing = false
+	}
+	return rested
 }
 
 // Clear ends every rest of a channel (its configuration changed: a new key deserves a try).
@@ -204,8 +253,10 @@ func (b *Book) Clear(channel string) {
 	defer b.mu.RUnlock()
 	for k, p := range b.places {
 		if k.channel == channel {
-			p.rest.Store(0)
-			p.fails.Store(0)
+			p.mu.Lock()
+			p.rest, p.probing, p.fails, p.strikes = time.Time{}, false, 0, 0
+			p.epoch++
+			p.mu.Unlock()
 		}
 	}
 }
@@ -225,14 +276,17 @@ func (b *Book) Stats() []Stat {
 	defer b.mu.RUnlock()
 	out := make([]Stat, 0, len(b.places))
 	for k, p := range b.places {
-		s := Stat{Channel: k.channel, Model: k.model, Inflight: p.inflight.Load(), Requests: p.requests.Load(), SpentMicroUSD: p.spent.Load()}
-		if r := p.rest.Load(); r != 0 {
-			s.RestUntil = time.Unix(0, r)
-		}
-		out = append(out, s)
+		p.mu.Lock()
+		out = append(out, Stat{Channel: k.channel, Model: k.model, Inflight: p.inflight, Requests: p.requests, SpentMicroUSD: p.spent, RestUntil: p.rest})
+		p.mu.Unlock()
 	}
 	return out
 }
 
 // Inflight is the number of requests a channel is serving.
-func (b *Book) Inflight(channel string) int64 { return b.place(key{channel, ""}).inflight.Load() }
+func (b *Book) Inflight(channel string) int64 {
+	p := b.place(key{channel, ""})
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.inflight
+}

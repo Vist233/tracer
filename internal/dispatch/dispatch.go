@@ -226,6 +226,7 @@ func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.R
 		rc.Decision.Attempts = append(rc.Decision.Attempts, a)
 		s.m.Attempts.With(ch.ID, verdict).Inc()
 	}
+	rc.OnContent = lease.Answered
 	f, err := s.send(ctx, w, rc, ch.up, body)
 	var pe *protocol.Error
 	switch {

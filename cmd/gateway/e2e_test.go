@@ -309,6 +309,39 @@ func TestE2ELimitAndReset(t *testing.T) {
 	}
 }
 
+// TestE2EBUG26: the probe after a rest is somebody's long answer. Its first content proves the place works, so
+// others must not wait for its end.
+func TestE2EBUG26OthersNeedNotWaitForTheProbesEnd(t *testing.T) {
+	e2eSkip(t)
+	defer mockFaults(t, `{}`)
+	until := time.Now().Add(1500 * time.Millisecond)
+	mockFaults(t, fmt.Sprintf(`{"limit_until_ms":%d,"error_body":"{\"error\":{\"message\":\"usage limit\",\"resetAt\":%d}}"}`, until.UnixMilli(), until.UnixMilli()))
+	if a := e2eAsk(t, false, 5); a.status != 503 {
+		t.Fatalf("limited: %d", a.status)
+	}
+	time.Sleep(time.Until(until.Add(1200 * time.Millisecond)))
+	resp, err := http.Post("http://"+e2ePublic+"/v1/chat/completions", "application/json", strings.NewReader(chatBody(true, 600)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sr := protocol.NewSSEReader(resp.Body, nil)
+	for {
+		ev, err := sr.Next()
+		if err != nil {
+			t.Fatal("the probe ended without content")
+		}
+		if c, _ := protocol.ClassifyChunk(ev.Data); c.HasContent {
+			break
+		}
+	}
+	for range 5 {
+		if a := e2eAsk(t, true, 5); a.status != 200 || !a.done {
+			t.Fatalf("while the probe is still answering: %d", a.status)
+		}
+	}
+}
+
 // mockRequests returns the mock's request counter as text, so any change shows.
 func mockRequests(t *testing.T) string {
 	resp, err := http.Get("http://" + os.Getenv("LLMGW_E2E_MOCK") + "/metrics")

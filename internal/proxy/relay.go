@@ -161,6 +161,7 @@ func (r *relay) loop(body io.Reader) error {
 			if !r.gotContent {
 				r.gotContent = true
 				r.rc.Marks.Set(reqctx.UpContent, now)
+				r.rc.Content()
 			}
 		}
 		// The first-content timer runs until content arrives; from then on, every event pushes

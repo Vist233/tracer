@@ -26,7 +26,7 @@ const (
 	Rate          // a short limit: per second, per minute, concurrency
 	Plan          // a plan's window is used up
 	Overload      // the provider cannot answer now, or cannot be reached
-	Cut           // the answer broke after the client received some of it
+	Cut           // the answer broke without a word after the client received something
 )
 
 func (k Kind) String() string {
@@ -57,10 +57,12 @@ const (
 
 // Failure is what came back from a failed attempt. Status 0 means no response (connect error, timeout).
 type Failure struct {
-	Status  int
-	Header  http.Header
-	Body    []byte // bounded by the caller
-	Started bool   // the client has already received part of the answer
+	Status int
+	Header http.Header
+	Body   []byte // bounded by the caller
+	// Started: the client has already received something, so nothing else may be tried. What the provider said
+	// still counts: a limit that arrives after keep-alive began is a limit (BUG-25).
+	Started bool
 }
 
 // Verdict is the meaning of a failure. RetryAt is zero when the provider named no (believable) time.
@@ -74,8 +76,8 @@ const maxScan = 64 << 10 // bytes of an error body that are looked at
 
 // Classify says what a failure means. The profile's own rules come first, then the general ones.
 func (p *Profile) Classify(f Failure, now time.Time) Verdict {
-	if f.Started {
-		return Verdict{Kind: Cut, Scope: ScopeNone}
+	if f.Started && f.Status < 400 && len(f.Body) == 0 {
+		return Verdict{Kind: Cut, Scope: ScopeNone} // it broke and said nothing
 	}
 	if f.Status == 0 {
 		return Verdict{Kind: Overload, Scope: ScopeChannel}

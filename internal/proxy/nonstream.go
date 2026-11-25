@@ -93,6 +93,7 @@ func (s *call) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc *
 		}
 		if chunk.HasContent {
 			rc.Marks.Set(reqctx.UpContent, now)
+			rc.Content()
 		}
 	}
 	estimateUsage(rc, bodyLen, 0, s.SettleBytesPerToken)

@@ -61,6 +61,9 @@ func TestClassify(t *testing.T) {
 		{"redirect", Failure{Status: 302}, Overload, ScopeModel, time.Time{}, ""},
 		{"no response", Failure{}, Overload, ScopeChannel, time.Time{}, ""},
 		{"cut", Failure{Status: 200, Started: true}, Cut, ScopeNone, time.Time{}, ""},
+		{"BUG-25: a limit after keep-alive began", Failure{Status: 429, Started: true, Header: h("Retry-After", "7")}, Rate, ScopeModel, in(7 * time.Second), ""},
+		{"BUG-25: no money after keep-alive began", Failure{Status: 402, Started: true}, Money, ScopeChannel, time.Time{}, ""},
+		{"BUG-25: an error event in a stream", Failure{Status: 200, Started: true, Body: []byte(`{"error":{"message":"You've reached your 5-hour usage limit. Resets in 2h","type":"rate_limit_error"}}`)}, Plan, ScopeChannel, in(2 * time.Hour), ""},
 		{"not found", Failure{Status: 404}, Config, ScopeModel, time.Time{}, ""},
 		{"too large", Failure{Status: 413}, Client, ScopeNone, time.Time{}, ""},
 	} {

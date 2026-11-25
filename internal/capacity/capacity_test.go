@@ -159,7 +159,7 @@ func TestChaosLeavesNothing(t *testing.T) {
 					}
 					continue
 				}
-				if l.probeModel && probes[w%2].Add(1) != 1 {
+				if l.model.probe && probes[w%2].Add(1) != 1 {
 					t.Error("two probes of one model at once")
 				}
 				end := func() {
@@ -172,8 +172,11 @@ func TestChaosLeavesNothing(t *testing.T) {
 						l.Success(1)
 					}
 				}
-				if l.probeModel {
+				if l.model.probe {
 					probes[w%2].Add(-1) // before ending: afterwards another probe may start
+				}
+				if r.IntN(3) == 0 {
+					l.Answered()
 				}
 				end()
 				if r.IntN(3) == 0 {
@@ -192,7 +195,7 @@ func TestChaosLeavesNothing(t *testing.T) {
 		}
 	}
 	for k, p := range b.places {
-		if p.probing.Load() {
+		if p.probing {
 			t.Fatalf("%v: a probe was never given back", k)
 		}
 	}
@@ -234,5 +237,78 @@ func TestBUG22ItTakesSeveralFailuresInARow(t *testing.T) {
 	}
 	if !fail(t0.Add(time.Minute)) {
 		t.Fatal("a failed probe must rest again")
+	}
+}
+
+// BUG-23: requests that were out together and failed together are one failure. Without that, a burst that meets
+// an empty account climbs the whole ladder (30 minutes to 7 days) at once.
+func TestBUG23ABurstOfFailuresCountsOnce(t *testing.T) {
+	for range 100 {
+		b := New()
+		ls := make([]*Lease, 50)
+		for i := range ls {
+			ls[i] = take(t, b, t0)
+		}
+		var wg sync.WaitGroup
+		for _, l := range ls {
+			wg.Go(func() {
+				if n := l.Fails(true); n != 0 {
+					t.Errorf("rung %d for a request sent before the first rest", n)
+				}
+				l.Fail(Rest{Channel: true, Until: t0.Add(time.Minute)})
+			})
+		}
+		wg.Wait()
+		if n := take(t, b, t0.Add(time.Minute)).Fails(true); n != 1 {
+			t.Fatalf("%d failures counted", n)
+		}
+	}
+}
+
+// BUG-24: a request sent with the old key must not rest the channel after a reload brought a new one.
+func TestBUG24AFailureFromBeforeClearSaysNothing(t *testing.T) {
+	b := New()
+	old := take(t, b, t0)
+	b.Clear("c")
+	if old.Fail(Rest{Channel: true, Until: t0.Add(time.Hour)}) {
+		t.Fatal("rested by a request of the old configuration")
+	}
+	if ok, _ := b.Ready("c", "m", t0); !ok {
+		t.Fatal("resting")
+	}
+	for _, s := range b.Stats() {
+		if s.Inflight != 0 {
+			t.Fatalf("left over: %+v", s)
+		}
+	}
+}
+
+// BUG-26: the first content of a probe opens the place for everybody; the probe itself may still fail later.
+func TestBUG26AnAnsweringProbeOpensThePlace(t *testing.T) {
+	b := New()
+	take(t, b, t0).Fail(Rest{Channel: true, Until: t0.Add(time.Minute)})
+	now := t0.Add(time.Minute)
+	probe := take(t, b, now)
+	if l, _ := b.Reserve("c", "m", now); l != nil {
+		t.Fatal("two probes")
+	}
+	probe.Answered()
+	probe.Answered()
+	take(t, b, now).Success(0)
+	if n := probe.Fails(true); n != 0 {
+		t.Fatalf("rung %d after recovery", n)
+	}
+	probe.Fail(Rest{Channel: true, Until: now.Add(time.Minute), After: 3}) // one strike, no longer a probe
+	take(t, b, now).Cancel()
+	probe.Answered() // after the end: nothing
+	idleBook(t, b)
+}
+
+func idleBook(t *testing.T, b *Book) {
+	t.Helper()
+	for _, s := range b.Stats() {
+		if s.Inflight != 0 {
+			t.Fatalf("left over: %+v", s)
+		}
 	}
 }

@@ -40,6 +40,8 @@ type RequestContext struct {
 	Response Response       // what has been sent to the client so far
 	Outcome  Outcome        // how the request ended
 
+	OnContent func() // set by the stage that chose the upstream; the sender calls it at the first content
+
 	finalizers  []func(*RequestContext)
 	finished    bool
 	bodyRelease func()
@@ -119,6 +121,13 @@ func New(id string, start time.Time) *RequestContext {
 // resource, so the give-back is registered before anything can fail.
 func (rc *RequestContext) OnFinish(f func(*RequestContext)) {
 	rc.finalizers = append(rc.finalizers, f)
+}
+
+// Content reports that the upstream has begun to answer.
+func (rc *RequestContext) Content() {
+	if rc.OnContent != nil {
+		rc.OnContent()
+	}
 }
 
 // Finish runs the finalizers in reverse order, once. A panicking finalizer does not stop the
