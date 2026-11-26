@@ -56,7 +56,26 @@ Another and slower machine than §1.1 (direct alone takes 0.80 ms at 50/s here),
 | overlap fixed only (42e8311) | 0% | 105 | 100% |
 | **overlap and time (cbfec0b and later)** | **80.0%** (the provider's own rate) | all 18,089 | 100% (20% of them at the second place) |
 
-One run of the first row ("two") was invalid (generator late); the 0% rows were valid. `limit`, `failover`, `overload`, `burst`: in progress, results in `bin/load/results/*-final`.
+One run of the first row ("two") was invalid (generator late); the 0% rows were valid.
+
+### 1.4 Cloud runs of 2026-11-26 (Colab, 8 vCPU Intel 2.2 GHz, gateway on 4 vCPU)
+
+Colab 1 ran the experiments on 2505b56 (before BUG-28..33); Colab 2 ran the whole release on Linux on bdbea2c (with them): 43 of 44 steps passed (race 15×, interleavings, mutations, fuzz, stress plain and race with 0 race reports), the 44th was the `failover` pass mark, now derived from the rule (1.12).
+
+| Question | Number | Note |
+|---|---|---|
+| E1: gateway minus direct, first token p50 | 0.71 / 0.63 / 0.47 / 0.41 / 0.40 ms at 50 / 200 / 500 / 1,000 / 2,000 per s | same shape as §1.2 (OPT-5) |
+| E2: streams at 5 tokens/s | 6,000 open valid (300/s); 8,000 at 400/s all complete, lag p99 10.25 ms at the validity line | 78–101 KB RSS per stream |
+| E2: 30 tokens/s | 2,000 open valid (about 60,000 events/s); above, the generator is late | |
+| repeatability | first token p50 +1.5%, p99 −0.1% | within ±5% |
+| capacity, simulated 4090 | short 2.5/s, mixed 1.72/s, agent 0.48/s | as §1.1 |
+| flaky | one channel 80.0% (the provider's own), two 100% | both versions |
+| limit | 81.1–81.8% answered against 83.1% direct, with 18% fewer sends to the provider | |
+| **failover, one channel** | **33.6% before BUG-30, 80.7% after** (the provider is down 10 of 60 s: 83.3% is the ceiling) | a guessed rest is 5–6 s when alone |
+| failover, two channels | 100%; 1.101 sends per request | 5 s of double sends by design (BUG-27's rule) |
+| overload, burst | as designed: no cap 100%; the 500 cap refuses above it | |
+
+Local runs on the final branch: `make check` all ok (with the database tests), stress plain and race: 0 race reports, 0 panics.
 
 ## 2. Billing under concurrency (the hot-account problem)
 

@@ -68,14 +68,14 @@ Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
 **Resume here (2026-11-26, evening).** Built: phase 1, step 2, step 3.1, and step 4 v1 plus the store side of v2a (D-58): `store` (PostgreSQL: migrations, keys, prices, audit, leases, ledger, heartbeat), `auth` (keys checked before the body), `admin` (REST API) and `cmd/gatewayctl`. BUG-1..38 in `docs/bugs.md`. Each step is measured in `docs/phases/step-4-accounts.md` §12.
-Read in this order: `docs/phases/step-4-accounts.md` §10–§12 (escrow, adopted design, step ledger), `docs/walkthroughs/system-review.md` (principles, process-once, scaling out), `docs/walkthroughs/testing.md` (gates, the seven steps of a fix, D-56), `docs/walkthroughs/concurrency.md` §1, `docs/decisions.md` D-56..D-59.
+Read in this order: `docs/walkthroughs/step-4.md` (the explanation of step 4 as built), `docs/phases/step-4-accounts.md` §10–§13 (escrow, adopted design, step ledger), `docs/walkthroughs/system-review.md` (principles, process-once, scaling out), `docs/walkthroughs/testing.md` (gates, the seven steps of a fix, D-56), `docs/walkthroughs/concurrency.md` §1, `docs/decisions.md` D-56..D-59.
 
-Running when this was written (check first): `make check` and stress plain and race on the last commit's tree (outputs `bin-check.out`, `bin-stress-*.out` in the worktree where they ran, or rerun here); Colab `lgw` (E1, E2, capacity, fault experiments, 2505b56) and `lgw2` (the whole release on Linux, bdbea2c): their results land in `bin/`, then **stop both sessions**. The local `make release` on 2505b56 finished: `limit` invalid (the machine was busy), `failover` 1.101 against 1.1, `docker-tests` failed on BUG-32 (fixed since).
+Nothing is running. All runs of 2026-11-26 are recorded in scorecard §1.4; both Colab sessions are stopped.
 
 Local stores for the tests: `make stores` (own containers `llmgw-postgres` 127.0.0.1:15432, `llmgw-redis` 127.0.0.1:16379); `make check` runs the database tests when they run.
 
 Next, in this order (the plan with sizes and proofs: `docs/phases/step-4-accounts.md` §13):
-1. A1–A3: the `failover` pass mark (a test bug: the rule allows about 5 s of double sends), record every run and stop Colab 2, then v1 complete (launch gate with keys, `/v1/models` per key, a key's models and channels enforced).
+1. A3 (rest of it): the launch gate with keys on. Done on 2026-11-26: the `failover` pass mark, every run recorded, `/v1/models` per key (BUG-40), a key's models and channels enforced (BUG-39).
 2. B1–B6: `budget` in five files (bucket, wallet, budget, stage, sync), measured; E1 on and off, E7.
 3. C1 optional Redis (two files, one setting), D1 scaling out with the budget, E1 deploy for the owner (needs the owner's go-ahead), F1 cache salt for invited people.
 
