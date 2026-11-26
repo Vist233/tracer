@@ -123,6 +123,14 @@ func (c *Config) Validate() error {
 			bad("store.admin_token_env", "environment variable %s must hold at least 32 characters", st.AdminEnv)
 		}
 	}
+	if st := c.Store; st.RedisEnv != "" {
+		if st.PostgresEnv == "" {
+			bad("store.redis_env", "Redis shares limits of keys, which need store.postgres_env")
+		}
+		if st.RedisURL == "" {
+			bad("store.redis_env", "environment variable %s is empty", st.RedisEnv)
+		}
+	}
 	for i, ch := range c.Channels {
 		f := func(name string) string { return fmt.Sprintf("channels[%d].%s", i, name) }
 		if !validID(ch.ID) {

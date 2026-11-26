@@ -49,8 +49,13 @@ pg_url="${LLMGW_PG_URL:-}"
 if [ -z "$pg_url" ] && docker inspect -f '{{.State.Running}}' llmgw-postgres 2>/dev/null | grep -q true; then
   pg_url='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable'
 fi
+# Redis: the own container llmgw-redis, or an explicit LLMGW_REDIS_URL.
+redis_url="${LLMGW_REDIS_URL:-}"
+if [ -z "$redis_url" ] && docker inspect -f '{{.State.Running}}' llmgw-redis 2>/dev/null | grep -q true; then
+  redis_url='redis://127.0.0.1:16379/0'
+fi
 if [ -n "$pg_url" ]; then
-  step stores    "LLMGW_PG_URL='$pg_url' go test -race -count=1 -v ./internal/store ./internal/admin && LLMGW_PG_URL='$pg_url' go test -race -count=1 -v -run 'WithTheDatabase' ./cmd/gateway"
+  step stores    "LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -race -count=1 -v -run 'WithTheDatabase' ./cmd/gateway"
 else
   echo "llmgw-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
 fi
@@ -76,7 +81,7 @@ else
   if [ -x bin/tools/govulncheck ]; then step govulncheck 'bin/tools/govulncheck ./...'; else echo "govulncheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"; fi
   # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
   # stores when available.
-  step coverage    "LLMGW_PG_URL='$pg_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1 && grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' $out/cover-test.log | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
+  step coverage    "LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1 && grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' $out/cover-test.log | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
   if docker info >/dev/null 2>&1; then
     step docker-tests  'scripts/docker.sh test'
     step docker-stress 'scripts/docker.sh stress'

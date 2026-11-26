@@ -183,7 +183,7 @@ func TestSettingsAreFew(t *testing.T) {
 		}
 	}
 	walk(v, "")
-	if n != 18 { // 15, then store.postgres_env, store.instance, store.admin_token_env (D-58)
-		t.Fatalf("%d settings, the list has 18: %s", n, b)
+	if n != 19 { // 15, then store.postgres_env, store.instance, store.admin_token_env (D-58), store.redis_env (D-62)
+		t.Fatalf("%d settings, the list has 19: %s", n, b)
 	}
 }

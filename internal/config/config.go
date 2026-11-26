@@ -58,6 +58,8 @@ type Store struct {
 	PostgresURL string `json:"-"`               // filled by Load, never serialized
 	AdminEnv    string `json:"admin_token_env"` // name of the environment variable holding the admin API token
 	AdminToken  string `json:"-"`
+	RedisEnv    string `json:"redis_env"` // optional: the environment variable holding a Redis URL; limits are shared (D-62)
+	RedisURL    string `json:"-"`
 }
 
 // Estimate holds the token-estimate divisors (D-42, D-43): reserve high, settle low when unsure.

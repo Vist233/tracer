@@ -102,6 +102,17 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		}
 		defer closeStore()
 		bud.UseBank(st)
+		if cfg.Store.RedisURL != "" { // optional: limits shared by every gateway (D-62)
+			lim, warning, err := store.OpenRedis(ctx, cfg.Store.RedisURL)
+			if err != nil {
+				return err
+			}
+			defer lim.Close()
+			if warning != "" {
+				logger.Warn(warning)
+			}
+			bud.UseShared(lim)
+		}
 		who = keys.Who
 		adminAPI = admin.Handler(st, cfg.Store.AdminToken)
 		stages = append(stages, &budget.Stage{B: bud, ReserveBytesPerToken: cfg.Estimate.ReserveBytesPerToken})

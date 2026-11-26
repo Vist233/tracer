@@ -118,6 +118,9 @@ func New(o Options) *Budget {
 // because loading its snapshot sets the prices).
 func (b *Budget) UseBank(k Bank) { b.o.Bank = k }
 
+// UseShared sets where limits are shared (Redis), before the first request.
+func (b *Budget) UseShared(sh Shared) { b.o.Shared = sh }
+
 // SetPrices replaces the price table (from a snapshot). A request keeps the price it was admitted with.
 func (b *Budget) SetPrices(p map[string]Price) { b.prices.Store(&p) }
 

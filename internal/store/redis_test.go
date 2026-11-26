@@ -1,0 +1,119 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"math"
+	mrand "math/rand/v2"
+	"os"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// openRedis connects to the own container llmgw-redis (make stores); every test uses names of its own.
+func openRedis(t *testing.T) (*Limits, string) {
+	t.Helper()
+	url := os.Getenv("LLMGW_REDIS_URL")
+	if url == "" {
+		t.Skip("LLMGW_REDIS_URL not set")
+	}
+	l, _, err := OpenRedis(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Close)
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return l, "t" + hex.EncodeToString(b[:])
+}
+
+// spec is the shared bucket written in Go the way the script computes it (milliseconds, floats): the script must
+// give the same grants and waits for the same random sequence.
+type spec struct{ tokens, at float64 }
+
+func (s *spec) take(limit, per, need, want, now float64) (int64, int64) {
+	if s.at == 0 {
+		s.tokens, s.at = limit, now
+	}
+	rate := limit / per
+	if now > s.at {
+		s.tokens = math.Min(limit, s.tokens+(now-s.at)*rate)
+		s.at = now
+	}
+	if s.tokens >= need {
+		got := math.Min(want, math.Floor(s.tokens))
+		s.tokens -= got
+		return int64(got), 0
+	}
+	return 0, int64(math.Ceil((need - s.tokens) / rate))
+}
+
+func TestLuaBucketEqualsGo(t *testing.T) {
+	l, name := openRedis(t)
+	ctx := context.Background()
+	r := mrand.New(mrand.NewPCG(7, 7))
+	var s spec
+	now := float64(1_700_000_000_000)
+	for i := range 2000 {
+		now += float64(r.IntN(4) * 50) // 0..150 ms in steps of 50
+		need := int64(1 + r.IntN(30))
+		want := need + int64(r.IntN(60))
+		got, wait, err := l.takeAt(ctx, name, 600, time.Minute, need, want, strconv.FormatInt(int64(now), 10))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, w := s.take(600, 60000, float64(need), float64(want), now)
+		if got != g || wait.Milliseconds() != w {
+			t.Fatalf("step %d (need %d want %d): Lua got %d wait %v, Go got %d wait %dms", i, need, want, got, wait, g, w)
+		}
+	}
+}
+
+func TestRedisSlots(t *testing.T) {
+	l, name := openRedis(t)
+	ctx := context.Background()
+	for _, id := range []string{"a", "b"} {
+		if ok, err := l.Acquire(ctx, name, id, 2, time.Minute); err != nil || !ok {
+			t.Fatalf("%s: %v %v", id, ok, err)
+		}
+	}
+	if ok, _ := l.Acquire(ctx, name, "c", 2, time.Minute); ok {
+		t.Fatal("a third slot with limit 2")
+	}
+	if ok, _ := l.Acquire(ctx, name, "a", 2, time.Minute); !ok {
+		t.Fatal("acquiring again with the same id was refused (R-a)")
+	}
+	if err := l.Release(ctx, name, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Release(ctx, name, "a"); err != nil {
+		t.Fatal("releasing twice:", err)
+	}
+	if ok, _ := l.Acquire(ctx, name, "c", 2, 50*time.Millisecond); !ok {
+		t.Fatal("refused after a release")
+	}
+	time.Sleep(120 * time.Millisecond) // c's deadline passes without anybody (R-b)
+	if ok, _ := l.Acquire(ctx, name, "d", 2, time.Minute); !ok {
+		t.Fatal("a slot did not end at its deadline")
+	}
+}
+
+func BenchmarkRedisTake(b *testing.B) {
+	url := os.Getenv("LLMGW_REDIS_URL")
+	if url == "" {
+		b.Skip("LLMGW_REDIS_URL not set")
+	}
+	l, _, err := OpenRedis(context.Background(), url)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer l.Close()
+	ctx := context.Background()
+	for b.Loop() {
+		if _, _, err := l.Take(ctx, "bench", 1<<40, time.Minute, 1, 1); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -32,6 +32,9 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	if cfg.Store.AdminEnv != "" {
 		cfg.Store.AdminToken = getenv(cfg.Store.AdminEnv)
 	}
+	if cfg.Store.RedisEnv != "" {
+		cfg.Store.RedisURL = getenv(cfg.Store.RedisEnv)
+	}
 	cfg.Derive()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
