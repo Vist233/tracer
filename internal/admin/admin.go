@@ -1,14 +1,19 @@
-// Package admin is the REST API through which the owner and the owner's agents change accounts, keys and prices
-// (D-33). It listens only on the loopback admin address and wants a bearer token. A new key is generated here
-// and shown once, in the answer to its creation; afterwards only its prefix exists outside the client.
+// Package admin is the REST API through which the owner and the owner's agents change accounts, keys and prices,
+// and read them, the ledger, usage and the running channels (D-33, D-59). It listens only on the loopback admin
+// address and wants a bearer token. A new key is generated here and shown once, in the answer to its creation;
+// afterwards only its prefix exists outside the client.
 package admin
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/Vist233/tracer/internal/auth"
 	"github.com/Vist233/tracer/internal/reqctx"
@@ -17,17 +22,43 @@ import (
 
 const actor = "admin" // one token today; the audit names who once there are several
 
-// Handler serves the admin API. token "" refuses everything.
-func Handler(st *store.Store, token string) http.Handler {
-	a := &api{st: st}
+// Channel is one configured channel as the running gateway sees it now: never its address or key.
+type Channel struct {
+	ID          string            `json:"id"`
+	GrantedOnly bool              `json:"granted_only"`
+	Models      map[string]string `json:"models"` // public name → the channel's own model
+	Places      []Place           `json:"places"` // the whole channel first, then each model it has served
+}
+
+// Place is the capacity state of a channel or of one model on it (named by the channel's own model). A place
+// whose rest is over keeps RestUntil until a probe succeeds; it is resting only while RestUntil is ahead. The
+// capacity package also keeps a spent counter, left out: nothing fills it (execution-plan.md §7); the money
+// spent per model is in GET /admin/usage.
+type Place struct {
+	Model     string     `json:"model"` // "" = the whole channel
+	Inflight  int64      `json:"inflight"`
+	Requests  uint64     `json:"requests"`
+	RestUntil *time.Time `json:"rest_until,omitempty"`
+	Resting   bool       `json:"resting"`
+}
+
+// Handler serves the admin API. token "" refuses everything. channels reads the running gateway's channels
+// (nil: none).
+func Handler(st *store.Store, token string, channels func() []Channel) http.Handler {
+	a := &api{st: st, channels: channels}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /admin/accounts", a.createAccount)
 	mux.HandleFunc("GET /admin/accounts", a.accounts)
 	mux.HandleFunc("POST /admin/accounts/{id}/credit", a.credit)
+	mux.HandleFunc("POST /admin/accounts/{id}/debit", a.debit)
+	mux.HandleFunc("GET /admin/accounts/{id}/entries", a.entries)
+	mux.HandleFunc("GET /admin/usage", a.usage)
+	mux.HandleFunc("GET /admin/channels", a.listChannels)
 	mux.HandleFunc("POST /admin/keys", a.createKey)
 	mux.HandleFunc("GET /admin/keys", a.keys)
 	mux.HandleFunc("POST /admin/keys/{id}/revoke", a.revokeKey)
 	mux.HandleFunc("POST /admin/prices", a.addPrice)
+	mux.HandleFunc("GET /admin/prices", a.prices)
 	mux.HandleFunc("GET /admin/audit", a.audit)
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +71,10 @@ func Handler(st *store.Store, token string) http.Handler {
 	})
 }
 
-type api struct{ st *store.Store }
+type api struct {
+	st       *store.Store
+	channels func() []Channel
+}
 
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -97,9 +131,19 @@ func (a *api) createAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) credit(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "id must be a number")
+	a.adjust(w, r, "credited_micro_usd", a.st.Credit)
+}
+
+// debit takes money away; at most what is free (balance − held), else 400 with what is free (store.Debit).
+func (a *api) debit(w http.ResponseWriter, r *http.Request) {
+	a.adjust(w, r, "debited_micro_usd", a.st.Debit)
+}
+
+// adjust is a credit or a debit: the same body, the same id rules (R4).
+func (a *api) adjust(w http.ResponseWriter, r *http.Request, done string,
+	write func(ctx context.Context, actor string, account, amount int64, note, id string) error) {
+	id, ok := pathID(w, r)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -114,11 +158,96 @@ func (a *api) credit(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "amount_micro_usd must be positive")
 		return
 	}
-	if err := a.st.Credit(r.Context(), actor, id, in.Amount, in.Note, in.ID); err != nil {
+	if err := write(r.Context(), actor, id, in.Amount, in.Note, in.ID); err != nil {
 		failStore(w, err)
 		return
 	}
-	reply(w, http.StatusOK, map[string]any{"id": id, "credited_micro_usd": in.Amount})
+	reply(w, http.StatusOK, map[string]any{"id": id, done: in.Amount})
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "id must be a number")
+		return 0, false
+	}
+	return id, true
+}
+
+// number reads an optional query number in [lo, hi]; def when absent.
+func number(w http.ResponseWriter, r *http.Request, name string, def, lo, hi int64) (int64, bool) {
+	s := r.URL.Query().Get(name)
+	if s == "" {
+		return def, true
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v < lo || v > hi {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s must be %d to %d", name, lo, hi))
+		return 0, false
+	}
+	return v, true
+}
+
+// entries is one account's ledger, newest first; the next page is ?before= the last id.
+func (a *api) entries(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	limit, ok := number(w, r, "limit", 100, 1, 1000)
+	if !ok {
+		return
+	}
+	before, ok := number(w, r, "before", 0, 1, math.MaxInt64)
+	if !ok {
+		return
+	}
+	out, err := a.st.Entries(r.Context(), id, before, int(limit))
+	if err != nil {
+		failStore(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// usage totals charges per model: ?account= (default every account), ?since= RFC 3339 (default ever).
+func (a *api) usage(w http.ResponseWriter, r *http.Request) {
+	account, ok := number(w, r, "account", 0, 1, math.MaxInt64)
+	if !ok {
+		return
+	}
+	var since time.Time
+	if s := r.URL.Query().Get("since"); s != "" {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "since must be an RFC 3339 time")
+			return
+		}
+		since = t
+	}
+	out, err := a.st.Usage(r.Context(), account, since)
+	if err != nil {
+		failStore(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (a *api) prices(w http.ResponseWriter, r *http.Request) {
+	out, err := a.st.Prices(r.Context())
+	if err != nil {
+		failStore(w, err)
+		return
+	}
+	reply(w, http.StatusOK, out)
+}
+
+func (a *api) listChannels(w http.ResponseWriter, _ *http.Request) {
+	out := []Channel{}
+	if a.channels != nil {
+		out = append(out, a.channels()...)
+	}
+	reply(w, http.StatusOK, out)
 }
 
 func (a *api) accounts(w http.ResponseWriter, r *http.Request) {

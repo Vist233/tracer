@@ -204,3 +204,107 @@ func (s *Store) Audit(ctx context.Context, limit int) ([]AuditRow, error) {
 		return a, err
 	})
 }
+
+// PriceRow is one price as recorded. Current marks the one a request starting now pays.
+type PriceRow struct {
+	ID int64 `json:"id"`
+	NewPrice
+	ValidFrom time.Time `json:"valid_from"`
+	Current   bool      `json:"current"`
+}
+
+// Prices lists every price, each model's newest first.
+func (s *Store) Prices(ctx context.Context) ([]PriceRow, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, model, input, cached, output, max_output, valid_from,
+       valid_from = max(valid_from) FILTER (WHERE valid_from <= now()) OVER (PARTITION BY model)
+  FROM prices ORDER BY model, valid_from DESC`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (p PriceRow, err error) {
+		var current *bool
+		err = r.Scan(&p.ID, &p.Model, &p.Input, &p.Cached, &p.Output, &p.MaxOutput, &p.ValidFrom, &current)
+		p.Current = current != nil && *current
+		return p, err
+	})
+}
+
+// LedgerRow is one entry of an account: a charge (a request, by the gateway's request id), a credit or a debit
+// (by "credit-" or "debit-" and the owner's id). Amount is what the balance gained, negative for charges and
+// debits.
+type LedgerRow struct {
+	ID     int64           `json:"id"`
+	Ref    string          `json:"ref"`
+	Kind   string          `json:"kind"`
+	Amount int64           `json:"amount_micro_usd"`
+	Detail json.RawMessage `json:"detail"`
+	At     time.Time       `json:"at"`
+}
+
+// Entries returns up to limit entries of one account, newest first, older than the entry before (0: from the
+// newest). An account that does not exist is ErrNotFound; one with no entries an empty list.
+func (s *Store) Entries(ctx context.Context, account, before int64, limit int) ([]LedgerRow, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, request_id, kind, amount, detail, at FROM entries
+ WHERE account_id = $1 AND ($2 = 0 OR id < $2) ORDER BY id DESC LIMIT $3`, account, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (e LedgerRow, err error) {
+		var d []byte
+		err = r.Scan(&e.ID, &e.Ref, &e.Kind, &e.Amount, &d, &e.At)
+		e.Detail = d
+		return e, err
+	})
+	if err != nil || len(out) > 0 {
+		return out, err
+	}
+	return []LedgerRow{}, s.exists(ctx, account)
+}
+
+// exists is nil for an account that exists, ErrNotFound for one that does not.
+func (s *Store) exists(ctx context.Context, account int64) error {
+	var ok bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1)`, account).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UsageRow is what one model was charged for. Only charged requests are recorded (a model without a price
+// writes no entry), so a free model does not appear.
+type UsageRow struct {
+	Model    string `json:"model"`
+	Requests int64  `json:"requests"`
+	Input    int64  `json:"input_tokens"`
+	Cached   int64  `json:"cached_tokens"`
+	Output   int64  `json:"output_tokens"`
+	Charged  int64  `json:"charged_micro_usd"`
+}
+
+// Usage totals the charges per model of one account (0: every account) since a time (zero: ever), from the
+// entries the budget writes (detail: model and tokens).
+func (s *Store) Usage(ctx context.Context, account int64, since time.Time) ([]UsageRow, error) {
+	if account != 0 {
+		if err := s.exists(ctx, account); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT coalesce(detail->>'model', ''), count(*), coalesce(sum((detail->>'input')::bigint), 0)::bigint,
+       coalesce(sum((detail->>'cached')::bigint), 0)::bigint, coalesce(sum((detail->>'output')::bigint), 0)::bigint,
+       (-sum(amount))::bigint
+  FROM entries WHERE kind = 'charge' AND ($1 = 0 OR account_id = $1) AND at >= $2
+ GROUP BY 1 ORDER BY 1`, account, since)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (u UsageRow, err error) {
+		err = r.Scan(&u.Model, &u.Requests, &u.Input, &u.Cached, &u.Output, &u.Charged)
+		return u, err
+	})
+}

@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -254,5 +256,117 @@ func TestBUG40ModelsNeedAKeyAndShowTheKeysModels(t *testing.T) {
 			t.Fatalf("the key never worked: %d", code)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The admin API shows the running channels (never their address or key) and /metrics counts resting places:
+// before, a rest was visible only in the request log (execution-plan.md §7).
+func TestAdminChannelsAndRestingPlacesWithTheDatabase(t *testing.T) {
+	url, _ := pgSchema(t)
+	var refuse atomic.Bool
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refuse.Load() {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(429)
+			io.WriteString(w, `{"error":{"message":"slow down"}}`)
+			return
+		}
+		io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}`)
+	}))
+	t.Cleanup(up.Close)
+	const upstreamKey = "sk-upstream-secret-0123456789"
+	g := start(t, up.URL, func(c *config.Config) {
+		withStore(url)(c)
+		c.Channels[0].APIKey = upstreamKey
+	})
+	adm := func(path string) (int, string) {
+		req, _ := http.NewRequest("GET", "http://"+g.admin+path, nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	post := func(path, body string) {
+		req, _ := http.NewRequest("POST", "http://"+g.admin+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	post("/admin/accounts", `{"name":"alice"}`)
+	req, _ := http.NewRequest("POST", "http://"+g.admin+"/admin/keys", strings.NewReader(`{"account_id":1}`))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var k struct{ Key string }
+	json.NewDecoder(resp.Body).Decode(&k)
+	resp.Body.Close()
+	nonStream := []byte(`{"model":"qwen3.6","messages":[{"role":"user","content":"hi"}]}`)
+	for end := time.Now().Add(3 * time.Second); call(g.public, k.Key, nonStream) != 200; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the key never worked")
+		}
+	}
+	if m := metric(t, g.ops, "tracer_places_resting"); m != "0" {
+		t.Fatalf("resting before any refusal: %q", m)
+	}
+	refuse.Store(true)
+	if code := call(g.public, k.Key, nonStream); code == 200 {
+		t.Fatalf("a refusing upstream answered %d", code)
+	}
+	if m := metric(t, g.ops, "tracer_places_resting"); m == "0" || m == "" {
+		t.Fatalf("resting after a 429 with Retry-After: %q", m)
+	}
+	code, body := adm("/admin/channels")
+	var chans []struct {
+		ID     string
+		Models map[string]string
+		Places []struct {
+			Model     string
+			Requests  uint64
+			Inflight  int64
+			RestUntil *time.Time `json:"rest_until"`
+			Resting   bool
+		}
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &chans) != nil || len(chans) != 1 || chans[0].ID != "fake" || chans[0].Models["qwen3.6"] != "qwen3.6" {
+		t.Fatalf("channels: %d %s", code, body)
+	}
+	resting := 0
+	for _, p := range chans[0].Places {
+		if p.Inflight != 0 || p.Requests < 2 {
+			t.Errorf("place %+v", p)
+		}
+		if p.Resting {
+			resting++
+			if p.RestUntil == nil || time.Until(*p.RestUntil) < 30*time.Second {
+				t.Errorf("rest until %v", p.RestUntil)
+			}
+		}
+	}
+	if m := metric(t, g.ops, "tracer_places_resting"); strconv.Itoa(resting) != m {
+		t.Errorf("admin shows %d resting, metrics %s", resting, m)
+	}
+	if strings.Contains(body, upstreamKey) || strings.Contains(body, up.URL) {
+		t.Fatalf("the channel's key or address is shown: %s", body)
+	}
+	// The read endpoints are on the admin listener only.
+	for _, path := range []string{"/admin/channels", "/admin/prices", "/admin/usage", "/admin/accounts/1/entries"} {
+		resp, err := http.Get("http://" + g.public + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 404 {
+			t.Errorf("%s on the public listener: %d", path, resp.StatusCode)
+		}
 	}
 }

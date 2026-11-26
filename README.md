@@ -71,6 +71,8 @@ Verification of this state (2026-11-26):
 
 **Next session (owner, 2026-11-26 night):** run the full release on Colab (not locally: the laptop runs out of ports): `make release` with both stores, which now includes the money interleavings to depth 8, budget and store in the 15 race rounds, and `stress-money` (plain and race). Record it in scorecard §1.8. Then build v3 (docs/phases/v3-journal-queue.md), add its tests, and fix what the runs find. The lost-flush understatement (bugs.md, safe side, at most about a second) is accepted.
 
+Merged from `gaps-admin`: the admin API's missing pieces from the plan and D-59: price list, debit (at most the free money, audited), one account's ledger, usage per model, the running channels (read), the `tracer_places_resting` gauge, and `tracerctl` commands for them (migration 5 adds the `debit` entry kind and an index); phases/step-4-accounts.md §12.
+
 Next, in this order:
 1. Open-loop E1 with keys needs loadgen to send real keys (follow-up); today's number: +3.0–3.5 µs per request (in-process comparison).
 2. Clean up temporary scratchpad worktrees/branches (`fix-open-errors`, `fix-review4`, `rename-tracer`) and decide whether to commit or restore the local `bench/release.txt` laptop baseline.

@@ -232,8 +232,8 @@ baseline; every optimization is the owner's decision with numbers before and aft
 | the body is read before anybody is authenticated | 4.1 (P4-3) — **done** |
 | thinking is not off by default for APIs, although D-24 says so | P4-8 — **done** (BUG-31) |
 | no output cap when the client sets none | 4.3 (P4-7) — **done** (BUG-54, 58, 81) |
-| `capacity` has a spent counter that nothing fills; highlights claimed otherwise (corrected) | 4.3, or delete it |
-| a resting channel is visible in the request log only, not in `/metrics` | small; with 4.5 alerts |
+| `capacity` has a spent counter that nothing fills; highlights claimed otherwise (corrected). `GET /admin/channels` leaves it out; money per model is in `GET /admin/usage` | 4.3, or delete it |
+| a resting channel is visible in the request log only, not in `/metrics` | **done**: `tracer_places_resting` (read at scrape time) and `GET /admin/channels` |
 | no check that a prompt fits a model's context; the provider's 400 is passed on | **decided (D-65)**: one limit, 1M tokens, enforced by the body bound without false refusals; a smaller model answers with its own 400 |
 | answers cut without a word never rest a channel | **done** (BUG-28, 29) |
 | attempts that fail are not priced | 4.3, second ledger |

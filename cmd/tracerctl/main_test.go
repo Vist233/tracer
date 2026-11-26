@@ -39,6 +39,13 @@ func TestCommands(t *testing.T) {
 		{"key revoke 7", `POST /admin/keys/7/revoke `},
 		{"price add qwen3.6 300000 30000 1200000 4096", `POST /admin/prices {"cached":30000,"input":300000,"max_output":4096,"model":"qwen3.6","output":1200000}`},
 		{"audit 5", `GET /admin/audit?limit=5 `},
+		{"account debit 1 300 -id d1 refund", `POST /admin/accounts/1/debit {"amount_micro_usd":300,"id":"d1","note":"refund"}`},
+		{"account entries 1", `GET /admin/accounts/1/entries `},
+		{"account entries 1 -limit 10 -before 42", `GET /admin/accounts/1/entries?before=42&limit=10 `},
+		{"price list", `GET /admin/prices `},
+		{"usage", `GET /admin/usage `},
+		{"usage -account 2 -since 2026-11-26T00:00:00+08:00", `GET /admin/usage?account=2&since=2026-11-26T00%3A00%3A00%2B08%3A00 `},
+		{"channels", `GET /admin/channels `},
 	} {
 		got = nil
 		var out bytes.Buffer
@@ -53,7 +60,8 @@ func TestCommands(t *testing.T) {
 			t.Fatalf("%s: output %q", c.args, out.String())
 		}
 	}
-	for _, bad := range []string{"", "account add", "key add x", "key revoke", "price add m 1 2", "frobnicate"} {
+	for _, bad := range []string{"", "account add", "key add x", "key revoke", "price add m 1 2", "frobnicate",
+		"account debit 1", "account debit x 5", "account entries", "account entries 1 extra", "usage extra", "usage -x 1"} {
 		if err := run(append([]string{"-addr", addr}, strings.Fields(bad)...), "tok", io.Discard, io.Discard); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -98,6 +106,18 @@ func TestR3AccountCreditSendsID(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "ord-7") {
 		t.Fatalf("stderr did not print explicit id: %q", errOut.String())
+	}
+}
+
+// A debit, like a credit, always sends an id and prints it first (R3).
+func TestAccountDebitSendsID(t *testing.T) {
+	_, _, body, note, err := request(strings.Fields("account debit 1 500 fix"))
+	var v map[string]any
+	if err != nil || json.Unmarshal(body, &v) != nil {
+		t.Fatal(err)
+	}
+	if id, _ := v["id"].(string); id == "" || note != "debit id: "+id || v["note"] != "fix" {
+		t.Fatalf("body %v, note %q", v, note)
 	}
 }
 

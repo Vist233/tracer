@@ -20,6 +20,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -172,6 +173,28 @@ func (s *Stage) ModelsFor(who *reqctx.Principal) []string {
 		if slices.ContainsFunc(t.order[m], func(ch *channel) bool { return !ch.GrantedOnly || slices.Contains(who.Channels, ch.ID) }) {
 			out = append(out, m)
 		}
+	}
+	return out
+}
+
+// ChannelStat is one channel's configuration that may be shown (never its address or key) and the state of
+// its places: the whole channel first, then its models by name.
+type ChannelStat struct {
+	ID          string
+	GrantedOnly bool
+	Models      map[string]string
+	Places      []capacity.Stat
+}
+
+// Channels returns the channels of the current table, by id.
+func (s *Stage) Channels() []ChannelStat {
+	t := s.tab.Load()
+	out := make([]ChannelStat, 0, len(t.channels))
+	for _, id := range slices.Sorted(maps.Keys(t.channels)) {
+		ch := t.channels[id]
+		places := ch.cap.Stats()
+		slices.SortFunc(places[1:], func(a, b capacity.Stat) int { return strings.Compare(a.Model, b.Model) })
+		out = append(out, ChannelStat{ID: id, GrantedOnly: ch.GrantedOnly, Models: maps.Clone(ch.Models), Places: places})
 	}
 	return out
 }

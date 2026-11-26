@@ -114,7 +114,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 			bud.UseShared(lim)
 		}
 		who = keys.Who
-		adminAPI = admin.Handler(st, cfg.Store.AdminToken)
+		adminAPI = admin.Handler(st, cfg.Store.AdminToken, func() []admin.Channel { return channelsView(d, clk.Now()) })
 		stages = append(stages, &budget.Stage{B: bud, ReserveBytesPerToken: cfg.Estimate.ReserveBytesPerToken})
 		bctx, cancel := context.WithCancel(context.Background()) // outlives ctx: the loop flushes after the drain
 		done := make(chan struct{})
@@ -144,6 +144,9 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	}
 	reg.GaugeFunc("tracer_open_requests", "Requests in progress.", func() float64 { return float64(srv.OpenRequests()) })
 	reg.GaugeFunc("tracer_body_bytes", "Request-body bytes held in memory (budget D-41).", func() float64 { return float64(srv.BodyBytes()) })
+	reg.GaugeFunc("tracer_places_resting", "Places (a channel, or a model on one) resting after refusals now.", func() float64 {
+		return float64(resting(d, clk.Now()))
+	})
 	reg.GaugeFunc("tracer_goroutines", "Goroutines.", func() float64 { return float64(runtime.NumGoroutine()) })
 	reg.GaugeFunc("tracer_heap_objects_bytes", "Bytes of live heap objects (memory per stream = delta / streams).", heapBytes)
 
@@ -265,6 +268,36 @@ func loadTable(d *dispatch.Stage, cfg config.Config) error {
 	return d.Load(specs, cfg.Routing, proxy.UpstreamOptions{
 		MaxIdleConns: cfg.Pool.MaxIdleConns, IdleConnTimeout: cfg.Pool.IdleConnTimeout, ConnectTimeout: cfg.Timeouts.UpstreamConnect.Std(),
 	})
+}
+
+// channelsView is the admin API's view of the running channels (the seam between dispatch and admin, which
+// may not import each other).
+func channelsView(d *dispatch.Stage, now time.Time) []admin.Channel {
+	var out []admin.Channel
+	for _, ch := range d.Channels() {
+		c := admin.Channel{ID: ch.ID, GrantedOnly: ch.GrantedOnly, Models: ch.Models}
+		for _, p := range ch.Places {
+			pl := admin.Place{Model: p.Model, Inflight: p.Inflight, Requests: p.Requests, Resting: now.Before(p.RestUntil)}
+			if !p.RestUntil.IsZero() {
+				pl.RestUntil = &p.RestUntil
+			}
+			c.Places = append(c.Places, pl)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// resting counts the places resting now, read at scrape time.
+func resting(d *dispatch.Stage, now time.Time) (n int) {
+	for _, ch := range d.Channels() {
+		for _, p := range ch.Places {
+			if now.Before(p.RestUntil) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // heapBytes reads live heap object bytes from runtime/metrics (no stop-the-world, unlike

@@ -6,9 +6,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -48,7 +50,7 @@ func setup(t testing.TB) (*httptest.Server, *store.Store, *pgx.Conn) {
 	if _, err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(Handler(st, token))
+	srv := httptest.NewServer(Handler(st, token, nil))
 	t.Cleanup(func() {
 		srv.Close()
 		st.Close()
@@ -277,6 +279,11 @@ func TestStoreDownAnswers500(t *testing.T) {
 		{"POST", "/admin/keys/1/revoke", ``},
 		{"POST", "/admin/prices", `{"model":"m","input":1,"cached":0,"output":1,"max_output":1}`},
 		{"GET", "/admin/audit", ``},
+		{"POST", "/admin/accounts/1/debit", `{"amount_micro_usd":1}`},
+		{"GET", "/admin/accounts/1/entries", ``},
+		{"GET", "/admin/usage", ``},
+		{"GET", "/admin/usage?account=1", ``},
+		{"GET", "/admin/prices", ``},
 	} {
 		code, body := do(t, srv, c.method, c.path, token, c.body)
 		if code != 500 || !strings.Contains(body, "store error") || strings.Contains(body, "pool") {
@@ -299,5 +306,259 @@ func TestBUG84APriceAboveTheBoundIsRefused(t *testing.T) {
 	}
 	if code, body := do(t, srv, "POST", "/admin/prices", token, `{"model":"m","input":10000000000,"cached":10000000000,"output":10000000000,"max_output":10}`); code != 201 {
 		t.Errorf("the bound itself: %d %s", code, body)
+	}
+}
+
+// auditActions is the audit log, newest first, as a list of actions.
+func auditActions(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	_, body := do(t, srv, "GET", "/admin/audit", token, "")
+	var rows []store.AuditRow
+	if err := json.Unmarshal([]byte(body), &rows); err != nil {
+		t.Fatal(err)
+	}
+	var actions []string
+	for _, r := range rows {
+		actions = append(actions, r.Action)
+	}
+	return strings.Join(actions, ",")
+}
+
+func balanceOf(t *testing.T, st *store.Store, account int64) store.Totals {
+	t.Helper()
+	tot, err := st.TotalsOf(context.Background(), account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tot.Balance != tot.Entries || tot.Held != tot.Leases {
+		t.Fatalf("equations broken: %+v", tot)
+	}
+	return tot
+}
+
+// D-59: a debit takes money away, audited, at most what is free (balance − held), with the credit's id rules.
+func TestDebit(t *testing.T) {
+	srv, st, _ := setup(t)
+	ctx := context.Background()
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"a"}`)
+	do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":1000000}`)
+	// A process holds a block: a quarter of the free money (D-64), 250,000.
+	if g, err := st.Grant(ctx, 1, 100000, 1); err != nil || g.Got != 250000 {
+		t.Fatalf("grant %+v %v", g, err)
+	}
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{`{"amount_micro_usd":750001,"id":"d0"}`, 400}, // one more than is free
+		{`{"amount_micro_usd":0}`, 400},
+		{`{"amount_micro_usd":-1}`, 400},
+		{`{"amount_micro_usd":1,"x":1}`, 400},
+		{`{"amount_micro_usd":300000,"id":"d1","note":"refund"}`, 200},
+		{`{"amount_micro_usd":300000,"id":"d1","note":"refund"}`, 200}, // a retry counts once
+		{`{"amount_micro_usd":1,"id":"d1"}`, 409},                      // the id again for another amount (R4)
+		{`{"amount_micro_usd":450000}`, 200},                           // the rest of the free money
+		{`{"amount_micro_usd":1}`, 400},                                // nothing free: the lease is not touched
+		{`{"amount_micro_usd":300000,"id":"d1","note":"refund"}`, 200}, // a retry answers the same with nothing free
+	} {
+		if code, body := do(t, srv, "POST", "/admin/accounts/1/debit", token, c.body); code != c.want {
+			t.Errorf("debit %s: %d, want %d (%s)", c.body, code, c.want, body)
+		}
+	}
+	if tot := balanceOf(t, st, 1); tot.Balance != 250000 || tot.Held != 250000 {
+		t.Fatalf("after debits: %+v", tot)
+	}
+	if code, body := do(t, srv, "POST", "/admin/accounts/1/debit", token, `{"amount_micro_usd":1}`); !strings.Contains(body, "only 0 micro-dollars are free") {
+		t.Errorf("refusal does not say what is free: %d %s", code, body)
+	}
+	for path, want := range map[string]int{"/admin/accounts/9/debit": 404, "/admin/accounts/x/debit": 400} {
+		if code, _ := do(t, srv, "POST", path, token, `{"amount_micro_usd":1,"id":"d9"}`); code != want {
+			t.Errorf("%s: %d, want %d", path, code, want)
+		}
+	}
+	// A credit id and a debit id live apart: "d1" as a credit is a new credit.
+	if code, _ := do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":5,"id":"d1"}`); code != 200 {
+		t.Errorf("credit with a debit's id: %d", code)
+	}
+	// Successful writes and retries are audited, refusals are not.
+	if got := auditActions(t, srv); got != "account.credit,account.debit,account.debit,account.debit,account.debit,account.credit,account.create" {
+		t.Errorf("audit %s", got)
+	}
+}
+
+// Two debits that each fit alone but not together: exactly one goes through (the account's lock).
+func TestDebitsAtOnceNeverTakeMoreThanIsFree(t *testing.T) {
+	srv, st, _ := setup(t)
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"a"}`)
+	do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":1000}`)
+	codes := make(chan int, 8)
+	for range 8 {
+		go func() {
+			code, _ := do(t, srv, "POST", "/admin/accounts/1/debit", token, `{"amount_micro_usd":600}`)
+			codes <- code
+		}()
+	}
+	ok := 0
+	for range 8 {
+		if <-codes == 200 {
+			ok++
+		}
+	}
+	if tot := balanceOf(t, st, 1); ok != 1 || tot.Balance != 400 {
+		t.Fatalf("%d debits went through, balance %d", ok, tot.Balance)
+	}
+}
+
+// The ledger of one account, newest first, in pages; usage totals charges per model.
+func TestEntriesAndUsage(t *testing.T) {
+	srv, st, _ := setup(t)
+	ctx := context.Background()
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"a"}`)
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"b"}`)
+	do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":1000000,"id":"c1"}`)
+	do(t, srv, "POST", "/admin/accounts/2/credit", token, `{"amount_micro_usd":1000000,"id":"c2"}`)
+	charge := func(req string, account, amount int64, model string, in, cached, out int64) store.Entry {
+		d, _ := json.Marshal(map[string]any{"model": model, "input": in, "cached": cached, "output": out, "source": "upstream"})
+		return store.Entry{RequestID: req, AccountID: account, Amount: -amount, Detail: d}
+	}
+	if _, err := st.Flush(ctx, []store.Entry{
+		charge("r1", 1, 100, "m1", 10, 2, 5),
+		charge("r2", 1, 200, "m1", 20, 0, 7),
+		charge("r3", 1, 50, "m2", 1, 0, 1),
+		charge("r4", 2, 999, "m1", 9, 9, 9),
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	do(t, srv, "POST", "/admin/accounts/1/debit", token, `{"amount_micro_usd":7,"id":"d1","note":"fix"}`)
+
+	page := func(path string) []store.LedgerRow {
+		t.Helper()
+		code, body := do(t, srv, "GET", path, token, "")
+		var rows []store.LedgerRow
+		if code != 200 || json.Unmarshal([]byte(body), &rows) != nil {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		return rows
+	}
+	refs := func(rows []store.LedgerRow) (s []string) {
+		for _, r := range rows {
+			s = append(s, r.Kind+":"+r.Ref+":"+strconv.FormatInt(r.Amount, 10))
+		}
+		return s
+	}
+	all := page("/admin/accounts/1/entries")
+	if got := strings.Join(refs(all), " "); got != "debit:debit-d1:-7 charge:r3:-50 charge:r2:-200 charge:r1:-100 credit:credit-c1:1000000" {
+		t.Fatalf("ledger %s", got)
+	}
+	first := page("/admin/accounts/1/entries?limit=2")
+	next := page("/admin/accounts/1/entries?limit=2&before=" + strconv.FormatInt(first[1].ID, 10))
+	last := page("/admin/accounts/1/entries?limit=2&before=" + strconv.FormatInt(next[1].ID, 10))
+	if got := strings.Join(append(append(refs(first), refs(next)...), refs(last)...), " "); got != strings.Join(refs(all), " ") {
+		t.Fatalf("pages %s", got)
+	}
+	if rows := page("/admin/accounts/1/entries?before=" + strconv.FormatInt(all[len(all)-1].ID, 10)); len(rows) != 0 {
+		t.Fatalf("before the first entry: %v", rows)
+	}
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"empty"}`)
+	if code, body := do(t, srv, "GET", "/admin/accounts/3/entries", token, ""); code != 200 || strings.TrimSpace(body) != "[]" {
+		t.Fatalf("an account without entries: %d %s", code, body)
+	}
+
+	usage := func(path string) string {
+		t.Helper()
+		code, body := do(t, srv, "GET", path, token, "")
+		var rows []store.UsageRow
+		if code != 200 || json.Unmarshal([]byte(body), &rows) != nil {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		var s []string
+		for _, u := range rows {
+			s = append(s, fmt.Sprintf("%s:%d:%d:%d:%d:%d", u.Model, u.Requests, u.Input, u.Cached, u.Output, u.Charged))
+		}
+		return strings.Join(s, " ")
+	}
+	if got := usage("/admin/usage?account=1"); got != "m1:2:30:2:12:300 m2:1:1:0:1:50" {
+		t.Errorf("usage of 1: %s", got)
+	}
+	if got := usage("/admin/usage"); got != "m1:3:39:11:21:1299 m2:1:1:0:1:50" {
+		t.Errorf("usage of all: %s", got)
+	}
+	if got := usage("/admin/usage?account=1&since=" + url.QueryEscape(time.Now().Add(time.Hour).Format(time.RFC3339))); got != "" {
+		t.Errorf("usage since an hour ahead: %s", got)
+	}
+	if got := usage("/admin/usage?account=3"); got != "" {
+		t.Errorf("usage of an account without charges: %s", got)
+	}
+	for path, want := range map[string]int{
+		"/admin/accounts/9/entries":            404,
+		"/admin/accounts/x/entries":            400,
+		"/admin/accounts/1/entries?limit=0":    400,
+		"/admin/accounts/1/entries?limit=1001": 400,
+		"/admin/accounts/1/entries?before=x":   400,
+		"/admin/accounts/1/entries?before=0":   400,
+		"/admin/usage?account=9":               404,
+		"/admin/usage?account=x":               400,
+		"/admin/usage?since=yesterday":         400,
+	} {
+		if code, body := do(t, srv, "GET", path, token, ""); code != want {
+			t.Errorf("%s: %d, want %d (%s)", path, code, want, body)
+		}
+	}
+}
+
+// Every price as recorded, each model's newest first, the one in force marked.
+func TestPriceList(t *testing.T) {
+	srv, _, _ := setup(t)
+	if code, body := do(t, srv, "GET", "/admin/prices", token, ""); code != 200 || strings.TrimSpace(body) != "[]" {
+		t.Fatalf("no prices: %d %s", code, body)
+	}
+	for _, p := range []string{
+		`{"model":"m1","input":1,"cached":0,"output":2,"max_output":10}`,
+		`{"model":"m1","input":3,"cached":1,"output":4,"max_output":20}`,
+		`{"model":"m2","input":5,"cached":0,"output":6,"max_output":30}`,
+	} {
+		if code, body := do(t, srv, "POST", "/admin/prices", token, p); code != 201 {
+			t.Fatalf("%s: %d %s", p, code, body)
+		}
+	}
+	code, body := do(t, srv, "GET", "/admin/prices", token, "")
+	var rows []store.PriceRow
+	if code != 200 || json.Unmarshal([]byte(body), &rows) != nil {
+		t.Fatalf("%d %s", code, body)
+	}
+	var got []string
+	for _, p := range rows {
+		got = append(got, fmt.Sprintf("%s:%d:%d:%d:%d:%v", p.Model, p.Input, p.Cached, p.Output, p.MaxOutput, p.Current))
+	}
+	if s := strings.Join(got, " "); s != "m1:3:1:4:20:true m1:1:0:2:10:false m2:5:0:6:30:true" {
+		t.Fatalf("prices %s", s)
+	}
+	if !strings.Contains(body, `"valid_from"`) {
+		t.Fatalf("no valid_from: %s", body)
+	}
+}
+
+// The running channels as the gateway passes them; never more than it passes.
+func TestChannels(t *testing.T) {
+	srv, _, _ := setup(t)
+	if code, body := do(t, srv, "GET", "/admin/channels", token, ""); code != 200 || strings.TrimSpace(body) != "[]" {
+		t.Fatalf("no channels: %d %s", code, body)
+	}
+	until := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	h := Handler(nil, token, func() []Channel {
+		return []Channel{{ID: "c1", Models: map[string]string{"m": "up-m"}, Places: []Place{
+			{Inflight: 2, Requests: 9},
+			{Model: "up-m", Inflight: 2, Requests: 9, RestUntil: &until, Resting: true},
+		}}}
+	})
+	srv2 := httptest.NewServer(h)
+	defer srv2.Close()
+	code, body := do(t, srv2, "GET", "/admin/channels", token, "")
+	want := `[{"id":"c1","granted_only":false,"models":{"m":"up-m"},"places":[{"model":"","inflight":2,"requests":9,"resting":false},{"model":"up-m","inflight":2,"requests":9,"rest_until":"2030-01-02T03:04:05Z","resting":true}]}]`
+	if code != 200 || strings.TrimSpace(body) != want {
+		t.Fatalf("%d %s", code, body)
+	}
+	if code, _ := do(t, srv2, "GET", "/admin/channels", "", ""); code != 401 {
+		t.Fatalf("without a token: %d", code)
 	}
 }

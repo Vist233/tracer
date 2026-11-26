@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -326,41 +327,63 @@ func (s *Store) Credit(ctx context.Context, actor string, account, amount int64,
 	if amount <= 0 {
 		return fmt.Errorf("store: a credit must be positive")
 	}
-	return s.audited(ctx, actor, "account.credit", func(tx pgx.Tx) (string, any, error) {
-		if id == "" {
-			var b [12]byte
-			_, _ = rand.Read(b[:])
-			id = hex.EncodeToString(b[:])
+	return s.adjust(ctx, actor, "credit", account, amount, note, id)
+}
+
+// Debit takes money away from an account (D-59), with its entry and audit row, in one transaction; id works as
+// in Credit, in a namespace of its own. A debit takes at most the free money, balance − held: held is the sum of
+// the leases, money already handed to processes for requests they admitted, and balance − held may go below zero
+// only by overspend, never by an owner's write. So after a debit balance ≥ held still holds; a larger debit is
+// ErrRefused and changes nothing. Money in idle leases comes back within a minute (or sooner when an account is
+// wanted); debit again then.
+func (s *Store) Debit(ctx context.Context, actor string, account, amount int64, note, id string) error {
+	if amount <= 0 {
+		return fmt.Errorf("store: a debit must be positive")
+	}
+	return s.adjust(ctx, actor, "debit", account, -amount, note, id)
+}
+
+// adjust writes one owner's entry of kind credit or debit (amount signed: what the balance gains) under the
+// account's lock. A repeated id is looked at before the free money, so a retry of a debit that went through
+// answers the same even when the account has nothing free left.
+func (s *Store) adjust(ctx context.Context, actor, kind string, account, amount int64, note, id string) error {
+	if id == "" {
+		var b [12]byte
+		_, _ = rand.Read(b[:])
+		id = hex.EncodeToString(b[:])
+	}
+	return s.audited(ctx, actor, "account."+kind, func(tx pgx.Tx) (string, any, error) {
+		target := fmt.Sprintf("account/%d", account)
+		detail := map[string]any{"amount_micro_usd": max(amount, -amount), "note": note, "id": id, "new": false}
+		var balance, held int64
+		err := tx.QueryRow(ctx, `SELECT balance, held FROM accounts WHERE id = $1 FOR UPDATE`, account).Scan(&balance, &held)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return target, detail, ErrNotFound
 		}
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, account); err != nil {
-			return "", nil, err
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO entries (request_id, account_id, kind, amount, detail)
-SELECT $1, id, 'credit', $3, $4 FROM accounts WHERE id = $2 ON CONFLICT (request_id, kind) DO NOTHING`,
-			"credit-"+id, account, amount, map[string]string{"note": note})
 		if err != nil {
-			return "", nil, err
+			return target, detail, err
 		}
-		if tag.RowsAffected() == 1 {
-			_, err = tx.Exec(ctx, `UPDATE accounts SET balance = balance + $2 WHERE id = $1`, account, amount)
-		} else {
-			var n int
-			if err = tx.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE id = $1`, account).Scan(&n); err != nil {
-				return "", nil, err
-			}
-			if n == 0 {
-				err = ErrNotFound
-			} else {
-				var prevAccount, prevAmount int64
-				if err = tx.QueryRow(ctx, `SELECT account_id, amount FROM entries WHERE request_id = $1 AND kind = 'credit'`, "credit-"+id).Scan(&prevAccount, &prevAmount); err != nil {
-					return "", nil, err
-				}
-				if prevAccount != account || prevAmount != amount {
-					err = fmt.Errorf("%w: credit id %q already used for account %d amount %d", ErrConflict, id, prevAccount, prevAmount)
-				}
-			}
+		var prevAccount, prevAmount int64
+		err = tx.QueryRow(ctx, `SELECT account_id, amount FROM entries WHERE request_id = $1 AND kind = $2`,
+			kind+"-"+id, kind).Scan(&prevAccount, &prevAmount)
+		switch {
+		case err == nil && (prevAccount != account || prevAmount != amount):
+			return target, detail, fmt.Errorf("%w: %s id %q already used for account %d amount %d", ErrConflict, kind, id, prevAccount, max(prevAmount, -prevAmount))
+		case err == nil:
+			return target, detail, nil // a retry: done before
+		case !errors.Is(err, pgx.ErrNoRows):
+			return target, detail, err
 		}
-		return fmt.Sprintf("account/%d", account), map[string]any{"amount_micro_usd": amount, "note": note, "id": id, "new": tag.RowsAffected() == 1}, err
+		if amount < 0 && balance-held < -amount {
+			return target, detail, fmt.Errorf("%w: only %d micro-dollars are free (balance %d, held by open leases %d)", ErrRefused, max(balance-held, 0), balance, held)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO entries (request_id, account_id, kind, amount, detail) VALUES ($1, $2, $3, $4, $5)`,
+			kind+"-"+id, account, kind, amount, map[string]string{"note": note}); err != nil {
+			return target, detail, err
+		}
+		detail["new"] = true
+		_, err = tx.Exec(ctx, `UPDATE accounts SET balance = balance + $2 WHERE id = $1`, account, amount)
+		return target, detail, err
 	})
 }
 
