@@ -1,8 +1,7 @@
 # mockllm
 
 A simulated LLM inference server for developing and benchmarking the gateway without GPUs.
-Standalone tool (D-38): its own Go module, standard library only, talks to the gateway over HTTP.
-Brief: [../../docs/phases/phase-0.md](../../docs/phases/phase-0.md).
+Standalone tool: its own Go module, standard library only, talks to the gateway over HTTP.
 
 ## What it models
 
