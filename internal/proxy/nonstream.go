@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // nonStream handles a request without stream: wait for the whole answer (bounded), read its usage,

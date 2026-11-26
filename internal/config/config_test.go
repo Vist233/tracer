@@ -28,7 +28,7 @@ func TestExampleConfigLoads(t *testing.T) {
 		}
 		return ""
 	}
-	cfg, err := Load(filepath.Join("..", "..", "configs", "gateway.example.json"), env)
+	cfg, err := Load(filepath.Join("..", "..", "configs", "tracer.example.json"), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestLaunchGateAllowsPublicWithStore(t *testing.T) {
 		case "K":
 			return "upstream-secret"
 		case "PG":
-			return "postgres://postgres@127.0.0.1:5432/llmgw?sslmode=disable"
+			return "postgres://postgres@127.0.0.1:5432/tracer?sslmode=disable"
 		}
 		return ""
 	}

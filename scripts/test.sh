@@ -32,7 +32,7 @@ fuzz() { # seconds
 
 echo "== $mode, commit $(git describe --always --dirty --abbrev=12)"
 step format      'test -z "$(gofmt -s -l .)" || { gofmt -s -l .; exit 1; }'
-step vet         'go vet ./... && go vet -tags e2e ./cmd/gateway && go vet -tags stress ./cmd/gateway && go vet -tags live ./cmd/gateway && (cd tools/mockllm && go vet ./...) && (cd tools/loadgen && go vet ./...)'
+step vet         'go vet ./... && go vet -tags e2e ./cmd/tracer && go vet -tags stress ./cmd/tracer && go vet -tags live ./cmd/tracer && (cd tools/mockllm && go vet ./...) && (cd tools/loadgen && go vet ./...)'
 step linux       'make linux'
 step static      'go test -count=1 ./internal/archtest'
 # staticcheck when installed (make tools): more misuse than vet finds; every module.
@@ -42,23 +42,23 @@ else
   echo "staticcheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"
 fi
 step unit-race   'go test -race -short ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...)'
-step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/gateway"
+step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/tracer"
 step e2e         'scripts/e2e.sh'
-# The stores: the own container llmgw-postgres (make stores), or an explicit LLMGW_PG_URL.
-pg_url="${LLMGW_PG_URL:-}"
-if [ -z "$pg_url" ] && docker inspect -f '{{.State.Running}}' llmgw-postgres 2>/dev/null | grep -q true; then
-  pg_url='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable'
+# The stores: the own container tracer-postgres (make stores), or an explicit TRACER_PG_URL.
+pg_url="${TRACER_PG_URL:-}"
+if [ -z "$pg_url" ] && docker inspect -f '{{.State.Running}}' tracer-postgres 2>/dev/null | grep -q true; then
+  pg_url='postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable'
 fi
-# Redis: the own container llmgw-redis, or an explicit LLMGW_REDIS_URL.
-redis_url="${LLMGW_REDIS_URL:-}"
-if [ -z "$redis_url" ] && docker inspect -f '{{.State.Running}}' llmgw-redis 2>/dev/null | grep -q true; then
+# Redis: the own container tracer-redis, or an explicit TRACER_REDIS_URL.
+redis_url="${TRACER_REDIS_URL:-}"
+if [ -z "$redis_url" ] && docker inspect -f '{{.State.Running}}' tracer-redis 2>/dev/null | grep -q true; then
   redis_url='redis://127.0.0.1:16379/0'
 fi
 slow=''; [ "$mode" = release ] && slow=1 # kill -9 with real processes, about 80 s
 if [ -n "$pg_url" ]; then
-  step stores    "LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' LLMGW_SLOW='$slow' go test -race -count=1 -timeout 600s -v -run 'WithTheDatabase|ShareRedis' ./cmd/gateway"
+  step stores    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' TRACER_SLOW='$slow' go test -race -count=1 -timeout 600s -v -run 'WithTheDatabase|ShareRedis' ./cmd/tracer"
 else
-  echo "llmgw-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
+  echo "tracer-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
 fi
 
 if [ "$mode" = check ]; then
@@ -66,12 +66,12 @@ if [ "$mode" = check ]; then
 else
   # One process per repetition: the race detector's own memory grows with repetitions (bugs.md).
   for cpu in 1 4 8; do for rep in 1 2 3 4 5; do
-    step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/gateway"
+    step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/tracer"
   done; done
-  step interleavings "LLMGW_DEPTH=11 go test -count=1 -v -timeout 30m -run EveryInterleaving ./internal/capacity"
+  step interleavings "TRACER_DEPTH=11 go test -count=1 -v -timeout 30m -run EveryInterleaving ./internal/capacity"
   step mutations   'scripts/mutate.sh'
   step users-long  "go test -race -count=5 -v -timeout 30m -run 'Users|Chaos|Probe|Reload' ./internal/dispatch ./internal/capacity"
-  step large-race  "go test -race -count=3 -v -timeout 30m -run 'LargeInputs' ./cmd/gateway"
+  step large-race  "go test -race -count=3 -v -timeout 30m -run 'LargeInputs' ./cmd/tracer"
   fuzz 60
   step corpus      'make corpus'
   step stress      'scripts/stress.sh plain && scripts/stress.sh race'
@@ -82,7 +82,7 @@ else
   if [ -x bin/tools/govulncheck ]; then step govulncheck 'bin/tools/govulncheck ./...'; else echo "govulncheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"; fi
   # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
   # stores when available.
-  step coverage    "LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1 && grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' $out/cover-test.log | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
+  step coverage    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1 && grep -o 'github.com/Vist233/tracer/[a-z/]*.*coverage: [0-9.]*%' $out/cover-test.log | sed 's/github.com/Vist233/tracer\///; s/\t.*coverage:/ /'"
   if docker info >/dev/null 2>&1; then
     step docker-tests  'scripts/docker.sh test'
     step docker-stress 'scripts/docker.sh stress'

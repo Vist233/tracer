@@ -51,10 +51,10 @@ connection, copy bytes. Target: p50 < 0.5 ms, p99 < 2 ms (scorecard §1). Per-st
 
 ## 3. Design
 
-### 3.1 Code layout (gateway module `llmgateway`, repository root)
+### 3.1 Code layout (gateway module `github.com/Vist233/tracer`, repository root)
 
 ```
-cmd/gateway/main.go        composition root: config → listeners → stages (design.md P6)
+cmd/tracer/main.go        composition root: config → listeners → stages (design.md P6)
 internal/config            static config (JSON file + flags), validated at start
 internal/server            three listeners, timeouts, size limits, graceful shutdown
 internal/protocol          request fields the gateway reads, SSE reader/writer, error format

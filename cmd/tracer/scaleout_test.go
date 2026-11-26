@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/config"
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/config"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 // Scaling out, seen from the outside: several real gateways against one upstream. What is shared between
@@ -130,9 +130,9 @@ func TestScaleOutRollingRestart(t *testing.T) {
 		}()
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for metric(t, old.ops, "llmgw_open_streams") != "50" {
+	for metric(t, old.ops, "tracer_open_streams") != "50" {
 		if time.Now().After(deadline) {
-			t.Fatalf("streams did not open: %s", metric(t, old.ops, "llmgw_open_streams"))
+			t.Fatalf("streams did not open: %s", metric(t, old.ops, "tracer_open_streams"))
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

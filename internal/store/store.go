@@ -114,7 +114,7 @@ func migrations() ([]migration, error) {
 }
 
 // migrateLock is the advisory lock that lets one of several starting processes migrate while the others wait.
-const migrateLock = 0x6c6c6d6777 // "llmgw"
+const migrateLock = 0x6c6c6d6777 // "tracer"
 
 // Migrate brings the schema to the newest version and returns it.
 func (s *Store) Migrate(ctx context.Context) (int, error) { return s.MigrateTo(ctx, -1) }

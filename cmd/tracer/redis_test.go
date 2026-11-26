@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/budget"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/store"
+	"github.com/Vist233/tracer/internal/budget"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/store"
 )
 
 // Two gateways share one Redis: never more than the limit admitted in total.
 func TestTwoBudgetsShareRedis(t *testing.T) {
-	url := os.Getenv("LLMGW_REDIS_URL")
+	url := os.Getenv("TRACER_REDIS_URL")
 	if url == "" {
-		t.Skip("LLMGW_REDIS_URL not set")
+		t.Skip("TRACER_REDIS_URL not set")
 	}
 	l, _, err := store.OpenRedis(context.Background(), url)
 	if err != nil {

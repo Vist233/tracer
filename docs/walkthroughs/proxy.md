@@ -1,7 +1,7 @@
 # Walk-through: proxy (hops 9–10)
 
 Plain-language explanation for the owner's two-minute version. Code: `internal/proxy`,
-`internal/observe`, `cmd/gateway`. Plan: phases/step-1.6-proxy.md. Decisions: D-43, D-44.
+`internal/observe`, `cmd/tracer`. Plan: phases/step-1.6-proxy.md. Decisions: D-43, D-44.
 
 ## The path of one streaming request
 

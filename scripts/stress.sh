@@ -10,9 +10,9 @@ rm -rf "$work"; mkdir -p "$work/logs"
 flag=""; levels=500,1000,2000,5000; chaos=120s; cap=5000; step=200ms
 # The race runtime dies above 8128 goroutines; the gateway uses 4 per stream.
 if [ "$mode" = race ]; then flag=-race; levels=250,500,1000,1500; chaos=300s; cap=1600; fi
-go build $flag -o "$work/gateway" ./cmd/gateway
+go build $flag -o "$work/gateway" ./cmd/tracer
 (cd tools/mockllm && go build -o "../../$work/mockllm" ./cmd/mockllm)
-go test -c -tags stress -o "$work/stress.test" ./cmd/gateway
+go test -c -tags stress -o "$work/stress.test" ./cmd/tracer
 
 cat > "$work/gateway.json" <<JSON
 {
@@ -38,8 +38,8 @@ done
 [ $ready = 1 ] || { echo "gateway or mock did not start"; tail "$work/gateway.log" "$work/mock.log"; exit 1; }
 
 status=0
-(cd cmd/gateway && LLMGW_E2E_PUBLIC=127.0.0.1:18280 LLMGW_E2E_OPS=127.0.0.1:18290 LLMGW_E2E_MOCK_ADMIN=127.0.0.1:18200 \
-LLMGW_E2E_DIRECT=127.0.0.1:18201 LLMGW_E2E_GATEWAY_PID=$gw LLMGW_STRESS_LEVELS=$levels LLMGW_STRESS_CHAOS=$chaos LLMGW_STRESS_CAP=$cap \
+(cd cmd/tracer && TRACER_E2E_PUBLIC=127.0.0.1:18280 TRACER_E2E_OPS=127.0.0.1:18290 TRACER_E2E_MOCK_ADMIN=127.0.0.1:18200 \
+TRACER_E2E_DIRECT=127.0.0.1:18201 TRACER_E2E_GATEWAY_PID=$gw TRACER_STRESS_LEVELS=$levels TRACER_STRESS_CHAOS=$chaos TRACER_STRESS_CAP=$cap \
   ../../"$work/stress.test" -test.run Stress -test.v -test.timeout 30m) || status=$?
 kill -TERM $gw 2>/dev/null || true
 gwstatus=0; wait $gw || gwstatus=$?

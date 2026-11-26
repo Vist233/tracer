@@ -16,40 +16,40 @@ import (
 
 func TestExpositionGolden(t *testing.T) {
 	r := NewRegistry()
-	r.CounterVec("llmgw_requests_total", "Requests by status class.", "class").With("2xx").Add(3)
-	r.CounterVec("llmgw_requests_total", "Requests by status class.", "class").With("5xx").Inc()
-	r.Gauge("llmgw_open_streams", "Open streams.").Set(2)
-	r.GaugeFunc("llmgw_goroutines", "Goroutines.", func() float64 { return 7 })
-	h := r.HistogramVec("llmgw_ttft_seconds", "TTFT.", []float64{0.5, 2}, "stream")
+	r.CounterVec("tracer_requests_total", "Requests by status class.", "class").With("2xx").Add(3)
+	r.CounterVec("tracer_requests_total", "Requests by status class.", "class").With("5xx").Inc()
+	r.Gauge("tracer_open_streams", "Open streams.").Set(2)
+	r.GaugeFunc("tracer_goroutines", "Goroutines.", func() float64 { return 7 })
+	h := r.HistogramVec("tracer_ttft_seconds", "TTFT.", []float64{0.5, 2}, "stream")
 	h.With("true").Observe(100 * time.Millisecond)
 	h.With("true").Observe(2 * time.Second) // exactly on the edge counts as within it
 	h.With("true").Observe(3 * time.Second)
-	r.Counter("llmgw_unused_total", "Never touched.") // series exists with value 0
+	r.Counter("tracer_unused_total", "Never touched.") // series exists with value 0
 
 	var b bytes.Buffer
 	if err := r.WriteText(&b); err != nil {
 		t.Fatal(err)
 	}
-	want := `# HELP llmgw_requests_total Requests by status class.
-# TYPE llmgw_requests_total counter
-llmgw_requests_total{class="2xx"} 3
-llmgw_requests_total{class="5xx"} 1
-# HELP llmgw_open_streams Open streams.
-# TYPE llmgw_open_streams gauge
-llmgw_open_streams 2
-# HELP llmgw_goroutines Goroutines.
-# TYPE llmgw_goroutines gauge
-llmgw_goroutines 7
-# HELP llmgw_ttft_seconds TTFT.
-# TYPE llmgw_ttft_seconds histogram
-llmgw_ttft_seconds_bucket{stream="true",le="0.5"} 1
-llmgw_ttft_seconds_bucket{stream="true",le="2"} 2
-llmgw_ttft_seconds_bucket{stream="true",le="+Inf"} 3
-llmgw_ttft_seconds_sum{stream="true"} 5.1
-llmgw_ttft_seconds_count{stream="true"} 3
-# HELP llmgw_unused_total Never touched.
-# TYPE llmgw_unused_total counter
-llmgw_unused_total 0
+	want := `# HELP tracer_requests_total Requests by status class.
+# TYPE tracer_requests_total counter
+tracer_requests_total{class="2xx"} 3
+tracer_requests_total{class="5xx"} 1
+# HELP tracer_open_streams Open streams.
+# TYPE tracer_open_streams gauge
+tracer_open_streams 2
+# HELP tracer_goroutines Goroutines.
+# TYPE tracer_goroutines gauge
+tracer_goroutines 7
+# HELP tracer_ttft_seconds TTFT.
+# TYPE tracer_ttft_seconds histogram
+tracer_ttft_seconds_bucket{stream="true",le="0.5"} 1
+tracer_ttft_seconds_bucket{stream="true",le="2"} 2
+tracer_ttft_seconds_bucket{stream="true",le="+Inf"} 3
+tracer_ttft_seconds_sum{stream="true"} 5.1
+tracer_ttft_seconds_count{stream="true"} 3
+# HELP tracer_unused_total Never touched.
+# TYPE tracer_unused_total counter
+tracer_unused_total 0
 `
 	if b.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", b.String(), want)

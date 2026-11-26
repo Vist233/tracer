@@ -19,15 +19,15 @@ test)   cmd="go version && go vet ./... && go test -race ./... && (cd tools/mock
 race)   cmd="make race" ;;
 stress) cmd="scripts/stress.sh plain; a=\$?; cp bin/stress-plain/gateway.log /out/stress-plain-gateway.log; scripts/stress.sh race; b=\$?; cp bin/stress-race/gateway.log /out/stress-race-gateway.log; [ \$a = 0 ] && [ \$b = 0 ]" ;;
 load)
-  cmd="go build -o bin/load/gateway ./cmd/gateway && (cd tools/mockllm && go build -o ../../bin/load/mockllm ./cmd/mockllm) && (cd tools/loadgen && go build -o ../../bin/load/experiment ./cmd/experiment)"
+  cmd="go build -o bin/load/gateway ./cmd/tracer && (cd tools/mockllm && go build -o ../../bin/load/mockllm ./cmd/mockllm) && (cd tools/loadgen && go build -o ../../bin/load/experiment ./cmd/experiment)"
   for s in "$@"; do
     cmd="$cmd && { taskset -c 4-7 bin/load/experiment -spec experiments/$s.json -data /datasets -out /out/$s -gateway-prefix 'taskset -c 0-3' || echo $s FAILED; }"
   done ;;
 *) echo "unknown mode $mode"; exit 2 ;;
 esac
-exec docker run --rm --init --name "llmgw-$mode" --network none --memory $mem --memory-swap $mem \
+exec docker run --rm --init --name "tracer-$mode" --network none --memory $mem --memory-swap $mem \
   --ulimit nofile=1048576:1048576 --sysctl net.core.somaxconn=4096 --sysctl net.ipv4.ip_local_port_range="20000 65000" \
-  -e GOTOOLCHAIN=local -e GOPROXY=off -e GOFLAGS=-buildvcs=false -e LLMGW_COMMIT="$commit" \
-  -v "$PWD:/src:ro" -v "$PWD/../datasets:/datasets:ro" -v "$out:/out" -v llmgw-gocache:/root/.cache/go-build \
+  -e GOTOOLCHAIN=local -e GOPROXY=off -e GOFLAGS=-buildvcs=false -e TRACER_COMMIT="$commit" \
+  -v "$PWD:/src:ro" -v "$PWD/../datasets:/datasets:ro" -v "$out:/out" -v tracer-gocache:/root/.cache/go-build \
   -v "$(go env GOMODCACHE):/go/pkg/mod:ro" -e GOMODCACHE=/go/pkg/mod \
   "$image" sh -c "$start && $cmd"

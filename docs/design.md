@@ -14,7 +14,7 @@ Modules: [modules.md](modules.md). Request path and state: [architecture.md](arc
 | P3 | **Policy separate from mechanism** | operating-systems design | mechanisms (relay a stream, hold a queue, count tokens) are stable; policies (which backend, whether to admit, how to bill) are swappable |
 | P4 | **Functional core, imperative shell** | Bernhardt | every policy is a pure function of `(request facts, state snapshot) → decision`; all I/O sits in adapters around it. Pure policies can be unit-tested, replayed offline and simulated |
 | P5 | **Ports and adapters at the edges only** | Cockburn (hexagonal architecture) | interfaces exist only where the outside world is: upstream, ledger store, counters, journal sink, clock, randomness. No interface for its own sake |
-| P6 | **One composition root** | dependency injection without a framework | `cmd/gateway/main.go` reads the config and wires concrete types; nothing else knows which implementation runs |
+| P6 | **One composition root** | dependency injection without a framework | `cmd/tracer/main.go` reads the config and wires concrete types; nothing else knows which implementation runs |
 | P7 | **Configuration is data; a variant is a file** | — | every experiment is a named config; the running variant id is on every metric and journal record |
 | P8 | **Determinism** | — | clock and random source are injected and seeded; the same trace and seed give the same routing decisions |
 | P9 | **Explicit errors and invariants** | Go practice | errors carry context and a stable code; invariants (master-plan §4.1) are checked by tests and, in debug builds, at runtime |
@@ -32,7 +32,7 @@ one implementation and no test double, packages that import each other sideways.
 | P3 policy and mechanism | `proxy` sends and never decides; `dispatch` decides and never touches bytes |
 | P4 pure core | `provider` and `route` take facts and `now`, return values; 512 failure sequences are tested without a network |
 | P5 ports at the edges | no interface in the placement modules; the sender is a function field, so tests replace the wire |
-| P6 one composition root | `cmd/gateway` wires; `dispatch` is the only package that joins the four, enforced by archtest |
+| P6 one composition root | `cmd/tracer` wires; `dispatch` is the only package that joins the four, enforced by archtest |
 | P7 configuration is data | channels, order and profiles; 15 settings, a test fails when a sixteenth appears |
 | P8 determinism | clock and randomness are passed in; a static rule refuses `time.Now` elsewhere |
 | P9 explicit errors | a failure becomes a verdict with kind, scope and time; every request ends in one recorded outcome |

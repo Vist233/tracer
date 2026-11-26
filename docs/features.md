@@ -144,7 +144,7 @@ Phase numbers refer to `roadmap.md`.
 | Feature | Priority | Phase | Notes |
 |---|---|---|---|
 | Admin API for everything in product.md §2.3 | v1 | 6 | |
-| Admin CLI (`gatewayctl`) over the admin API | v1 | 6 | D-13 |
+| Admin CLI (`tracerctl`) over the admin API | v1 | 6 | D-13 |
 | Channel test: send a probe request to one channel and show timings | v1 | 6 | |
 | Usage reports and CSV export | v1 | 6 | |
 | Replay a journaled request against a chosen channel (debugging) | v1.x | 8 | |

@@ -79,7 +79,7 @@ Local runs on the final branch: `make check` all ok (with the database tests), s
 
 ### 1.5 Full Linux release run (Colab 3 `lgw-rel`, 2026-11-26, commit `edfd00f`)
 
-Environment: 8 vCPU Intel Xeon 2.20 GHz, 50 GB RAM, Linux amd64, Go 1.26.11, native PostgreSQL 16 (`127.0.0.1:5432/llmgw`), `staticcheck` 2026.2.2, `govulncheck` v1.10.0. Includes R1–R13 and BUG-42. **46 of 48 steps passed**; the 2 failures (`fuzz-FuzzParseChat` and `coverage`, which re-ran the generated fuzz file) shared one test bug (BUG-43: `"streAm":true` matched Go's case-insensitive struct `json.Unmarshal`), fixed in `fead6be` (re-fuzzed 20 s / 3.82M execs, 0 failures; local `make check` 18/18 ok on `743a386`).
+Environment: 8 vCPU Intel Xeon 2.20 GHz, 50 GB RAM, Linux amd64, Go 1.26.11, native PostgreSQL 16 (`127.0.0.1:5432/tracer`), `staticcheck` 2026.2.2, `govulncheck` v1.10.0. Includes R1–R13 and BUG-42. **46 of 48 steps passed**; the 2 failures (`fuzz-FuzzParseChat` and `coverage`, which re-ran the generated fuzz file) shared one test bug (BUG-43: `"streAm":true` matched Go's case-insensitive struct `json.Unmarshal`), fixed in `fead6be` (re-fuzzed 20 s / 3.82M execs, 0 failures; local `make check` 18/18 ok on `743a386`).
 
 #### Correctness, security and stress (`scripts/test.sh release`)
 

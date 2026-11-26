@@ -9,7 +9,7 @@ built code on 2026-11-24.
 ## 1. The whole picture
 
 ```
-                         ┌──────────────────────── cmd/gateway (composition root) ───────────────────────┐
+                         ┌──────────────────────── cmd/tracer (composition root) ───────────────────────┐
                          │ reads config, builds every module, wires stages in order, starts listeners    │
                          └───────────────────────────────────────────────────────────────────────────────┘
  client ─► server ─► pipeline: ┌─────────┬────────┬────────┬────────┬─────────┬────────┬───────┐ ─► client
@@ -91,7 +91,7 @@ type Stage interface {
     Name() string
     Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) error // *protocol.Error ends the request
 }
-func New(c clock.Clock, stages ...Stage) (*Pipeline, error)          // order fixed in cmd/gateway
+func New(c clock.Clock, stages ...Stage) (*Pipeline, error)          // order fixed in cmd/tracer
 func (p *Pipeline) Serve(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext)
 ```
 
@@ -393,7 +393,7 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 - **Responsibility**: let the owner (and agents) manage keys, accounts, prices, channels, routing,
   guard settings, and look up requests.
 - **Hides**: storage details and authorization of admin actions.
-- **Interface**: REST on the private listener (product.md §2.3), admin token; `cmd/gatewayctl` CLI.
+- **Interface**: REST on the private listener (product.md §2.3), admin token; `cmd/tracerctl` CLI.
 - **Inside**: handlers over `store`; every write appends to the audit log; changes trigger a
   `control` reload.
 - **Knobs**: none.

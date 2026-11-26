@@ -164,9 +164,9 @@ func TestR13WriteErrorsAreCountedAndNotMarkedWritten(t *testing.T) {
 		keepDays:  14,
 		now:       func() time.Time { return time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC) },
 		ch:        make(chan []byte, 16),
-		dropped:   reg.Counter("llmgw_request_log_dropped_total", "dropped"),
-		written:   reg.Counter("llmgw_request_log_lines_total", "written"),
-		writeErrs: reg.Counter("llmgw_request_log_write_errors_total", "write errors"),
+		dropped:   reg.Counter("tracer_request_log_dropped_total", "dropped"),
+		written:   reg.Counter("tracer_request_log_lines_total", "written"),
+		writeErrs: reg.Counter("tracer_request_log_write_errors_total", "write errors"),
 		writeFile: func(*os.File, []byte) (int, error) { return 0, io.ErrShortWrite },
 		done:      make(chan struct{}),
 	}

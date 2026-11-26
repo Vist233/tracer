@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 // ---- fake upstream ----

@@ -16,18 +16,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"llmgateway/internal/store"
+	"github.com/Vist233/tracer/internal/store"
 )
 
-// Needs LLMGW_PG_URL (the own container llmgw-postgres); each test has a schema of its own.
+// Needs TRACER_PG_URL (the own container tracer-postgres); each test has a schema of its own.
 
 const token = "test-token-0123456789-0123456789-abcdef"
 
 func setup(t testing.TB) (*httptest.Server, *store.Store, *pgx.Conn) {
 	t.Helper()
-	base := os.Getenv("LLMGW_PG_URL")
+	base := os.Getenv("TRACER_PG_URL")
 	if base == "" {
-		t.Skip("LLMGW_PG_URL not set")
+		t.Skip("TRACER_PG_URL not set")
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

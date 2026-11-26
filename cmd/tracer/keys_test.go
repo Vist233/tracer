@@ -19,18 +19,18 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"llmgateway/internal/auth"
-	"llmgateway/internal/config"
+	"github.com/Vist233/tracer/internal/auth"
+	"github.com/Vist233/tracer/internal/config"
 )
 
-// Keys with the real database (v1.2). Needs LLMGW_PG_URL (the own container llmgw-postgres); each test has a
+// Keys with the real database (v1.2). Needs TRACER_PG_URL (the own container tracer-postgres); each test has a
 // schema of its own.
 
 func pgSchema(t *testing.T) (url string, db *pgx.Conn) {
 	t.Helper()
-	base := os.Getenv("LLMGW_PG_URL")
+	base := os.Getenv("TRACER_PG_URL")
 	if base == "" {
-		t.Skip("LLMGW_PG_URL not set")
+		t.Skip("TRACER_PG_URL not set")
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])
@@ -54,7 +54,7 @@ func newKey() string { k, _, _ := auth.Generate(); return k }
 
 func withStore(url string) func(*config.Config) {
 	return func(c *config.Config) {
-		c.Store = config.Store{PostgresEnv: "LLMGW_PG_URL", Instance: "gw-test", PostgresURL: url, AdminEnv: "T", AdminToken: adminToken}
+		c.Store = config.Store{PostgresEnv: "TRACER_PG_URL", Instance: "gw-test", PostgresURL: url, AdminEnv: "T", AdminToken: adminToken}
 		c.Timeouts.KeyReload = config.D(time.Second)
 	}
 }
@@ -124,7 +124,7 @@ func TestKeysWithTheDatabase(t *testing.T) {
 			default:
 			}
 			var v int64
-			if s := metric(t, g.ops, "llmgw_body_bytes"); s != "" && s != "0" {
+			if s := metric(t, g.ops, "tracer_body_bytes"); s != "" && s != "0" {
 				v = 1
 			}
 			if v > peak.Load() {

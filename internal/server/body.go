@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 // budget is the global cap on request-body bytes held in memory (hop 1). Accounting is by buffer

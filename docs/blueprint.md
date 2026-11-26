@@ -285,13 +285,13 @@ every output for key patterns.
 
 | Path | Content | Written by | Kept |
 |---|---|---|---|
-| `/etc/llm-gateway/gateway.json` | static config (listeners, timeouts, upstream addresses, knob choices) | owner / deploy | versioned in `configs/` (example, no secrets) |
-| `/etc/llm-gateway/secrets.env` | upstream keys, master key, admin token, database password (mode 600, gateway user) | owner | offline encrypted copy (D-27) |
-| `/var/lib/llm-gateway/journal/` | encrypted, compressed journal segments, one per hour or size limit | journal | O-7 |
-| `/var/lib/llm-gateway/journal/overflow/` | records written when the journal channel is full | journal | until replayed into segments |
-| `/var/log/llm-gateway/requests-YYYY-MM-DD.jsonl.gz` | one line per request, no prompt text | telemetry | 14 days (D-40) |
-| journald (`llm-gateway.service`) | process log: start, stop, reloads, errors | systemd | journald default |
+| `/etc/tracer/gateway.json` | static config (listeners, timeouts, upstream addresses, knob choices) | owner / deploy | versioned in `configs/` (example, no secrets) |
+| `/etc/tracer/secrets.env` | upstream keys, master key, admin token, database password (mode 600, gateway user) | owner | offline encrypted copy (D-27) |
+| `/var/lib/tracer/journal/` | encrypted, compressed journal segments, one per hour or size limit | journal | O-7 |
+| `/var/lib/tracer/journal/overflow/` | records written when the journal channel is full | journal | until replayed into segments |
+| `/var/log/tracer/requests-YYYY-MM-DD.jsonl.gz` | one line per request, no prompt text | telemetry | 14 days (D-40) |
+| journald (`tracer.service`) | process log: start, stop, reloads, errors | systemd | journald default |
 | `/var/lib/postgresql/` | database files | PostgreSQL | — |
-| `/var/backups/llm-gateway/pg/` | daily `pg_dump` (compressed, encrypted) + WAL archive | backup script (systemd timer) | local first (D-40): 14 daily, 8 weekly |
+| `/var/backups/tracer/pg/` | daily `pg_dump` (compressed, encrypted) + WAL archive | backup script (systemd timer) | local first (D-40): 14 daily, 8 weekly |
 | `/var/lib/redis/` | AOF (only needed for the Redis billing strategy) | Redis | — |
 | `/var/lib/prometheus/` | metrics time series | Prometheus | 15 days |

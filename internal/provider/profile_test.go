@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 func chat(t testing.TB, extra string) *protocol.Chat {

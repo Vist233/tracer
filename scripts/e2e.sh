@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 work=bin/e2e
 mkdir -p "$work/logs"
-go build -o "$work/gateway" ./cmd/gateway
+go build -o "$work/gateway" ./cmd/tracer
 (cd tools/mockllm && go build -o "../../$work/mockllm" ./cmd/mockllm)
 
 cat > "$work/gateway.json" <<JSON
@@ -30,9 +30,9 @@ for i in $(seq 1 100); do
   sleep 0.1
 done
 
-LLMGW_E2E_PUBLIC=127.0.0.1:18180 LLMGW_E2E_OPS=127.0.0.1:18190 LLMGW_E2E_MOCK_ADMIN=127.0.0.1:18100 \
-LLMGW_E2E_GATEWAY_PID=$gw LLMGW_E2E_MOCK=127.0.0.1:18101 LLMGW_E2E_LOGS="$PWD/$work/logs" \
-  go test -tags e2e -run E2E -v -count=1 -timeout 10m ./cmd/gateway
+TRACER_E2E_PUBLIC=127.0.0.1:18180 TRACER_E2E_OPS=127.0.0.1:18190 TRACER_E2E_MOCK_ADMIN=127.0.0.1:18100 \
+TRACER_E2E_GATEWAY_PID=$gw TRACER_E2E_MOCK=127.0.0.1:18101 TRACER_E2E_LOGS="$PWD/$work/logs" \
+  go test -tags e2e -run E2E -v -count=1 -timeout 10m ./cmd/tracer
 
 # The drain test sent SIGTERM; the gateway must have exited cleanly.
 wait $gw

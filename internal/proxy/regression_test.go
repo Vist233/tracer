@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // BUG-1: the keep-alive timer could fire before its own field was assigned. A zero delay makes

@@ -40,14 +40,14 @@ scheduler reads lock-free.
 
 ## 2a. Repository layout (code and files)
 
-One Go module (`llmgateway`) for the gateway and its tools; the mock is a separate module (D-38).
+One Go module (`github.com/Vist233/tracer`) for the gateway and its tools; the mock is a separate module (D-38).
 Dependencies point inward (module-design.md §2); stages never import each other.
 
 ```
-llm-gateway/
+tracer/
 ├── cmd/                         binaries: only wiring, no logic
 │   ├── gateway/                 the server: composition root (config → modules → stages → listeners)        [built]
-│   ├── gatewayctl/              admin CLI over the admin REST API (also usable by agents)
+│   ├── tracerctl/              admin CLI over the admin REST API (also usable by agents)
 │   ├── migrate/                 applies database migrations (also run by gateway at start, optional)
 │   ├── experiment/              runs variants on the same trace and seed; ablation tables
 │   └── sim/                     discrete-event simulator: router policies + the mock's engine
@@ -77,7 +77,7 @@ llm-gateway/
 ├── migrations/                  numbered SQL files (up/down), embedded into the binary
 ├── scripts/                     e2e.sh, bench.sh [built]; redis/ Lua scripts later (embedded into the binary)
 ├── bench/                       saved benchmark baselines per step (no machine details)                      [built]
-├── configs/                     example configs (no secrets): gateway.example.json, variants/*.json
+├── configs/                     example configs (no secrets): tracer.example.json, variants/*.json
 ├── deploy/                      systemd unit, docker-compose for PostgreSQL + Redis, backup script, logrotate
 ├── traces/                      recorded workloads for experiments (lengths and timing, no content)
 ├── results/                     experiment outputs: config copy, commit, metrics, tables (no personal data)

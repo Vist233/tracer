@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // stream handles a streaming request: wait for headers, then relay events one by one.

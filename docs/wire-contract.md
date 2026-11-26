@@ -43,7 +43,7 @@ system and for reviewing what could leak where.
 | `Accept-Encoding` | `identity` (no compression: events must pass one by one) |
 | `Authorization` | `Bearer <upstream key>` when the upstream has one (from the environment, never logged) |
 | `X-Request-Id` | the gateway's id, so upstream logs join ours |
-| `User-Agent` | `llm-gateway` |
+| `User-Agent` | `tracer` |
 
 Not sent: the client's key, IP, cookies, client id, or any header not in this table.
 

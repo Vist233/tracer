@@ -106,7 +106,7 @@ change message bytes, so it is a rule of the profile (`salt: prefix`) and off fo
 | `auth` | header → principal | key format, snapshot, reload | store (through a small port) |
 | `limit` | may this key go now | buckets, locks | – (leaf, pure with a clock) |
 | `money` | reserve and settle | prices, worst case, idempotency, outbox | store (through a small port) |
-| `cmd/gatewayctl` | accounts, keys, credit, prices, report | – | store |
+| `cmd/tracerctl` | accounts, keys, credit, prices, report | – | store |
 
 Pipeline: `auth` (in the server, before the body) → parse → `limit` → `money` → dispatch. Each takes, registers its give-back, and only then can something fail. A refusal later gives everything back in reverse order.
 
@@ -116,7 +116,7 @@ Four small modules, no admin HTTP API yet: a command-line tool on the server is 
 
 | Step | Build | Proof |
 |---|---|---|
-| 4.1 | `store`, migrations, `auth` before the body, `gatewayctl account/key`, grants; own container `llmgw-postgres` | migrations up and down; revoke ≤ 5 s; no key in any output (grep); 10,000 wrong keys cost no body memory; key snapshot swapped under load |
+| 4.1 | `store`, migrations, `auth` before the body, `tracerctl account/key`, grants; own container `tracer-postgres` | migrations up and down; revoke ≤ 5 s; no key in any output (grep); 10,000 wrong keys cost no body memory; key snapshot swapped under load |
 | 4.2 | `limit` | **every interleaving** as for `capacity`; 500 users on one key never above RPM; debt bounded as computed; E8 part 1 |
 | 4.3 | `money`, prices, two ledgers, output cap, outbox | 500 users on one account with money for 100: exactly 100 answered, balance exactly 0; settle twice; kill −9 in the middle, then the three equations hold; PostgreSQL stopped and started under load; billed = the mock's own count |
 | 4.4 | salt, launch gate test, `max_tokens` cap, `/v1/models` per key | the launch gate as one test: a public address starts only when all of it is there |
@@ -145,7 +145,7 @@ Tests join both processes: user races and equations in `check`, kill −9, datab
 Supersedes the per-request statements of §2–§4 if accepted. Picture and every statement: the data-flow artifact (owner's).
 
 **Measured** (scorecard §1.2, benchmarks): own time 0.12–0.18 ms per request; added time to first content 0.42–0.73 ms p50 against a target of 0.5; 2,000 requests/s on two cores; reserve and give back in memory 47 ns (290 ns with 8 cores on one place).
-**Measured 2026-11-26** (`tools/storebench`, laptop, Docker containers `llmgw-redis` and `llmgw-postgres` with fsync on; `bin/storebench-1.md`; it overlapped the end of a release run, so treat the tails as rough):
+**Measured 2026-11-26** (`tools/storebench`, laptop, Docker containers `tracer-redis` and `tracer-postgres` with fsync on; `bin/storebench-1.md`; it overlapped the end of a release run, so treat the tails as rough):
 
 | Store, operation | 1 caller p50 / p99 | 16 callers p50 / p99 | 64 callers p50 / p99 | per second at 64 |
 |---|---|---|---|---|
@@ -198,7 +198,7 @@ header → auth (memory, once) → body, parse (once) → admit: one call takes 
 | `store` | named operations: snapshot, lease top-up, flush, give back, start-up release, admin writes; a limits source when Redis is configured | pgx, go-redis, SQL, Lua, migrations, retries. **Redis appears only here** | `budget` (implements its `Source`) |
 | `auth` | `Who(header) → principal or refusal` | key format, SHA-256, snapshot, reload every 5 s | – (a snapshot is handed to it) |
 | `budget` | `Take(principal, model, estimate) → ticket or refusal`; `ticket.Settle(usage)`; the admit stage | escrow blocks, block size, debt, worst case, prices, entries | `reqctx`, `clock`; defines `Source` |
-| `admin` | REST API; `cmd/gatewayctl` is its client | authentication, audit | `store` |
+| `admin` | REST API; `cmd/tracerctl` is its client | authentication, audit | `store` |
 
 `limit` and `money` of §7 are **one** module: both reserve the worst case and settle the actual, so the mechanism is written and enumerated once, the request path has one admit stage and one give-back, and "limits taken, money not" cannot happen.
 
@@ -234,9 +234,9 @@ New settings: three (PostgreSQL URL, Redis URL optional, instance name).
 
 | Step | Build | Proof |
 |---|---|---|
-| v1.1 | `store` with PostgreSQL only: migrations, accounts, keys, prices, audit; instance identity | migrations up and down on `llmgw-postgres`; snapshot query; statements idempotent |
+| v1.1 | `store` with PostgreSQL only: migrations, accounts, keys, prices, audit; instance identity | migrations up and down on `tracer-postgres`; snapshot query; statements idempotent |
 | v1.2 | `auth` before the body | revoke within 5 s; 10,000 wrong keys read no body; lookup cost |
-| v1.3 | `admin` and `gatewayctl` | every write audited in its transaction; no key in any output |
+| v1.3 | `admin` and `tracerctl` | every write audited in its transaction; no key in any output |
 | v2a | `budget` with the PostgreSQL lease and the memory source | every interleaving; 500 users, money for 100: exactly 100, balance 0; kill −9, then the three equations; E1 with it on and off |
 | v2b | optional Redis source | Lua and Go on the same random sequence; E8 with and without Redis |
 | scale | two gateways on one PostgreSQL | money for 100 shared by two: exactly 100 in total; N instances send at most N probes |
@@ -249,7 +249,7 @@ Every step records four numbers and one judgement before it is committed: **spee
 |---|---|---|---|---|---|
 | v1.1 | snapshot of 10,000 keys and 20 prices: 11 ms, 70K allocations, 12.9 MB garbage per reload (every 5 s: 0.2% of one core, 2.6 MB/s); migrations up and down in 60 ms | **0**: not on the request path | 248 bytes held per key (2.5 MB for 10,000) | the schema refuses negative holds, bad hashes, unknown accounts, negative prices; one migration step at a time under an advisory lock, so processes starting together never collide (two bugs found by the tests and fixed before commit); keys and prices read in one repeatable-read transaction | yes: no cost on the request path; an incremental snapshot (only changed rows) would cut the 11 ms but is not needed below about 100,000 keys (recorded, not built) |
 | v1.2 | `Who`: 92 ns, 1 allocation (48 B), the same for a right and a wrong key (nothing to learn from timing); a refused request 139–143 µs end to end, its connection closed | **+92 ns** per request (0.2% of the 0.05 ms budget) | 214 bytes per key in the table; a refused request holds **no body bytes** (8 MB announced, never read) | a stranger without a key costs a header parse and a hash, never body memory (P4-3); a new key works and a revoked one stops within one reload (measured 91–114 ms at a 100 ms reload; 5 s in production); keys expire per request, not per reload; the last good keys stay when a reload fails | yes: under 0.1 µs for the end of an 8 MB-per-stranger hole. Proven to matter: with the key check after the body read, `TestAWrongKeyReadsNoBody` fails (408 after the body timeout) |
-| v1.3 | one audited write (create a key over HTTP): 0.73 ms, 188 allocations | **0**: the admin API listens on the loopback admin address only (404 on the public one, tested) | nothing held | every change and its audit row are one transaction, so a failed change leaves no row (tested); a key is generated with 256 random bits and shown once: it is in no list, no audit row, no table and no log file (tested by searching all of them); duplicate names, unknown accounts, negative prices refused with a clear status (409, 400); `gatewayctl` maps each command to one API call (tested) | yes: no cost to requests; one setting (`store.admin_token_env`, at least 32 characters) |
+| v1.3 | one audited write (create a key over HTTP): 0.73 ms, 188 allocations | **0**: the admin API listens on the loopback admin address only (404 on the public one, tested) | nothing held | every change and its audit row are one transaction, so a failed change leaves no row (tested); a key is generated with 256 random bits and shown once: it is in no list, no audit row, no table and no log file (tested by searching all of them); duplicate names, unknown accounts, negative prices refused with a clear status (409, 400); `tracerctl` maps each command to one API call (tested) | yes: no cost to requests; one setting (`store.admin_token_env`, at least 32 characters) |
 | v2a-1 (store) | lease top-up 0.25 ms (10 allocations); one charge and one attempt 13 µs each in a batch of 1,000 (a busy second costs one statement of 13 ms) | **0**: in the background | nothing held | three equations hold after every statement (tested after each: balance = entries, held = leases); 50 grants from 5 instances at once never hold more than the balance; a repeated flush charges nothing (request id unique); an overshoot is booked exactly (balance pays all, held only what the lease covered); a killed process's lease comes back at its next start, another instance's stays; no `GREATEST(…, 0)` anywhere, so a broken equation fails instead of hiding | yes: the request path does not see it; PostgreSQL writes grow with money, not with requests |
 | v2a-1 + BUG-36 (heartbeat) | a grant that also beats 0.32 ms (was 0.25); a beat every 10 s; releasing the dead is one statement | **0** | one row per process | a machine gone for good gives its money back within a minute, done by any other process; a live process is never released; a cut-off process that flushes late keeps the equations | yes |
 | BUG-37, BUG-38 (review) | a failed grant also marks the account and reports what others hold, in the same statement; every money statement takes one more lock statement first (two round trips, in the background) | **0** | nothing | money in an idle lease reaches a process that needs it within a second; only silence releases a lease; a dead process cannot revive; no deadlock (4 processes, mixed statements, 10 runs); a charge cannot add money; a retried credit counts once | yes: all in the background; one rule fewer than before |
@@ -331,10 +331,10 @@ Consequences, simpler than the first plan: no generation numbers on wallets (dro
 | Store | Case | Answer | Test |
 |---|---|---|---|
 | PostgreSQL | down at start | refuse to start (as now) | exists |
-| PostgreSQL | down while serving | last keys stay; local leases are spent while the beat is fresh; **after 30 s without a successful beat, paid requests are refused** (this alone bounds the unflushed queue to 30 s of traffic) | stop and start `llmgw-postgres` under load: refusals after 30 s, recovery, every charge written once, three equations |
+| PostgreSQL | down while serving | last keys stay; local leases are spent while the beat is fresh; **after 30 s without a successful beat, paid requests are refused** (this alone bounds the unflushed queue to 30 s of traffic) | stop and start `tracer-postgres` under load: refusals after 30 s, recovery, every charge written once, three equations |
 | PostgreSQL | slow | every statement has a timeout; a timed-out statement that committed changes nothing when repeated (R-a) | fault proxy with delay |
 | PostgreSQL | committed, reply lost | Flush: the repeat inserts nothing; Grant: a bigger lease in PostgreSQL (money held, never lost); give-backs return at most the lease; the returned lease resets memory (R-c) | fault proxy cuts after commit, for each statement |
-| Redis | down | local count, 1 s mark, metric | stop and start `llmgw-redis` under load |
+| Redis | down | local count, 1 s mark, metric | stop and start `tracer-redis` under load |
 | Redis | back up | requests admitted locally are not in Redis: more admitted for at most their deadlines | measured in the same test, bound checked |
 | Redis | reply lost: block / slot acquire / release | taken (fewer admitted) / retried with the same id / retried, at worst ends at the deadline | fault proxy |
 | Redis | failover loses writes; eviction | self-healing limit errors; a warning at start unless `maxmemory-policy` is `noeviction` | documented; unit |
@@ -366,7 +366,7 @@ Consequences, simpler than the first plan: no generation numbers on wallets (dro
 
 | Gate | New |
 |---|---|
-| `check` | bucket and wallet with a fake clock; interleavings to depth 7; six mutations; user races; store tests with the fault proxy; Lua against Go (when `llmgw-redis` runs) |
+| `check` | bucket and wallet with a fake clock; interleavings to depth 7; six mutations; user races; store tests with the fault proxy; Lua against Go (when `tracer-redis` runs) |
 | `release` | interleavings to depth 11; PostgreSQL and Redis stopped and started under load; two gateways, money for 100 → exactly 100; kill −9 → equations, leases back within a minute; rolling restart |
 | experiments | E1 budget on vs off (< 0.05 ms); E7 three ways to charge; E8 two gateways: about 2× the limit without Redis, never above it with Redis |
 | deployment test | Docker compose: two gateways, PostgreSQL, Redis; the stop/start and shared-money runs again |

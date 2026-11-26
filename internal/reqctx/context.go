@@ -18,7 +18,7 @@ import (
 	"net/netip"
 	"time"
 
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 // MaxStages bounds the pipeline length so stage timings fit in a fixed array (no allocation).

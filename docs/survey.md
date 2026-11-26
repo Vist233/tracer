@@ -143,7 +143,7 @@ friendly path.
 ## Sources
 
 - Bifrost benchmarks: https://www.getmaxim.ai/bifrost/resources/benchmarks ; independent measurement:
-  https://dev.to/marcuswwchen/the-latency-tax-of-an-llm-gateway-i-measured-bifrosts-overhead-2pk3
+  https://dev.to/marcuswwchen/the-latency-tax-of-an-tracer-i-measured-bifrosts-overhead-2pk3
 - LiteLLM routing: https://docs.litellm.ai/docs/routing , https://docs.litellm.ai/docs/router/learn/strategies ,
   shared state: https://docs.litellm.ai/docs/router/learn/shared_state ; DB sizing:
   https://docs.litellm.ai/docs/proxy/db_sizing ; at scale: https://docs.litellm.ai/docs/proxy/spending_monitoring ;

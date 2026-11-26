@@ -23,13 +23,13 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 var (
-	e2ePublic = os.Getenv("LLMGW_E2E_PUBLIC")
-	e2eOps    = os.Getenv("LLMGW_E2E_OPS")
-	e2eMock   = os.Getenv("LLMGW_E2E_MOCK_ADMIN")
+	e2ePublic = os.Getenv("TRACER_E2E_PUBLIC")
+	e2eOps    = os.Getenv("TRACER_E2E_OPS")
+	e2eMock   = os.Getenv("TRACER_E2E_MOCK_ADMIN")
 )
 
 func e2eSkip(t *testing.T) {
@@ -146,7 +146,7 @@ func TestE2ECancel(t *testing.T) {
 func TestE2EMemoryPerStream(t *testing.T) {
 	e2eSkip(t)
 	const n = 500
-	heap0, gor0 := gauge(t, "llmgw_heap_objects_bytes"), gauge(t, "llmgw_goroutines")
+	heap0, gor0 := gauge(t, "tracer_heap_objects_bytes"), gauge(t, "tracer_goroutines")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: n}}
@@ -166,14 +166,14 @@ func TestE2EMemoryPerStream(t *testing.T) {
 		}()
 	}
 	deadline := time.Now().Add(60 * time.Second)
-	for gauge(t, "llmgw_open_streams") < n {
+	for gauge(t, "tracer_open_streams") < n {
 		if time.Now().After(deadline) {
-			t.Fatalf("only %v streams open", gauge(t, "llmgw_open_streams"))
+			t.Fatalf("only %v streams open", gauge(t, "tracer_open_streams"))
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	time.Sleep(time.Second)
-	heap1, gor1 := gauge(t, "llmgw_heap_objects_bytes"), gauge(t, "llmgw_goroutines")
+	heap1, gor1 := gauge(t, "tracer_heap_objects_bytes"), gauge(t, "tracer_goroutines")
 	t.Logf("%d open streams: heap +%.1f KB per stream, goroutines +%.2f per stream (target < 100 KB)",
 		n, (heap1-heap0)/n/1024, (gor1-gor0)/n)
 	cancel()
@@ -234,7 +234,7 @@ func e2eAsk(t *testing.T, stream bool, tokens int) (a e2eAnswer) {
 func logLine(t *testing.T, id string) map[string]any {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		files, _ := filepath.Glob(filepath.Join(os.Getenv("LLMGW_E2E_LOGS"), "*.jsonl"))
+		files, _ := filepath.Glob(filepath.Join(os.Getenv("TRACER_E2E_LOGS"), "*.jsonl"))
 		for _, f := range files {
 			b, _ := os.ReadFile(f)
 			for _, l := range strings.Split(string(b), "\n") {
@@ -377,7 +377,7 @@ func TestE2EBUG27AFlakyProviderIsNotClosed(t *testing.T) {
 
 // mockRequests returns the mock's request counter as text, so any change shows.
 func mockRequests(t *testing.T) string {
-	resp, err := http.Get("http://" + os.Getenv("LLMGW_E2E_MOCK") + "/metrics")
+	resp, err := http.Get("http://" + os.Getenv("TRACER_E2E_MOCK") + "/metrics")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +395,7 @@ func mockRequests(t *testing.T) string {
 // TestE2EZDrain sends SIGTERM while a stream is open: the stream must finish, then the gateway exits.
 func TestE2EZDrain(t *testing.T) {
 	e2eSkip(t)
-	pid, err := strconv.Atoi(os.Getenv("LLMGW_E2E_GATEWAY_PID"))
+	pid, err := strconv.Atoi(os.Getenv("TRACER_E2E_GATEWAY_PID"))
 	if err != nil {
 		t.Skip("no gateway pid")
 	}

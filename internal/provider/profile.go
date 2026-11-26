@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"llmgateway/internal/jsonscan"
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/jsonscan"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 // Profile is how one kind of channel differs from the OpenAI chat format, as data: request rules and the

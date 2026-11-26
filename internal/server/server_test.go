@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/config"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/config"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // handlerFunc adapts a function to Handler.

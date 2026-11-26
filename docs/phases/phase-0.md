@@ -144,7 +144,7 @@ of mock vs measured curves, added to `benchmarks.html` style.
 | P0-4 | Backends per process | A: one process, N ports · B: one process per backend | **A**: simpler experiments; B possible later by running A with N=1 |
 | P0-5 | 4090 profile before real data | A: scale A100 by bandwidth and compute ratios · B: wait for measurements | **A**, marked as an estimate |
 
-AI defaults (no decision needed, overturn any time): Go module path `llmgateway`; one repository
+AI defaults (no decision needed, overturn any time): Go module path `github.com/Vist233/tracer`; one repository
 layout as architecture §2a; the mock listens on `127.0.0.1` only by default.
 
 ## 7. Prediction exercise (before seeing any mock output)

@@ -3,7 +3,7 @@ package protocol
 import (
 	"strconv"
 
-	"llmgateway/internal/jsonscan"
+	"github.com/Vist233/tracer/internal/jsonscan"
 )
 
 // Usage is the token accounting an upstream reports.

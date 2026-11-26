@@ -1,7 +1,7 @@
 // Package pipeline runs the request-path stages in order over one RequestContext.
 //
 // Hides: ordering mechanics, per-stage timing, error-to-response mapping, finalizer execution.
-// Invariants: stages run in the order fixed by cmd/gateway; the first error ends the request;
+// Invariants: stages run in the order fixed by cmd/tracer; the first error ends the request;
 // finalizers run in reverse even when a stage panics (the panic then continues to the server's
 // recovery); the stage timings sum to the pipeline's time.
 package pipeline
@@ -12,9 +12,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // Stage is one step of the request path. Returning *protocol.Error ends the request with that

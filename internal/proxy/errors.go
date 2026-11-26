@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 // Causes recorded on the upstream context when the gateway itself ends a request.

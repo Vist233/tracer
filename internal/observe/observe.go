@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 // Recorder records finished requests.
@@ -38,16 +38,16 @@ type Recorder struct {
 func New(reg *telemetry.Registry, log *telemetry.RequestLog, c clock.Clock, stageNames []string) *Recorder {
 	r := &Recorder{
 		clock: c, log: log, stageNames: stageNames,
-		requests: reg.CounterVec("llmgw_requests_total", "Finished requests by status class and error code.", "class", "code"),
-		tokens:   reg.CounterVec("llmgw_tokens_total", "Tokens by kind and source (upstream = exact, estimated = no usage reported).", "kind", "source"),
-		ttft:     reg.Histogram("llmgw_ttft_seconds", "Client-view time to first content (promise: 2 s).", telemetry.BucketsTTFT),
-		ttfb:     reg.Histogram("llmgw_ttfb_seconds", "Time to the first byte sent to the client.", telemetry.BucketsTTFT),
-		tpot:     reg.Histogram("llmgw_tpot_seconds", "Mean time per output token after the first (promise: 33 ms).", telemetry.BucketsTPOT),
-		overhead: reg.Histogram("llmgw_overhead_seconds", "Gateway's own time: body read to asking for an upstream connection, plus first upstream event in hand to first byte to the client.", telemetry.BucketsOverhead),
-		connect:  reg.Histogram("llmgw_upstream_connect_seconds", "Waiting for an upstream connection (near zero when pooled; dial and TLS when new).", telemetry.BucketsTTFT),
-		duration: reg.Histogram("llmgw_request_duration_seconds", "Whole request, headers received to last byte.", telemetry.BucketsDuration),
+		requests: reg.CounterVec("tracer_requests_total", "Finished requests by status class and error code.", "class", "code"),
+		tokens:   reg.CounterVec("tracer_tokens_total", "Tokens by kind and source (upstream = exact, estimated = no usage reported).", "kind", "source"),
+		ttft:     reg.Histogram("tracer_ttft_seconds", "Client-view time to first content (promise: 2 s).", telemetry.BucketsTTFT),
+		ttfb:     reg.Histogram("tracer_ttfb_seconds", "Time to the first byte sent to the client.", telemetry.BucketsTTFT),
+		tpot:     reg.Histogram("tracer_tpot_seconds", "Mean time per output token after the first (promise: 33 ms).", telemetry.BucketsTPOT),
+		overhead: reg.Histogram("tracer_overhead_seconds", "Gateway's own time: body read to asking for an upstream connection, plus first upstream event in hand to first byte to the client.", telemetry.BucketsOverhead),
+		connect:  reg.Histogram("tracer_upstream_connect_seconds", "Waiting for an upstream connection (near zero when pooled; dial and TLS when new).", telemetry.BucketsTTFT),
+		duration: reg.Histogram("tracer_request_duration_seconds", "Whole request, headers received to last byte.", telemetry.BucketsDuration),
 	}
-	stage := reg.HistogramVec("llmgw_stage_seconds", "Time spent in each pipeline stage.", telemetry.BucketsOverhead, "stage")
+	stage := reg.HistogramVec("tracer_stage_seconds", "Time spent in each pipeline stage.", telemetry.BucketsOverhead, "stage")
 	for _, n := range stageNames {
 		r.stages = append(r.stages, stage.With(n))
 	}

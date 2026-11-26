@@ -1,9 +1,9 @@
 # machine class: laptop; go go1.26.4; 2026-11-24
 PASS
-ok  	llmgateway/internal/archtest	0.896s
+ok  	github.com/Vist233/tracer/internal/archtest	0.896s
 goos: darwin
 goarch: arm64
-pkg: llmgateway/internal/clock
+pkg: github.com/Vist233/tracer/internal/clock
 BenchmarkTimeNowDirect-8           	41246901	        28.88 ns/op	       0 B/op	       0 allocs/op
 BenchmarkTimeNowDirect-8           	42203304	        28.42 ns/op	       0 B/op	       0 allocs/op
 BenchmarkTimeNowDirect-8           	43239152	        28.46 ns/op	       0 B/op	       0 allocs/op
@@ -11,12 +11,12 @@ BenchmarkRealClockViaInterface-8   	42130640	        28.43 ns/op	       0 B/op	 
 BenchmarkRealClockViaInterface-8   	42429501	        28.48 ns/op	       0 B/op	       0 allocs/op
 BenchmarkRealClockViaInterface-8   	42118070	        28.62 ns/op	       0 B/op	       0 allocs/op
 PASS
-ok  	llmgateway/internal/clock	8.357s
+ok  	github.com/Vist233/tracer/internal/clock	8.357s
 PASS
-ok  	llmgateway/internal/config	0.794s
+ok  	github.com/Vist233/tracer/internal/config	0.794s
 goos: darwin
 goarch: arm64
-pkg: llmgateway/internal/jsonscan
+pkg: github.com/Vist233/tracer/internal/jsonscan
 BenchmarkValid32KB-8         	   54538	     20345 ns/op	1562.84 MB/s	       0 B/op	       0 allocs/op
 BenchmarkValid32KB-8         	   57838	     20101 ns/op	1581.78 MB/s	       0 B/op	       0 allocs/op
 BenchmarkValid32KB-8         	   60338	     19999 ns/op	1589.88 MB/s	       0 B/op	       0 allocs/op
@@ -24,18 +24,18 @@ BenchmarkStdlibValid32KB-8   	   20148	     59549 ns/op	 533.95 MB/s	       0 B/
 BenchmarkStdlibValid32KB-8   	   20113	     60660 ns/op	 524.16 MB/s	       0 B/op	       0 allocs/op
 BenchmarkStdlibValid32KB-8   	   20110	     59763 ns/op	 532.04 MB/s	       0 B/op	       0 allocs/op
 PASS
-ok  	llmgateway/internal/jsonscan	7.817s
+ok  	github.com/Vist233/tracer/internal/jsonscan	7.817s
 goos: darwin
 goarch: arm64
-pkg: llmgateway/internal/pipeline
+pkg: github.com/Vist233/tracer/internal/pipeline
 BenchmarkPipelinePerStage-8   	 2752795	       421.1 ns/op	        52.64 ns/stage	     448 B/op	       1 allocs/op
 BenchmarkPipelinePerStage-8   	 2889627	       416.6 ns/op	        52.07 ns/stage	     448 B/op	       1 allocs/op
 BenchmarkPipelinePerStage-8   	 2893238	       422.0 ns/op	        52.74 ns/stage	     448 B/op	       1 allocs/op
 PASS
-ok  	llmgateway/internal/pipeline	4.328s
+ok  	github.com/Vist233/tracer/internal/pipeline	4.328s
 goos: darwin
 goarch: arm64
-pkg: llmgateway/internal/protocol
+pkg: github.com/Vist233/tracer/internal/protocol
 BenchmarkParseChat8K-8         	   52917	     20825 ns/op	1526.83 MB/s	     192 B/op	       4 allocs/op
 BenchmarkParseChat8K-8         	   58192	     20505 ns/op	1550.67 MB/s	     192 B/op	       4 allocs/op
 BenchmarkParseChat8K-8         	   58504	     20536 ns/op	1548.32 MB/s	     192 B/op	       4 allocs/op
@@ -49,8 +49,8 @@ BenchmarkSSENext-8             	   14071	     85186 ns/op	        85.19 ns/event
 BenchmarkSSENext-8             	   14064	     85237 ns/op	        85.24 ns/event	       0 B/op	       0 allocs/op
 BenchmarkSSENext-8             	   14108	     85081 ns/op	        85.08 ns/event	       0 B/op	       0 allocs/op
 PASS
-ok  	llmgateway/internal/protocol	14.875s
+ok  	github.com/Vist233/tracer/internal/protocol	14.875s
 PASS
-ok  	llmgateway/internal/reqctx	0.713s
+ok  	github.com/Vist233/tracer/internal/reqctx	0.713s
 PASS
-ok  	llmgateway/internal/server	0.766s
+ok  	github.com/Vist233/tracer/internal/server	0.766s

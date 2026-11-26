@@ -14,13 +14,13 @@ import (
 // becomes a real chat request body, which must parse, agree with encoding/json, and survive the
 // usage rewrite. It needs the dataset (not in the repository) and is skipped without it:
 //
-//	LLMGW_DATASET_DIR=<dir containing sharegpt/ShareGPT_V3_unfiltered_cleaned_split.json> make corpus
+//	TRACER_DATASET_DIR=<dir containing sharegpt/ShareGPT_V3_unfiltered_cleaned_split.json> make corpus
 //
 // Only aggregate statistics are printed; no conversation text leaves the test.
 func TestCorpusShareGPT(t *testing.T) {
-	dir := os.Getenv("LLMGW_DATASET_DIR")
+	dir := os.Getenv("TRACER_DATASET_DIR")
 	if dir == "" {
-		t.Skip("LLMGW_DATASET_DIR not set")
+		t.Skip("TRACER_DATASET_DIR not set")
 	}
 	f, err := os.Open(filepath.Join(dir, "sharegpt", "ShareGPT_V3_unfiltered_cleaned_split.json"))
 	if err != nil {

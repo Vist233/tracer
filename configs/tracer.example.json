@@ -34,7 +34,7 @@
     "2c0f:f248::/32"
   ],
   "request_log": {
-    "dir": "/var/log/llm-gateway"
+    "dir": "/var/log/tracer"
   },
   "channels": [
     {

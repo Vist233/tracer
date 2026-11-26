@@ -25,9 +25,9 @@ baseline; every optimization is the owner's decision with numbers before and aft
 
 ### Step 1.1 · Repository skeleton
 - **Done 2026-11-24.**
-- **Build**: `go.mod` (`llmgateway`), `go.work` (gateway + `tools/mockllm`), `Makefile` (`test`,
+- **Build**: `go.mod` (`github.com/Vist233/tracer`), `go.work` (gateway + `tools/mockllm`), `Makefile` (`test`,
   `it`, `e2e`, `bench`, `load`), `internal/archtest`, `internal/clock`, `internal/config`,
-  `configs/gateway.example.json`, package `doc.go` files.
+  `configs/tracer.example.json`, package `doc.go` files.
 - **Tests**: archtest enforces import rules; config validation table.
 - **Exit**: `make test` green on an empty skeleton.
 
@@ -60,7 +60,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 ### Step 1.6 · Proxy and the first gateway binary (phase 1)
 - **Done 2026-11-24** (D-43, D-44): results in phases/step-1.6-proxy.md §11; review and concurrency hardening in bugs.md (BUG-1..15).
 - **Build**: `proxy` (`stage.go`, `transport.go`, `headers.go`, `relay.go`, `usage.go`),
-  `cmd/gateway/main.go` (one upstream from config).
+  `cmd/tracer/main.go` (one upstream from config).
 - **Tests**: e2e against `mockllm`: stream, non-stream, upstream 5xx, cut, stall, timeouts (P1-2),
   usage forced and hidden (P1-7), client cancel at random points → mock counts 100% cancelled;
   2,000 concurrent streams then all closed → goroutines back to baseline.
@@ -132,7 +132,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 
 ### Step 4.4 · Deploy basics — **Milestone A done**
 - **Owner decides**: gateway server size; when the GPU server is ready.
-- **Build**: `deploy/llm-gateway.service`, `deploy/backup.sh` (daily dump + WAL to local disk,
+- **Build**: `deploy/tracer.service`, `deploy/backup.sh` (daily dump + WAL to local disk,
   weekly restore test, D-40), `deploy/logrotate.conf` (request log 14 days), Cloudflare origin rules
   (only Cloudflare ranges, Authenticated Origin Pulls), runtime file layout (blueprint §5.4).
 - **Serving side**: deploy vLLM on the 3 × 4090 and run `inference-serving/docs/tuning-plan.md`
@@ -150,7 +150,7 @@ baseline; every optimization is the owner's decision with numbers before and aft
 
 ### Step 6 · Admin API, CLI, reconciliation (phase 6)
 - **Owner decides**: endpoint list (written before code), admin auth.
-- **Build**: `admin`, `cmd/gatewayctl`, audit log, `/me` endpoints, hourly rollups, reconciliation
+- **Build**: `admin`, `cmd/tracerctl`, audit log, `/me` endpoints, hourly rollups, reconciliation
   report, banned-word list management.
 - **Tests**: every endpoint scripted; audit log complete; reconciliation finds an injected drift.
 
@@ -249,7 +249,7 @@ Order after step 4: journal (8, D-8) → fairness and abuse (7) → comparison w
 
 | Version | Contents | Interview point | Online for |
 |---|---|---|---|
-| **v1 keys** | PostgreSQL schema and migrations; keys (4.1); REST admin API for accounts, keys, channels (read), with an audit log and `gatewayctl` over it (D-33); deploy (4.5) | transactions, schema, snapshot and revocation, separate private listener | the owner and the owner's agents |
+| **v1 keys** | PostgreSQL schema and migrations; keys (4.1); REST admin API for accounts, keys, channels (read), with an audit log and `tracerctl` over it (D-33); deploy (4.5) | transactions, schema, snapshot and revocation, separate private listener | the owner and the owner's agents |
 | **v2 limits and money** | Redis limits by one Lua script with a local fallback (4.2); reserve and settle in PostgreSQL, two ledgers, output cap (4.3); prices and credit in the admin API; cache salt (4.4) | atomic scripts, conditional update, idempotency, what happens when a store dies; E7 (row lock against Redis script), E8 | invited people |
 | **v3 journal and queue** (D-60) | full journal: every request and answer, encrypted, one writer, never blocks the request, never loses a line (8; E11); a simple fair queue: while no channel can take a request it waits, round robin between keys, up to a deadline (E9). Abuse detection and leak prevention later | async durable writes, kill −9, fairness | readers of the journal |
 | **v4 proof** | comparison with new-api (E12); soak; 8-hour open run; report | one honest table, real traffic | the open run |

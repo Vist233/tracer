@@ -5,7 +5,7 @@ Code: `internal/config`, `internal/clock`, `internal/archtest`, `internal/reqctx
 ## The picture
 
 ```
-cmd/gateway (wiring only)
+cmd/tracer (wiring only)
    │ builds
    ▼
 server ──► pipeline: [ parse ] → [ proxy ]        (later: auth, guard, estimate, limiter, billing, router)
@@ -49,7 +49,7 @@ usage, finish reason). Two rules make it safe without locks:
 
 The pipeline calls each stage, times it, and stops at the first error, answering in the OpenAI error
 format (or not at all if the client left). Which stages run, and in which order, is decided only in
-`cmd/gateway`: swapping a stage for another implementation (a knob, for ablation experiments) never
+`cmd/tracer`: swapping a stage for another implementation (a knob, for ablation experiments) never
 touches the others. Cost: 52 ns per stage.
 
 ## First principles shown here

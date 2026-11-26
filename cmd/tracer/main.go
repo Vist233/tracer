@@ -17,23 +17,23 @@ import (
 	"syscall"
 	"time"
 
-	"llmgateway/internal/admin"
-	"llmgateway/internal/auth"
-	"llmgateway/internal/budget"
-	"llmgateway/internal/clock"
-	"llmgateway/internal/config"
-	"llmgateway/internal/dispatch"
-	"llmgateway/internal/observe"
-	"llmgateway/internal/parse"
-	"llmgateway/internal/pipeline"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/provider"
-	"llmgateway/internal/proxy"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/route"
-	"llmgateway/internal/server"
-	"llmgateway/internal/store"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/admin"
+	"github.com/Vist233/tracer/internal/auth"
+	"github.com/Vist233/tracer/internal/budget"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/config"
+	"github.com/Vist233/tracer/internal/dispatch"
+	"github.com/Vist233/tracer/internal/observe"
+	"github.com/Vist233/tracer/internal/parse"
+	"github.com/Vist233/tracer/internal/pipeline"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/provider"
+	"github.com/Vist233/tracer/internal/proxy"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/route"
+	"github.com/Vist233/tracer/internal/server"
+	"github.com/Vist233/tracer/internal/store"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 func main() {
@@ -119,7 +119,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		bctx, cancel := context.WithCancel(context.Background()) // outlives ctx: the loop flushes after the drain
 		done := make(chan struct{})
 		go func() { defer close(done); bud.Run(bctx) }() // stopped by stopBudget, after the server drained
-		reg.GaugeFunc("llmgw_budget_pending_charges", "Charges waiting for the flush.", func() float64 { return float64(bud.Pending()) })
+		reg.GaugeFunc("tracer_budget_pending_charges", "Charges waiting for the flush.", func() float64 { return float64(bud.Pending()) })
 		stopBudget = func() { cancel(); <-done } // twice is harmless: done stays closed
 		defer stopBudget()                       // every way out, a failed start too (BUG-67)
 	}
@@ -135,17 +135,17 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done, Auth: who, Admin: adminAPI,
 		Models: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(protocol.ModelList(d.ModelsFor(reqctx.WhoFrom(r.Context())), start, "llm-gateway"))
+			_, _ = w.Write(protocol.ModelList(d.ModelsFor(reqctx.WhoFrom(r.Context())), start, "tracer"))
 		}),
 		Metrics: reg.Handler(),
 	})
 	if err != nil {
 		return err
 	}
-	reg.GaugeFunc("llmgw_open_requests", "Requests in progress.", func() float64 { return float64(srv.OpenRequests()) })
-	reg.GaugeFunc("llmgw_body_bytes", "Request-body bytes held in memory (budget D-41).", func() float64 { return float64(srv.BodyBytes()) })
-	reg.GaugeFunc("llmgw_goroutines", "Goroutines.", func() float64 { return float64(runtime.NumGoroutine()) })
-	reg.GaugeFunc("llmgw_heap_objects_bytes", "Bytes of live heap objects (memory per stream = delta / streams).", heapBytes)
+	reg.GaugeFunc("tracer_open_requests", "Requests in progress.", func() float64 { return float64(srv.OpenRequests()) })
+	reg.GaugeFunc("tracer_body_bytes", "Request-body bytes held in memory (budget D-41).", func() float64 { return float64(srv.BodyBytes()) })
+	reg.GaugeFunc("tracer_goroutines", "Goroutines.", func() float64 { return float64(runtime.NumGoroutine()) })
+	reg.GaugeFunc("tracer_heap_objects_bytes", "Bytes of live heap objects (memory per stream = delta / streams).", heapBytes)
 
 	if err := srv.Start(); err != nil {
 		return err
@@ -193,7 +193,7 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 	}
 	lctx, cancel := context.WithCancel(ctx)
 	keys := &auth.Keys{}
-	failed := reg.Counter("llmgw_key_reload_failures_total", "Key reloads that failed; the last good keys stay in use.")
+	failed := reg.Counter("tracer_key_reload_failures_total", "Key reloads that failed; the last good keys stay in use.")
 	load := func() error {
 		sctx, stop := context.WithTimeout(lctx, cfg.Timeouts.KeyReload.Std())
 		defer stop()
@@ -214,7 +214,7 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 		st.Close()
 		return nil, nil, nil, err
 	}
-	reg.GaugeFunc("llmgw_keys", "Usable client keys.", func() float64 { return float64(keys.Len()) })
+	reg.GaugeFunc("tracer_keys", "Usable client keys.", func() float64 { return float64(keys.Len()) })
 	done := make(chan struct{})
 	go func() { // stopped by the returned close (or ctx); close waits for it
 		defer close(done)

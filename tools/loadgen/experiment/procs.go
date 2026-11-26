@@ -120,8 +120,8 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 		if err != nil {
 			return run, raw, fmt.Errorf("the gateway did not survive the run: %w", err)
 		}
-		if n := m["llmgw_overhead_seconds_count"]; n > 0 {
-			run.Usage.OverheadMS = 1000 * m["llmgw_overhead_seconds_sum"] / n
+		if n := m["tracer_overhead_seconds_count"]; n > 0 {
+			run.Usage.OverheadMS = 1000 * m["tracer_overhead_seconds_sum"] / n
 		}
 		stop(gw)
 		if ps := gw.ProcessState; ps != nil && len(raw) > 0 {
@@ -296,13 +296,13 @@ func sample(ctx context.Context, pid int) Usage {
 	defer tick.Stop()
 	for {
 		if m, err := scrape(ctx); err == nil {
-			heap, open, rss := m["llmgw_heap_objects_bytes"], m["llmgw_open_streams"], rssKB(pid)
+			heap, open, rss := m["tracer_heap_objects_bytes"], m["tracer_open_streams"], rssKB(pid)
 			if math.IsNaN(heap0) {
 				heap0, rss0 = heap, rss
 			}
 			u.PeakHeapMB = max(u.PeakHeapMB, heap/(1<<20))
 			u.PeakRSSMB = max(u.PeakRSSMB, rss/1024)
-			u.Goroutines = max(u.Goroutines, m["llmgw_goroutines"])
+			u.Goroutines = max(u.Goroutines, m["tracer_goroutines"])
 			if open > u.PeakOpen {
 				u.PeakOpen = open
 				u.HeapPerStreamKB = (heap - heap0) / 1024 / open

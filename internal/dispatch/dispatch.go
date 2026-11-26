@@ -23,14 +23,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"llmgateway/internal/capacity"
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/provider"
-	"llmgateway/internal/proxy"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/route"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/capacity"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/provider"
+	"github.com/Vist233/tracer/internal/proxy"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/route"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 // MaxAttempts is the most sends of one request; budget sizes a concurrency slot by it.
@@ -81,10 +81,10 @@ type Metrics struct {
 // NewMetrics registers them.
 func NewMetrics(r *telemetry.Registry) *Metrics {
 	return &Metrics{
-		Attempts: r.CounterVec("llmgw_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
-		Decide:   r.Histogram("llmgw_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
-		Fallback: r.Counter("llmgw_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
-		Refused:  r.Counter("llmgw_no_place_total", "Requests refused because no place could take them."),
+		Attempts: r.CounterVec("tracer_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
+		Decide:   r.Histogram("tracer_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
+		Fallback: r.Counter("tracer_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
+		Refused:  r.Counter("tracer_no_place_total", "Requests refused because no place could take them."),
 	}
 }
 

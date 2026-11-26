@@ -99,7 +99,7 @@ route.Candidates ─► capacity.Reserve ─► provider.Request ─► proxy se
 | P3 policy ≠ mechanism | `route` decides, `proxy` sends; retry asks `route` again instead of knowing channels | a retry loop with channel rules in `proxy` |
 | P4 pure core | request mapping, classification and routing take facts and return values; tests need no network | reading the clock or the table inside a profile |
 | P5 ports only at edges | no interface for `capacity` (one implementation); profiles are values, not interfaces | `type CapacityManager interface` |
-| P6 one composition root | only `cmd/gateway` joins the four; they do not import each other (archtest) | `provider` importing `capacity` |
+| P6 one composition root | only `cmd/tracer` joins the four; they do not import each other (archtest) | `provider` importing `capacity` |
 | P7 configuration is data | order, limits, profile overrides are JSON; a variant is a file | a constant for a timeout |
 | P8 determinism | `now` and jitter source are parameters | `time.Now()` (now refused by the static rules) |
 | P9 explicit errors | every refusal is a `Verdict` with kind, scope and time | a bare `error` string |
@@ -407,13 +407,13 @@ step the owner sees the types; after it, a walk-through.
 
 | Step | What | Where |
 |---|---|---|
-| a | `channels`, `routing`; 15 settings, everything else a constant; SIGHUP reload | `internal/config`, `cmd/gateway` |
+| a | `channels`, `routing`; 15 settings, everything else a constant; SIGHUP reload | `internal/config`, `cmd/tracer` |
 | b | verdicts from status, fields, words; reset times with bounds | `internal/provider/classify.go` |
 | c | leases, rests, one probe at the reset, strikes | `internal/capacity` |
 | d | profiles as JSON, six operations and `refuse`; translation by pieces | `internal/provider/profile.go`, `profiles/*.json`, `internal/protocol/rewrite.go` |
 | e | nine provider habits in the mock, each driven end to end | `tools/mockllm/server/faults.go`, `TestE2EHabits`, `TestE2ELimitAndReset` |
 | f | table, policy seam, at most three attempts, decision record in the request log | `internal/dispatch`, `internal/route` |
-| g | `make live`: about 25 small calls | `cmd/gateway/live_test.go` |
+| g | `make live`: about 25 small calls | `cmd/tracer/live_test.go` |
 | h | `make check`, `make release`; the first release run found BUG-22; the next run and the Colab rerun were still running when this was written | `scripts/test.sh` |
 
 **Not built**: prices per channel (no use before billing, 4.3), key pools (one key per channel), several windows, the active use of `Retry-After` for GPUs (3.2).

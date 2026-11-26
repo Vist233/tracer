@@ -27,10 +27,10 @@ import (
 )
 
 var (
-	stPublic = os.Getenv("LLMGW_E2E_PUBLIC")
-	stOps    = os.Getenv("LLMGW_E2E_OPS")
-	stAdmin  = os.Getenv("LLMGW_E2E_MOCK_ADMIN")
-	stDirect = os.Getenv("LLMGW_E2E_DIRECT")
+	stPublic = os.Getenv("TRACER_E2E_PUBLIC")
+	stOps    = os.Getenv("TRACER_E2E_OPS")
+	stAdmin  = os.Getenv("TRACER_E2E_MOCK_ADMIN")
+	stDirect = os.Getenv("TRACER_E2E_DIRECT")
 )
 
 // stTokens at the mock's 200 ms step keeps a stream open for about 20 s. Five tokens per second per
@@ -49,7 +49,7 @@ func stGauge(t *testing.T, name string) float64 {
 }
 
 func stRSS(t *testing.T) float64 {
-	out, err := exec.Command("ps", "-o", "rss=", "-p", os.Getenv("LLMGW_E2E_GATEWAY_PID")).Output()
+	out, err := exec.Command("ps", "-o", "rss=", "-p", os.Getenv("TRACER_E2E_GATEWAY_PID")).Output()
 	if err != nil {
 		t.Fatalf("the gateway process is gone: %v", err)
 	}
@@ -133,7 +133,7 @@ func stSettled(t *testing.T, goroutines float64) {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		http.DefaultClient.CloseIdleConnections()
-		open, streams, body, gor := stGauge(t, "llmgw_open_requests"), stGauge(t, "llmgw_open_streams"), stGauge(t, "llmgw_body_bytes"), stGauge(t, "llmgw_goroutines")
+		open, streams, body, gor := stGauge(t, "tracer_open_requests"), stGauge(t, "tracer_open_streams"), stGauge(t, "tracer_body_bytes"), stGauge(t, "tracer_goroutines")
 		// idle upstream connections keep 2 goroutines each, so goroutines are only reported
 		if open == 0 && streams == 0 && body == 0 {
 			t.Logf("settled: open 0, streams 0, body bytes 0, goroutines %.0f (start %.0f; idle upstream connections stay pooled)", gor, goroutines)
@@ -150,8 +150,8 @@ func stSettled(t *testing.T, goroutines float64) {
 // while they run, and check that every stream is complete.
 func TestStressAHold(t *testing.T) {
 	const tokens = stTokens
-	heap0, rss0, gor0 := stGauge(t, "llmgw_heap_objects_bytes"), stRSS(t), stGauge(t, "llmgw_goroutines")
-	for _, lv := range strings.Split(os.Getenv("LLMGW_STRESS_LEVELS"), ",") {
+	heap0, rss0, gor0 := stGauge(t, "tracer_heap_objects_bytes"), stRSS(t), stGauge(t, "tracer_goroutines")
+	for _, lv := range strings.Split(os.Getenv("TRACER_STRESS_LEVELS"), ",") {
 		n, _ := strconv.Atoi(lv)
 		c := stClient()
 		results := make([]stResult, n)
@@ -162,8 +162,8 @@ func TestStressAHold(t *testing.T) {
 			wg.Go(func() { results[i] = stDo(c, stPublic, stBody(true, 100+i%400, tokens, i%2 == 0)) })
 		}
 		time.Sleep(2 * time.Second)
-		open := stGauge(t, "llmgw_open_streams")
-		heap, rss, gor := stGauge(t, "llmgw_heap_objects_bytes"), stRSS(t), stGauge(t, "llmgw_goroutines")
+		open := stGauge(t, "tracer_open_streams")
+		heap, rss, gor := stGauge(t, "tracer_heap_objects_bytes"), stRSS(t), stGauge(t, "tracer_goroutines")
 		var gw, direct []time.Duration
 		for range 100 { // interleaved, so both paths see the same machine load
 			gw = append(gw, stDo(c, stPublic, stBody(true, 50, 1, false)).ttft)
@@ -192,8 +192,8 @@ func TestStressAHold(t *testing.T) {
 // TestStressBOverload offers 1.5× the open-request cap at once: what is admitted must complete,
 // the rest must be refused quickly with a clean error, and nothing may stay behind.
 func TestStressBOverload(t *testing.T) {
-	limit, _ := strconv.Atoi(os.Getenv("LLMGW_STRESS_CAP"))
-	gor0 := stGauge(t, "llmgw_goroutines")
+	limit, _ := strconv.Atoi(os.Getenv("TRACER_STRESS_CAP"))
+	gor0 := stGauge(t, "tracer_goroutines")
 	n := limit * 3 / 2
 	c := stClient()
 	results := make([]stResult, n)
@@ -234,11 +234,11 @@ func TestStressBOverload(t *testing.T) {
 // TestStressCChaos mixes normal, cancelled, stalled, malformed, oversized and non-stream requests
 // with upstream errors, cut streams and stalls. Afterwards the gateway must be empty and healthy.
 func TestStressCChaos(t *testing.T) {
-	dur, err := time.ParseDuration(os.Getenv("LLMGW_STRESS_CHAOS"))
+	dur, err := time.ParseDuration(os.Getenv("TRACER_STRESS_CHAOS"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	gor0 := stGauge(t, "llmgw_goroutines")
+	gor0 := stGauge(t, "tracer_goroutines")
 	faults := func(body string) {
 		resp, err := http.Post("http://"+stAdmin+"/mock/faults", "application/json", strings.NewReader(body))
 		if err != nil || resp.StatusCode/100 != 2 {

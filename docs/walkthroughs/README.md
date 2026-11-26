@@ -10,7 +10,7 @@ tested, what went wrong while building it.
 | 1 | [foundation.md](foundation.md) | `config`, `clock`, `archtest`, `reqctx`, `pipeline` | the skeleton every hop uses |
 | 2 | [server.md](server.md) | `server` | hop 1: the front door |
 | 3 | [protocol.md](protocol.md) | `jsonscan`, `protocol`, `parse` | hop 2: reading the request; stream events |
-| 4 | [proxy.md](proxy.md) | `proxy`, `cmd/gateway` | hops 9–10: send and relay |
+| 4 | [proxy.md](proxy.md) | `proxy`, `cmd/tracer` | hops 9–10: send and relay |
 | 5 | [telemetry.md](telemetry.md) | `telemetry`, `observe` | hop 12 (basic): numbers and the request log |
 | 5b | [placement.md](placement.md) | `provider`, `capacity`, `route`, `dispatch` | which channel, how, and what a failure means (step 3.1) |
 | 5c | [step-2-and-3.1.md](step-2-and-3.1.md) | `loadgen`, step 3.1 | the detailed walk-through from the real code, with interview questions |

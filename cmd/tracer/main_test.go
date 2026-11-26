@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/config"
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/config"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 type gw struct {
@@ -185,13 +185,13 @@ func TestEndToEnd(t *testing.T) {
 
 	// Metrics (the recorder runs right after the response; give it a moment).
 	deadline := time.Now().Add(2 * time.Second)
-	for metric(t, g.ops, `llmgw_requests_total{class="2xx",code="ok"}`) != "1" {
+	for metric(t, g.ops, `tracer_requests_total{class="2xx",code="ok"}`) != "1" {
 		if time.Now().After(deadline) {
 			t.Fatal("request not counted")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if metric(t, g.ops, "llmgw_ttft_seconds_count") != "1" || metric(t, g.ops, `llmgw_tokens_total{kind="completion",source="upstream"}`) != "3" {
+	if metric(t, g.ops, "tracer_ttft_seconds_count") != "1" || metric(t, g.ops, `tracer_tokens_total{kind="completion",source="upstream"}`) != "3" {
 		t.Fatal("ttft or tokens not recorded")
 	}
 
@@ -283,7 +283,7 @@ func TestTwoThousandStreamsNoLeaks(t *testing.T) {
 			case <-time.After(20 * time.Millisecond):
 			}
 			var v int64
-			fmt.Sscan(metric(t, g.ops, "llmgw_open_streams"), &v)
+			fmt.Sscan(metric(t, g.ops, "tracer_open_streams"), &v)
 			if v > peak.Load() {
 				peak.Store(v)
 			}
@@ -341,9 +341,9 @@ func TestTwoThousandStreamsNoLeaks(t *testing.T) {
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		open := metric(t, g.ops, "llmgw_open_requests")
-		body := metric(t, g.ops, "llmgw_body_bytes")
-		streams := metric(t, g.ops, "llmgw_open_streams")
+		open := metric(t, g.ops, "tracer_open_requests")
+		body := metric(t, g.ops, "tracer_body_bytes")
+		streams := metric(t, g.ops, "tracer_open_streams")
 		if open == "0" && body == "0" && streams == "0" && runtime.NumGoroutine() <= base+20 {
 			break
 		}
@@ -451,9 +451,9 @@ func TestShutdownUnderLoad(t *testing.T) {
 		}()
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for metric(t, g.ops, "llmgw_open_streams") != "300" {
+	for metric(t, g.ops, "tracer_open_streams") != "300" {
 		if time.Now().After(deadline) {
-			t.Fatalf("only %s streams open", metric(t, g.ops, "llmgw_open_streams"))
+			t.Fatalf("only %s streams open", metric(t, g.ops, "tracer_open_streams"))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -577,7 +577,7 @@ func TestUsersWithLargeInputs(t *testing.T) {
 				return
 			case <-time.After(5 * time.Millisecond):
 				var v float64
-				fmt.Sscan(metric(t, g.ops, "llmgw_body_bytes"), &v)
+				fmt.Sscan(metric(t, g.ops, "tracer_body_bytes"), &v)
 				peak = max(peak, v)
 			}
 		}
@@ -620,11 +620,11 @@ func TestUsersWithLargeInputs(t *testing.T) {
 	wg.Wait()
 	close(stop)
 	watcher.Wait()
-	for end := time.Now().Add(5 * time.Second); metric(t, g.ops, "llmgw_body_bytes") != "0" && time.Now().Before(end); {
+	for end := time.Now().Add(5 * time.Second); metric(t, g.ops, "tracer_body_bytes") != "0" && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Logf("ok %d, refused %d, left %d, provider saw %d, peak body bytes %.1f MB of %d MB", ok.Load(), refused.Load(), left.Load(), seen.Load(), peak/(1<<20), budget>>20)
-	if corrupt.Load() != 0 || peak > budget || ok.Load() == 0 || !testing.Short() && refused.Load() == 0 || metric(t, g.ops, "llmgw_body_bytes") != "0" || metric(t, g.ops, "llmgw_open_requests") != "0" {
-		t.Fatalf("corrupt %d, peak %.0f, left over: body %s open %s", corrupt.Load(), peak, metric(t, g.ops, "llmgw_body_bytes"), metric(t, g.ops, "llmgw_open_requests"))
+	if corrupt.Load() != 0 || peak > budget || ok.Load() == 0 || !testing.Short() && refused.Load() == 0 || metric(t, g.ops, "tracer_body_bytes") != "0" || metric(t, g.ops, "tracer_open_requests") != "0" {
+		t.Fatalf("corrupt %d, peak %.0f, left over: body %s open %s", corrupt.Load(), peak, metric(t, g.ops, "tracer_body_bytes"), metric(t, g.ops, "tracer_open_requests"))
 	}
 }

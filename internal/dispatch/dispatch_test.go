@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/provider"
-	"llmgateway/internal/proxy"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/route"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/provider"
+	"github.com/Vist233/tracer/internal/proxy"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/route"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 var t0 = time.Unix(1_800_000_000, 0)

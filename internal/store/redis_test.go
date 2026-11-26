@@ -14,12 +14,12 @@ import (
 	"time"
 )
 
-// openRedis connects to the own container llmgw-redis (make stores); every test uses names of its own.
+// openRedis connects to the own container tracer-redis (make stores); every test uses names of its own.
 func openRedis(t *testing.T) (*Limits, string) {
 	t.Helper()
-	url := os.Getenv("LLMGW_REDIS_URL")
+	url := os.Getenv("TRACER_REDIS_URL")
 	if url == "" {
-		t.Skip("LLMGW_REDIS_URL not set")
+		t.Skip("TRACER_REDIS_URL not set")
 	}
 	l, _, err := OpenRedis(context.Background(), url)
 	if err != nil {
@@ -103,9 +103,9 @@ func TestRedisSlots(t *testing.T) {
 }
 
 func BenchmarkRedisTake(b *testing.B) {
-	url := os.Getenv("LLMGW_REDIS_URL")
+	url := os.Getenv("TRACER_REDIS_URL")
 	if url == "" {
-		b.Skip("LLMGW_REDIS_URL not set")
+		b.Skip("TRACER_REDIS_URL not set")
 	}
 	l, _, err := OpenRedis(context.Background(), url)
 	if err != nil {

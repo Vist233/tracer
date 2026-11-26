@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 type liveStream struct {

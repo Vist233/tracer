@@ -15,11 +15,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"llmgateway/internal/config"
+	"github.com/Vist233/tracer/internal/config"
 )
 
 // Stores stopped and started under load (phases/step-4-accounts.md §14.4). They stop the own containers
-// llmgw-postgres and llmgw-redis, so they run only when asked: LLMGW_SLOW=1 and LLMGW_DOCKER=1 (make release).
+// tracer-postgres and tracer-redis, so they run only when asked: TRACER_SLOW=1 and TRACER_DOCKER=1 (make release).
 
 func docker(t *testing.T, args ...string) {
 	t.Helper()
@@ -29,8 +29,8 @@ func docker(t *testing.T, args ...string) {
 }
 
 func outageAllowed(t *testing.T) {
-	if os.Getenv("LLMGW_SLOW") == "" || os.Getenv("LLMGW_DOCKER") == "" {
-		t.Skip("stops the own containers: LLMGW_SLOW=1 LLMGW_DOCKER=1")
+	if os.Getenv("TRACER_SLOW") == "" || os.Getenv("TRACER_DOCKER") == "" {
+		t.Skip("stops the own containers: TRACER_SLOW=1 TRACER_DOCKER=1")
 	}
 }
 
@@ -81,13 +81,13 @@ func TestPostgresStoppedUnderLoadWithTheDatabase(t *testing.T) {
 	stop := make(chan struct{})
 	counts, wait := load(g.public, key, 4, stop)
 	time.Sleep(2 * time.Second)
-	docker(t, "stop", "llmgw-postgres")
-	t.Cleanup(func() { exec.Command("docker", "start", "llmgw-postgres").Run() })
+	docker(t, "stop", "tracer-postgres")
+	t.Cleanup(func() { exec.Command("docker", "start", "tracer-postgres").Run() })
 	time.Sleep(15 * time.Second)
 	during := counts()
 	time.Sleep(22 * time.Second) // past 30 s without a beat
 	refusedAfter := counts()[503] - during[503]
-	docker(t, "start", "llmgw-postgres")
+	docker(t, "start", "tracer-postgres")
 	time.Sleep(15 * time.Second) // reconnect, beat, flush
 	close(stop)
 	wait()
@@ -119,9 +119,9 @@ func TestPostgresStoppedUnderLoadWithTheDatabase(t *testing.T) {
 // fallbacks, and Redis is used again after the restart.
 func TestRedisStoppedUnderLoadWithTheDatabase(t *testing.T) {
 	outageAllowed(t)
-	redisURL := os.Getenv("LLMGW_REDIS_URL")
+	redisURL := os.Getenv("TRACER_REDIS_URL")
 	if redisURL == "" {
-		t.Skip("LLMGW_REDIS_URL not set")
+		t.Skip("TRACER_REDIS_URL not set")
 	}
 	url, _ := pgSchema(t)
 	up := fakeUpstream(t, 0, 2)
@@ -137,15 +137,15 @@ func TestRedisStoppedUnderLoadWithTheDatabase(t *testing.T) {
 	stop := make(chan struct{})
 	counts, wait := load(g.public, key, 4, stop)
 	time.Sleep(time.Second)
-	docker(t, "stop", "llmgw-redis")
-	t.Cleanup(func() { exec.Command("docker", "start", "llmgw-redis").Run() })
+	docker(t, "stop", "tracer-redis")
+	t.Cleanup(func() { exec.Command("docker", "start", "tracer-redis").Run() })
 	time.Sleep(5 * time.Second)
-	docker(t, "start", "llmgw-redis")
+	docker(t, "start", "tracer-redis")
 	time.Sleep(5 * time.Second)
 	close(stop)
 	wait()
 	c := counts()
-	fallbacks, _ := strconv.Atoi(metric(t, g.ops, "llmgw_budget_shared_fallback_total"))
+	fallbacks, _ := strconv.Atoi(metric(t, g.ops, "tracer_budget_shared_fallback_total"))
 	t.Logf("statuses %v, fallbacks %d", c, fallbacks)
 	for code, n := range c {
 		if code != 200 && n > 0 {

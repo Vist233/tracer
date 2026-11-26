@@ -1,6 +1,6 @@
-// Command gatewayctl is a client of the admin API (D-33): the same operations an agent makes over HTTP.
+// Command tracerctl is a client of the admin API (D-33): the same operations an agent makes over HTTP.
 //
-//	LLMGW_ADMIN_TOKEN=... gatewayctl [-addr 127.0.0.1:8081] COMMAND
+//	TRACER_ADMIN_TOKEN=... tracerctl [-addr 127.0.0.1:8081] COMMAND
 //
 //	account add NAME [owner]         key add ACCOUNT_ID [NAME] [-models a,b] [-channels c] [-limits JSON] [-expires RFC3339]
 //	account list                     key list [ACCOUNT_ID]
@@ -28,21 +28,21 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Getenv("LLMGW_ADMIN_TOKEN"), os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "gatewayctl:", err)
+	if err := run(os.Args[1:], os.Getenv("TRACER_ADMIN_TOKEN"), os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "tracerctl:", err)
 		os.Exit(1)
 	}
 }
 
 // run does one command; separate from main for the tests.
 func run(args []string, token string, out, errOut io.Writer) error {
-	fs := flag.NewFlagSet("gatewayctl", flag.ContinueOnError)
+	fs := flag.NewFlagSet("tracerctl", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:8081", "admin listener")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if token == "" {
-		return errors.New("LLMGW_ADMIN_TOKEN is not set")
+		return errors.New("TRACER_ADMIN_TOKEN is not set")
 	}
 	method, path, body, note, err := request(fs.Args())
 	if err != nil {

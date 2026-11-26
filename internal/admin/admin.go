@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"llmgateway/internal/auth"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/store"
+	"github.com/Vist233/tracer/internal/auth"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/store"
 )
 
 const actor = "admin" // one token today; the audit names who once there are several

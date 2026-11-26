@@ -41,7 +41,7 @@ files next to the code they test. "Phase" = when the file is first written.
 | `histogram.go` | fixed-bucket histogram, one atomic per bucket, `Within(edge)`; bucket sets with edges at the promise |
 | `expose.go` | Prometheus text exposition written by hand (`/metrics`) |
 | `requestlog.go` | queue + one writer, daily files, gzip of finished days (append), 14-day pruning, drops counted, safe late writes |
-| (`slog.go`) | not needed: `cmd/gateway` sets up `log/slog` in two lines |
+| (`slog.go`) | not needed: `cmd/tracer` sets up `log/slog` in two lines |
 
 ### `internal/config` — static configuration (phase 1)
 
@@ -161,7 +161,7 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 | `internal/store/money.go` | escrow: grant, flush, give back, heartbeat, release the dead, wanted accounts, credit; every money statement under `locked` |
 | `internal/auth/auth.go` | key format, generation, immutable key table, `Who` before the body |
 | `internal/admin/admin.go` | REST admin API on the loopback listener |
-| `cmd/gatewayctl` | command line over the admin API |
+| `cmd/tracerctl` | command line over the admin API |
 
 ## Background and side modules
 
@@ -211,9 +211,9 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 
 | File | Encapsulates |
 |---|---|
-| `cmd/gateway/main.go` | **built**: composition root: config → request log → upstream → parse + proxy pipeline → recorder → server; gauges; stops on signal or listener failure |
-| `cmd/gateway/*_test.go` | whole-gateway tests (end to end, 2,000 streams, shutdown under load, added latency); `e2e_test.go` (build tag `e2e`) against the real binaries |
-| `cmd/gatewayctl/main.go` | admin CLI commands over the admin API |
+| `cmd/tracer/main.go` | **built**: composition root: config → request log → upstream → parse + proxy pipeline → recorder → server; gauges; stops on signal or listener failure |
+| `cmd/tracer/*_test.go` | whole-gateway tests (end to end, 2,000 streams, shutdown under load, added latency); `e2e_test.go` (build tag `e2e`) against the real binaries |
+| `cmd/tracerctl/main.go` | admin CLI commands over the admin API |
 | `cmd/migrate/main.go` | apply or roll back migrations |
 | `tools/loadgen/trace` | trace file, arrival processes, ShareGPT and Mooncake sources, prompt text |
 | `tools/loadgen/workload` | the four standard workloads |
@@ -221,7 +221,7 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 | `tools/loadgen/report` | percentiles, goodput, validity |
 | `tools/loadgen/experiment` + `cmd/experiment` | fresh processes per run, sweeps, capacity search, tables |
 | `experiments/*.json` | experiment specs (`make load SPEC=...`) |
-| `scripts/stress.sh`, `cmd/gateway/stress_test.go` | `make stress`: held streams, overload, chaos; plain and race builds |
+| `scripts/stress.sh`, `cmd/tracer/stress_test.go` | `make stress`: held streams, overload, chaos; plain and race builds |
 | `scripts/docker.sh`, `scripts/colab_run.py` | the same on Linux: container, Colab CPU runtime |
 | `tools/storebench` | own module: one Redis Lua round trip, one PostgreSQL reserve and settle, alone and on one hot account (P4-10's numbers) |
 | `scripts/mutate.sh` | damages `capacity` rule by rule; every damage must be caught (14) |
@@ -233,8 +233,8 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 |---|---|
 | `migrations/0001_init.up.sql` … | schema: accounts, keys, prices, channels, routes, ledger, rollups, audit, banned words |
 | `scripts/redis/limits.lua`, `reserve.lua` | atomic limit and reservation scripts |
-| `configs/gateway.example.json`, `configs/variants/*.json` | example config, experiment variants |
-| `deploy/llm-gateway.service`, `deploy/compose.yaml`, `deploy/backup.sh`, `deploy/logrotate.conf` | operations |
+| `configs/tracer.example.json`, `configs/variants/*.json` | example config, experiment variants |
+| `deploy/tracer.service`, `deploy/compose.yaml`, `deploy/backup.sh`, `deploy/logrotate.conf` | operations |
 | `Makefile` | `test`, `race`, `linux`, `fuzz`, `corpus`, `e2e`, `bench`, `full` (built); `it`, `load` later (blueprint.md §3.3) |
 | `scripts/e2e.sh`, `scripts/bench.sh` | end-to-end run with the real binaries; saved benchmark baselines in `bench/` |
 
@@ -245,6 +245,6 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 `server/{server,middleware,body,id,clientip,ops}.go`,
 `proxy/{stage,transport,headers,relay,nonstream,usage,errors}.go`,
 `telemetry/{metric,histogram,expose,requestlog}.go`, `observe/observe.go`, `config/*.go`,
-`clock/clock.go`, `archtest/imports_test.go`, `cmd/gateway/main.go`, `configs/gateway.example.json`,
+`clock/clock.go`, `archtest/imports_test.go`, `cmd/tracer/main.go`, `configs/tracer.example.json`,
 `Makefile`, `scripts/{e2e,bench}.sh`. Planned but not needed: `reqctx/facts.go` (comes with phase 4),
 `telemetry/slog.go`, `pipeline/stage.go` (merged into `pipeline.go`).

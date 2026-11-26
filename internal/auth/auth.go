@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // KeyLen is the length of a key: "sk-" and 43 base64url characters (256 bits).

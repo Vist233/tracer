@@ -14,14 +14,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// These tests need a PostgreSQL: LLMGW_PG_URL, for example the own container llmgw-postgres
-// (postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable). Each test works in a schema of its own.
+// These tests need a PostgreSQL: TRACER_PG_URL, for example the own container tracer-postgres
+// (postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable). Each test works in a schema of its own.
 
 func open(t testing.TB) (*Store, string) {
 	t.Helper()
-	base := os.Getenv("LLMGW_PG_URL")
+	base := os.Getenv("TRACER_PG_URL")
 	if base == "" {
-		t.Skip("LLMGW_PG_URL not set")
+		t.Skip("TRACER_PG_URL not set")
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])

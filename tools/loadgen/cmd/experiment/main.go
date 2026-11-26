@@ -47,7 +47,7 @@ func run(path, data, out string, p experiment.Procs) error {
 	}
 	s.Workload.Data = data
 	commit, _ := exec.Command("git", "describe", "--always", "--dirty", "--abbrev=12").Output()
-	if v := os.Getenv("LLMGW_COMMIT"); v != "" { // no git inside the test container
+	if v := os.Getenv("TRACER_COMMIT"); v != "" { // no git inside the test container
 		commit = []byte(v)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

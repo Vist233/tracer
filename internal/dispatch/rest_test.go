@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/proxy"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/route"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/proxy"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/route"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 // When a place rests, seen from the outside: requests one after another against a fake provider and a fake

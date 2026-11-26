@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 func newRec(t *testing.T) (*Recorder, *telemetry.Registry) {
@@ -33,7 +33,7 @@ func TestRejectedRequestIsRecorded(t *testing.T) {
 	rc.Outcome = reqctx.Outcome{Status: 413, ErrorCode: "request_too_large", Stage: "server"}
 	r.Done(rc)
 	line := string(r.line(rc))
-	if !strings.Contains(expo(reg), `llmgw_requests_total{class="4xx",code="request_too_large"} 1`) {
+	if !strings.Contains(expo(reg), `tracer_requests_total{class="4xx",code="request_too_large"} 1`) {
 		t.Fatal("not counted")
 	}
 	var m map[string]any
@@ -47,7 +47,7 @@ func TestClientGoneHasNoStatusClass(t *testing.T) {
 	rc := reqctx.New("id", time.Now())
 	rc.Outcome = reqctx.Outcome{ErrorCode: "client_gone"}
 	r.Done(rc)
-	if !strings.Contains(expo(reg), `llmgw_requests_total{class="none",code="client_gone"} 1`) {
+	if !strings.Contains(expo(reg), `tracer_requests_total{class="none",code="client_gone"} 1`) {
 		t.Fatal(expo(reg))
 	}
 }
@@ -83,7 +83,7 @@ func TestFullRequestLineAndMetrics(t *testing.T) {
 		t.Fatalf("line %s", line)
 	}
 	e := expo(reg)
-	for _, want := range []string{`llmgw_tokens_total{kind="completion",source="upstream"} 101`, "llmgw_ttft_seconds_count 1", `llmgw_stage_seconds_count{stage="parse"} 1`} {
+	for _, want := range []string{`tracer_tokens_total{kind="completion",source="upstream"} 101`, "tracer_ttft_seconds_count 1", `tracer_stage_seconds_count{stage="parse"} 1`} {
 		if !strings.Contains(e, want) {
 			t.Errorf("missing %s", want)
 		}

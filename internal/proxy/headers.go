@@ -17,7 +17,7 @@ func setUpstreamHeaders(h http.Header, requestID, apiKey string, stream bool, le
 		h.Set("Accept", "application/json")
 	}
 	h.Set("Accept-Encoding", "identity")
-	h.Set("User-Agent", "llm-gateway")
+	h.Set("User-Agent", "tracer")
 	h.Set("X-Request-Id", requestID)
 	if apiKey != "" {
 		h.Set("Authorization", "Bearer "+apiKey)

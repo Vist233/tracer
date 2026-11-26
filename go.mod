@@ -1,4 +1,4 @@
-module llmgateway
+module github.com/Vist233/tracer
 
 go 1.26.11
 

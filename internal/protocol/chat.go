@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"llmgateway/internal/jsonscan"
+	"github.com/Vist233/tracer/internal/jsonscan"
 )
 
 // Span is a byte range [Start, End) in the body. The zero Span means "absent".

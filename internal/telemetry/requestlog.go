@@ -42,9 +42,9 @@ func NewRequestLog(dir string, queue, keepDays int, now func() time.Time, reg *R
 	l := &RequestLog{
 		dir: dir, keepDays: keepDays, now: now,
 		ch:        make(chan []byte, queue),
-		dropped:   reg.Counter("llmgw_request_log_dropped_total", "Request log lines dropped because the queue was full."),
-		written:   reg.Counter("llmgw_request_log_lines_total", "Request log lines written."),
-		writeErrs: reg.Counter("llmgw_request_log_write_errors_total", "Request log lines lost to write errors."),
+		dropped:   reg.Counter("tracer_request_log_dropped_total", "Request log lines dropped because the queue was full."),
+		written:   reg.Counter("tracer_request_log_lines_total", "Request log lines written."),
+		writeErrs: reg.Counter("tracer_request_log_write_errors_total", "Request log lines lost to write errors."),
 		writeFile: (*os.File).Write,
 		done:      make(chan struct{}),
 	}

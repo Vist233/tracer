@@ -60,7 +60,7 @@ on every event, so the idle alarm only rings after d of silence. When it rings, 
 | `telemetry/metric.go`, `histogram.go` | counters, gauges, fixed-bucket histograms on atomics | metric storage | lock-free, 0 allocations per observation |
 | `telemetry/expose.go` | Prometheus text format, written by hand | the exposition format | stdlib only (D-32) |
 | `telemetry/requestlog.go` | one JSON line per request, bounded queue, one writer, daily files | file I/O off the request path | never block the hot path; drops are counted |
-| `cmd/gateway/main.go` | read config, build modules, order stages, start, shut down | wiring | one composition root (P6) |
+| `cmd/tracer/main.go` | read config, build modules, order stages, start, shut down | wiring | one composition root (P6) |
 
 Dependency rules hold: `proxy` imports `reqctx`, `protocol`, `telemetry`, `clock` only; `telemetry`
 is a leaf. `reqctx` gains `Req *protocol.Chat` and `Usage` facts.
@@ -162,7 +162,7 @@ text (optional full-content recording is the journal's job, phase 8, off by defa
 | Check | Result |
 |---|---|
 | proxy component tests (fake upstream) | 16 pass under `-race`, 3 runs |
-| whole gateway (`cmd/gateway` tests) | end to end, metrics, request log (no message text), models: pass |
+| whole gateway (`cmd/tracer` tests) | end to end, metrics, request log (no message text), models: pass |
 | client disconnects cancel upstream | 40/40 (fake), 30/30 (real mockllm process) |
 | 2,000 concurrent streams, half abandoned | peak 2,000 open; goroutines, body budget, open streams back to baseline |
 | added time to first byte vs direct | p50 41 µs, p99 50 µs (budget 0.5 / 2 ms) |

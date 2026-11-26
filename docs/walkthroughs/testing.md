@@ -23,9 +23,9 @@ Numbers (2026-11-26): 245 test functions, 11 fuzz targets, 18 benchmarks, 27 tes
 | lint | gofmt, go vet, static rules (who may start a goroutine, who may call `time.Now`, one place decides `client_timeout`; since BUG-38: a statement writing accounts or leases runs under the account lock, database drivers only in `store`, the key format only in `auth`) | drift from conventions that are easy to break | 14, 16, 38 family |
 | import rules | each internal package's allowed imports, following D-58 (`store`→`budget`, `admin`→`store`,`auth`); third parties only `pgx`, `go-redis` (D-32) | broken module boundaries, a dependency added in passing | design drift |
 | lost replies | a TCP proxy cuts the connection after the server committed and before the reply (`store/lostreply_test.go`): each money statement repeated has its effect once | money wrong after a retry | – |
-| stores stopped under load | `docker stop` of the own `llmgw-postgres` / `llmgw-redis` while requests run (release only, `LLMGW_DOCKER=1`): every answered request charged once, 503 after 30 s without a beat, nothing refused when Redis is down | behaviour of the six rules (step-4 §14) with real outages | – |
-| kill -9 | real gateway processes, one killed without a flush: the other serves, the lease returns in ~60 s, the equations hold every second (release only, `LLMGW_SLOW=1`) | money after a crash | – |
-| database tests | `store`, `admin` and end to end with the gateway, each test in a schema of its own, on the own container `llmgw-postgres` (`make stores`); in `check` and `release` when it runs | SQL, locks, migrations, equations of money, keys before the body | 35, 36, 37, 38 |
+| stores stopped under load | `docker stop` of the own `tracer-postgres` / `tracer-redis` while requests run (release only, `TRACER_DOCKER=1`): every answered request charged once, 503 after 30 s without a beat, nothing refused when Redis is down | behaviour of the six rules (step-4 §14) with real outages | – |
+| kill -9 | real gateway processes, one killed without a flush: the other serves, the lease returns in ~60 s, the equations hold every second (release only, `TRACER_SLOW=1`) | money after a crash | – |
+| database tests | `store`, `admin` and end to end with the gateway, each test in a schema of its own, on the own container `tracer-postgres` (`make stores`); in `check` and `release` when it runs | SQL, locks, migrations, equations of money, keys before the body | 35, 36, 37, 38 |
 | table tests, fake clock | 25 ways a body can be invalid; timeouts without waiting | logic | most |
 | regression | one test per bug, failing before its fix | the same bug again | BUG-1..33 |
 | interleavings | every order of three requests, a reload and the clock against rules written without the code | order-dependent meaning (not memory) | 23 |
@@ -64,7 +64,7 @@ Then `make check`, commit, `make release`; a change to a rule also runs its faul
 | interleavings with "broken answer" and "timeout" moves | orders around BUG-28/29 rules | check, release | free |
 | benchmark comparison with the last release, alarm above 10% | slowdowns | release | free (own script) |
 | staticcheck, govulncheck | more misuse; known holes in dependencies | check | download, waiting for the owner |
-| container tests on `llmgw-postgres`, `llmgw-redis` | reserve, settle, limits on the real stores | check (short), release (long) | v1/v2 |
+| container tests on `tracer-postgres`, `tracer-redis` | reserve, settle, limits on the real stores | check (short), release (long) | v1/v2 |
 | Lua against Go, the same random sequence | the Redis script and the local bucket disagree | check | v2 |
 | kill −9, then the three equations | money wrong after a crash | release | v2 |
 | E7, E8, E1 with limits and money on | escrow pays (P4-10); Redis is needed with two instances | release, Colab | v2 |

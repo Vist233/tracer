@@ -9,10 +9,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 // Timeouts are the per-phase limits of hops 9–10 (P1-2, D-44).
@@ -41,16 +41,16 @@ type Metrics struct {
 
 // NewMetrics registers the proxy metrics.
 func NewMetrics(r *telemetry.Registry) *Metrics {
-	conns := r.CounterVec("llmgw_upstream_connections_total", "Upstream connections used, new or reused from the pool.", "reused")
+	conns := r.CounterVec("tracer_upstream_connections_total", "Upstream connections used, new or reused from the pool.", "reused")
 	return &Metrics{
-		OpenStreams:     r.Gauge("llmgw_open_streams", "Streams currently being relayed."),
-		EventGap:        r.Histogram("llmgw_event_gap_seconds", "Time between consecutive upstream stream events.", telemetry.BucketsGap),
+		OpenStreams:     r.Gauge("tracer_open_streams", "Streams currently being relayed."),
+		EventGap:        r.Histogram("tracer_event_gap_seconds", "Time between consecutive upstream stream events.", telemetry.BucketsGap),
 		ConnNew:         conns.With("false"),
 		ConnReused:      conns.With("true"),
-		KeepAlive:       r.Counter("llmgw_keepalive_requests_total", "Non-stream requests that needed keep-alive spaces (D-44)."),
-		KeepAliveSpaces: r.Counter("llmgw_keepalive_spaces_total", "Keep-alive spaces sent."),
-		LateErrors:      r.Counter("llmgw_keepalive_late_errors_total", "Errors reported with status 200 after keep-alive started."),
-		InvalidEvents:   r.Counter("llmgw_invalid_events_total", "Stream events whose data was not valid JSON (forwarded anyway)."),
+		KeepAlive:       r.Counter("tracer_keepalive_requests_total", "Non-stream requests that needed keep-alive spaces (D-44)."),
+		KeepAliveSpaces: r.Counter("tracer_keepalive_spaces_total", "Keep-alive spaces sent."),
+		LateErrors:      r.Counter("tracer_keepalive_late_errors_total", "Errors reported with status 200 after keep-alive started."),
+		InvalidEvents:   r.Counter("tracer_invalid_events_total", "Stream events whose data was not valid JSON (forwarded anyway)."),
 	}
 }
 

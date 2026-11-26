@@ -8,7 +8,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"llmgateway/internal/budget"
+	"github.com/Vist233/tracer/internal/budget"
 )
 
 // Limits shares limits between gateways through Redis (optional, D-58, D-62). It implements budget.Shared with two
@@ -51,7 +51,7 @@ func OpenRedis(ctx context.Context, url string) (l *Limits, warning string, err 
 func (l *Limits) Close() { l.c.Close() }
 
 // key gives every name its own hash slot ({…}), so each script touches one slot in a cluster too.
-func key(name string) string { return "llmgw:{" + name + "}" }
+func key(name string) string { return "tracer:{" + name + "}" }
 
 // Take takes at least need and up to want tokens from the shared bucket.
 func (l *Limits) Take(ctx context.Context, name string, limit int64, per time.Duration, need, want int64) (int64, time.Duration, error) {

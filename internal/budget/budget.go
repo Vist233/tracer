@@ -15,10 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
-	"llmgateway/internal/telemetry"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
+	"github.com/Vist233/tracer/internal/telemetry"
 )
 
 // Price is one model's price in micro-dollars per million tokens; MaxOutput is the most it can write, the
@@ -104,14 +104,14 @@ func New(o Options) *Budget {
 	b := &Budget{o: o, wallets: map[int64]*wallet{}, limiters: map[string]*limiter{}, slots: map[string]int64{}, kick: make(chan struct{}, 1)}
 	r := o.Reg
 	b.m = metrics{
-		refusedLimit:   r.Counter("llmgw_budget_refused_limit_total", "Requests refused by a key's limit."),
-		refusedMoney:   r.Counter("llmgw_budget_refused_money_total", "Requests refused for lack of money."),
-		waitMoney:      r.Counter("llmgw_budget_wait_money_total", "Requests asked to retry because money was held by another process."),
-		stale:          r.Counter("llmgw_budget_stale_total", "Paid requests refused because PostgreSQL was not reached for too long."),
-		sharedFallback: r.Counter("llmgw_budget_shared_fallback_total", "Limit decisions counted here because the shared store failed."),
-		flushFail:      r.Counter("llmgw_budget_flush_failures_total", "Flushes of charges that failed; they are retried."),
-		grantFail:      r.Counter("llmgw_budget_grant_failures_total", "Grants that failed."),
-		releaseFail:    r.Counter("llmgw_budget_slot_release_failures_total", "Shared slot releases that failed; retried, else they end at their deadline."),
+		refusedLimit:   r.Counter("tracer_budget_refused_limit_total", "Requests refused by a key's limit."),
+		refusedMoney:   r.Counter("tracer_budget_refused_money_total", "Requests refused for lack of money."),
+		waitMoney:      r.Counter("tracer_budget_wait_money_total", "Requests asked to retry because money was held by another process."),
+		stale:          r.Counter("tracer_budget_stale_total", "Paid requests refused because PostgreSQL was not reached for too long."),
+		sharedFallback: r.Counter("tracer_budget_shared_fallback_total", "Limit decisions counted here because the shared store failed."),
+		flushFail:      r.Counter("tracer_budget_flush_failures_total", "Flushes of charges that failed; they are retried."),
+		grantFail:      r.Counter("tracer_budget_grant_failures_total", "Grants that failed."),
+		releaseFail:    r.Counter("tracer_budget_slot_release_failures_total", "Shared slot releases that failed; retried, else they end at their deadline."),
 	}
 	now := o.Clock.Now()
 	b.lastOK.Store(&now)

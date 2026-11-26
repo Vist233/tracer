@@ -25,19 +25,19 @@ import (
 const (
 	deployGW1 = "127.0.0.1:28080"
 	deployGW2 = "127.0.0.1:28180"
-	deployPG  = "postgres://postgres@127.0.0.1:25432/llmgw?sslmode=disable"
+	deployPG  = "postgres://postgres@127.0.0.1:25432/tracer?sslmode=disable"
 )
 
 var deployKey string
 
-// ctl runs gatewayctl inside a gateway container's network namespace, where its admin listener is.
+// ctl runs tracerctl inside a gateway container's network namespace, where its admin listener is.
 func ctl(t *testing.T, gw string, args ...string) string {
 	t.Helper()
-	cmd := append([]string{"run", "--rm", "--network", "container:llmgw-deploy-" + gw + "-1",
-		"-e", "LLMGW_ADMIN_TOKEN=deploy-admin-token-0123456789-0123456789", "llmgw-deploy-bin", "/gatewayctl"}, args...)
+	cmd := append([]string{"run", "--rm", "--network", "container:tracer-deploy-" + gw + "-1",
+		"-e", "TRACER_ADMIN_TOKEN=deploy-admin-token-0123456789-0123456789", "tracer-deploy-bin", "/tracerctl"}, args...)
 	out, err := exec.Command("docker", cmd...).CombinedOutput()
 	if err != nil {
-		t.Fatalf("gatewayctl %v: %v %s", args, err, out)
+		t.Fatalf("tracerctl %v: %v %s", args, err, out)
 	}
 	return string(out)
 }
@@ -151,7 +151,7 @@ func TestDeployKillNine(t *testing.T) {
 			t.Fatalf("gw1: %d", code)
 		}
 	}
-	if out, err := exec.Command("docker", "kill", "-s", "KILL", "llmgw-deploy-gw1-1").CombinedOutput(); err != nil {
+	if out, err := exec.Command("docker", "kill", "-s", "KILL", "tracer-deploy-gw1-1").CombinedOutput(); err != nil {
 		t.Fatalf("kill: %v %s", err, out)
 	}
 	if code := ask(deployGW2, deployKey); code != 200 {
@@ -171,7 +171,7 @@ func TestDeployKillNine(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
-	if out, err := exec.Command("docker", "start", "llmgw-deploy-gw1-1").CombinedOutput(); err != nil {
+	if out, err := exec.Command("docker", "start", "tracer-deploy-gw1-1").CombinedOutput(); err != nil {
 		t.Fatalf("start: %v %s", err, out)
 	}
 	waitUp(t, deployGW1)
@@ -216,10 +216,10 @@ func TestDeployStoresUnderLoad(t *testing.T) {
 		}
 	}
 	time.Sleep(2 * time.Second)
-	step("stop", "llmgw-deploy-redis-1")
+	step("stop", "tracer-deploy-redis-1")
 	time.Sleep(5 * time.Second)
-	step("start", "llmgw-deploy-redis-1")
-	step("restart", "llmgw-deploy-pg-1") // a short outage: the leases cover it
+	step("start", "tracer-deploy-redis-1")
+	step("restart", "tracer-deploy-pg-1") // a short outage: the leases cover it
 	time.Sleep(12 * time.Second)
 	close(stop)
 	wg.Wait()

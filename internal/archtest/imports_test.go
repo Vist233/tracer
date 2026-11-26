@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const module = "llmgateway"
+const module = "github.com/Vist233/tracer"
 
 // allowed lists, for every internal package, the internal packages it may import.
 // cmd/* may import anything internal. Packages missing from this table fail the test.

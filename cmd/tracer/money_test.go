@@ -22,7 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"llmgateway/internal/config"
+	"github.com/Vist233/tracer/internal/config"
 )
 
 // Money end to end (D-62): real gateways in front of a fake upstream, sharing one PostgreSQL schema.
@@ -148,8 +148,8 @@ func TestMoneySharedByTwoGatewaysWithTheDatabase(t *testing.T) {
 // kill -9: a gateway dies holding a lease without flushing; within a minute (plus a beat) another gateway gives
 // its lease back, and the three equations hold throughout. Real processes; about 80 s, so only in release.
 func TestKillNineWithTheDatabase(t *testing.T) {
-	if os.Getenv("LLMGW_SLOW") == "" {
-		t.Skip("slow (about 80 s): LLMGW_SLOW=1, in make release")
+	if os.Getenv("TRACER_SLOW") == "" {
+		t.Skip("slow (about 80 s): TRACER_SLOW=1, in make release")
 	}
 	url, db := pgSchema(t)
 	up := fakeUpstream(t, 0, 2)
@@ -162,7 +162,7 @@ func TestKillNineWithTheDatabase(t *testing.T) {
 		cfg.Listen = config.Listen{Public: "127.0.0.1:0", Admin: "127.0.0.1:0", Ops: "127.0.0.1:0"}
 		cfg.Channels = []config.Channel{{ID: "fake", BaseURL: up.URL, Profile: json.RawMessage(`"openai"`), Models: map[string]string{"qwen3.6": "qwen3.6"}}}
 		cfg.Routing = map[string][]string{"qwen3.6": {"fake"}}
-		cfg.Store = config.Store{PostgresEnv: "LLMGW_PG_URL", Instance: instance, AdminEnv: "LLMGW_ADMIN"}
+		cfg.Store = config.Store{PostgresEnv: "TRACER_PG_URL", Instance: instance, AdminEnv: "TRACER_ADMIN"}
 		cfg.Timeouts.KeyReload = config.D(time.Second)
 		cfg.RequestLog.Dir = t.TempDir()
 		js, _ := json.Marshal(cfg)
@@ -173,7 +173,7 @@ func TestKillNineWithTheDatabase(t *testing.T) {
 		js = []byte(strings.Replace(strings.Replace(string(js), `"public":"127.0.0.1:0"`, `"public":"`+pub+`"`, 1), `"admin":"127.0.0.1:0"`, `"admin":"`+adm+`"`, 1))
 		os.WriteFile(path, js, 0o600)
 		cmd := exec.Command(bin, "-config", path)
-		cmd.Env = append(os.Environ(), "LLMGW_PG_URL="+url, "LLMGW_ADMIN="+adminToken)
+		cmd.Env = append(os.Environ(), "TRACER_PG_URL="+url, "TRACER_ADMIN="+adminToken)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}

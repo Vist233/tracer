@@ -18,15 +18,15 @@ import (
 	"testing"
 	"time"
 
-	"llmgateway/internal/config"
-	"llmgateway/internal/protocol"
+	"github.com/Vist233/tracer/internal/config"
+	"github.com/Vist233/tracer/internal/protocol"
 )
 
 const liveModel = "deepseek-flash"
 
 func liveStart(t *testing.T) *gw {
 	t.Helper()
-	cfg, err := config.Load(filepath.Join("..", "..", "configs", "gateway.example.json"), os.Getenv)
+	cfg, err := config.Load(filepath.Join("..", "..", "configs", "tracer.example.json"), os.Getenv)
 	if err != nil {
 		t.Skip("no provider key: ", err)
 	}

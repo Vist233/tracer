@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"llmgateway/internal/budget"
+	"github.com/Vist233/tracer/internal/budget"
 )
 
 // The money types are budget's (D-58: store implements budget's Bank port).

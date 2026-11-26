@@ -19,10 +19,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"llmgateway/internal/clock"
-	"llmgateway/internal/config"
-	"llmgateway/internal/protocol"
-	"llmgateway/internal/reqctx"
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/config"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // Handler serves one request whose context and body are ready. *pipeline.Pipeline satisfies it.
@@ -30,7 +30,7 @@ type Handler interface {
 	Serve(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext)
 }
 
-// Options are the server's collaborators, built by cmd/gateway.
+// Options are the server's collaborators, built by cmd/tracer.
 type Options struct {
 	Config config.Config
 	Clock  clock.Clock

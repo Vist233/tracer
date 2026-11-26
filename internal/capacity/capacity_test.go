@@ -458,7 +458,7 @@ func TestEveryInterleaving(t *testing.T) {
 	if testing.Short() {
 		depth = 7
 	}
-	if d, err := strconv.Atoi(os.Getenv("LLMGW_DEPTH")); err == nil { // the release process goes deeper
+	if d, err := strconv.Atoi(os.Getenv("TRACER_DEPTH")); err == nil { // the release process goes deeper
 		depth = d
 	}
 	var walk func(h []int)

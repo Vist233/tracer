@@ -40,13 +40,13 @@ unit:
 ## CPUs (different thread counts reshuffle scheduling and expose timing-dependent races)
 RACECOUNT ?= 5
 race:
-	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./cmd/gateway
+	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./cmd/tracer
 
 ## linux: the deployment target builds and vets cleanly for Linux (amd64 and arm64)
 linux:
 	GOOS=linux GOARCH=amd64 $(GO) vet ./...
-	GOOS=linux GOARCH=amd64 $(GO) build -o /dev/null ./cmd/gateway
-	GOOS=linux GOARCH=arm64 $(GO) build -o /dev/null ./cmd/gateway
+	GOOS=linux GOARCH=amd64 $(GO) build -o /dev/null ./cmd/tracer
+	GOOS=linux GOARCH=arm64 $(GO) build -o /dev/null ./cmd/tracer
 
 ## bench: every microbenchmark, saved as bench/$(NAME).txt (default: latest) for later comparison
 NAME ?= latest
@@ -56,7 +56,7 @@ bench:
 ## corpus: every ShareGPT conversation through the parser (dataset kept outside the repository)
 DATASETS ?= ../datasets
 corpus:
-	LLMGW_DATASET_DIR=$(abspath $(DATASETS)) $(GO) test -run Corpus -v -count=1 -timeout 30m ./internal/protocol
+	TRACER_DATASET_DIR=$(abspath $(DATASETS)) $(GO) test -run Corpus -v -count=1 -timeout 30m ./internal/protocol
 
 ## fuzz: every fuzz target for FUZZTIME each (default 30s)
 FUZZTIME ?= 30s
@@ -95,8 +95,8 @@ tools:
 
 ## stores: start the own containers for the store tests (127.0.0.1 only; data is thrown away)
 stores:
-	docker start llmgw-postgres 2>/dev/null || docker run -d --name llmgw-postgres -p 127.0.0.1:15432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=llmgw postgres:18
-	docker start llmgw-redis 2>/dev/null || docker run -d --name llmgw-redis -p 127.0.0.1:16379:6379 redis:7.4
+	docker start tracer-postgres 2>/dev/null || docker run -d --name tracer-postgres -p 127.0.0.1:15432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tracer postgres:18
+	docker start tracer-redis 2>/dev/null || docker run -d --name tracer-redis -p 127.0.0.1:16379:6379 redis:7.4
 
 ## deploy-test: the local deployment test (D-61): two gateway containers, PostgreSQL, Redis, mockllm (deploy/)
 deploy-test:
@@ -104,7 +104,7 @@ deploy-test:
 
 ## live: small paid calls to the configured provider (key from the environment)
 live:
-	$(GO) test -tags live -run TestLive -v -count=1 -timeout 15m ./cmd/gateway
+	$(GO) test -tags live -run TestLive -v -count=1 -timeout 15m ./cmd/tracer
 
 ## docker-test / docker-stress: the same checks on Linux, in a 4 GB container (scripts/docker.sh)
 docker-test:
@@ -115,7 +115,7 @@ docker-stress:
 ## load: run an experiment spec, for example make load SPEC=e1 (result folder: bin/load/results/SPEC-TIME)
 SPEC ?= e1
 load:
-	$(GO) build -o bin/load/gateway ./cmd/gateway
+	$(GO) build -o bin/load/gateway ./cmd/tracer
 	cd tools/mockllm && $(GO) build -o ../../bin/load/mockllm ./cmd/mockllm
 	cd tools/loadgen && $(GO) build -o ../../bin/load/experiment ./cmd/experiment
 	bin/load/experiment -spec experiments/$(SPEC).json -data $(DATASETS) -out bin/load/results/$(SPEC)-$$(date +%Y%m%d-%H%M%S)

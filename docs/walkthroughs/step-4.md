@@ -69,7 +69,7 @@ When little money is left, a block shrinks to one request's worst case, and escr
 |---|---|---|---|
 | `store` | every conversation with PostgreSQL (and, optionally, Redis) | a few named operations | built |
 | `auth` | whose key is this, before the body is read | `Who`, `Load`, `Generate` | built |
-| `admin` | the REST API through which the owner and agents change things | HTTP | built, with `cmd/gatewayctl` |
+| `admin` | the REST API through which the owner and agents change things | HTTP | built, with `cmd/tracerctl` |
 | `budget` | may this request go, and can it pay | `Take`, `Settle`, an admit stage, one loop | built (§5.4) |
 
 Limits and money are one module, not two, because they are the same operation (reserve the worst case, settle the actual). One mechanism is written and enumerated once; the request path has one admit stage and one give-back, so "limits taken, money not" cannot happen.
@@ -84,7 +84,7 @@ A revoked key stops within one reload; an expiry is checked per request, not per
 
 ### 5.2 `admin`: every change audited
 
-`internal/admin/admin.go`, on the loopback admin listener, behind a token of at least 32 characters. Accounts, keys, prices, credits, the audit. Each change and its audit row are **one transaction**, so a change that leaves no trace cannot happen. A new key is shown once, in the answer to its creation; the tests search lists, the audit, every table and every log file for it. `gatewayctl` maps each command to one API call; the owner's agents call the same API.
+`internal/admin/admin.go`, on the loopback admin listener, behind a token of at least 32 characters. Accounts, keys, prices, credits, the audit. Each change and its audit row are **one transaction**, so a change that leaves no trace cannot happen. A new key is shown once, in the answer to its creation; the tests search lists, the audit, every table and every log file for it. `tracerctl` maps each command to one API call; the owner's agents call the same API.
 
 Admin mode (D-59) is this API: every account visible, balances adjusted, each adjustment audited. A credit may carry an id, so a retry after a lost answer counts once.
 
@@ -162,7 +162,7 @@ Recorded in phases/step-4-accounts.md §12. In short: the request path gained **
 
 ## 11. How it is tested
 
-Database tests run on the own container `llmgw-postgres` (`make stores`), each test in a schema of its own, in `make check` and `make release` whenever the container runs. Besides unit and end-to-end tests: concurrent grants from five processes, mixed statements from four processes against deadlocks (ten runs), kills without flush, beats after release, bad inputs to every admin call. Three static rules guard the fixes (money under the lock, drivers only in `store`, the key format only in `auth`). Coverage across packages: 93.2%. `make check` and stress (plain and race) passed on the final branch; the release on Linux (Colab) passed 43 of 44 steps, the last being the `failover` pass mark that contradicted the rule and is now derived from it.
+Database tests run on the own container `tracer-postgres` (`make stores`), each test in a schema of its own, in `make check` and `make release` whenever the container runs. Besides unit and end-to-end tests: concurrent grants from five processes, mixed statements from four processes against deadlocks (ten runs), kills without flush, beats after release, bad inputs to every admin call. Three static rules guard the fixes (money under the lock, drivers only in `store`, the key format only in `auth`). Coverage across packages: 93.2%. `make check` and stress (plain and race) passed on the final branch; the release on Linux (Colab) passed 43 of 44 steps, the last being the `failover` pass mark that contradicted the rule and is now derived from it.
 
 ## 12. Questions an interviewer will ask
 
