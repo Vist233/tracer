@@ -257,3 +257,26 @@ Every step records four numbers and one judgement before it is committed: **spee
 | v2b | | | | | |
 | scale | | | | | |
 
+## 13. Plan from here (2026-11-26)
+
+Order: small defects first, then v1 complete, then `budget`, then the optional Redis source, then scaling out and deployment. Each step: a test that fails first where it is a defect (D-56), built, tested, measured in §12, committed. No step adds a module beyond D-58.
+
+| Step | What | Done when | Size |
+|---|---|---|---|
+| A1 | `failover` pass mark from the rule: a channel rests after failures over 5 s, so at 200/s for 60 s about 5–6 s of double sends is the design: 1 + 6 × 200 ÷ 12,000 = 1.10 → mark 1.12, the derivation beside it | the experiment passes on the fixed code (Colab 2 and local) | minutes |
+| A2 | record every run: Colab 1 (2505b56, done), Colab 2 (bdbea2c), local release, `check` and stress on the branch; stop Colab 2 | scorecard §1.3/§1.4 and bugs.md updated | an hour |
+| A3 | v1 complete: (a) launch gate: a public address is allowed when the store is configured (keys required on every request); (b) `/v1/models` needs a key and lists the key's models; (c) a key's models and granted channels are enforced (`dispatch`: infeasible reason `not granted`) | three tests that failed first | half a day |
+| B1 | `budget/bucket.go`: token bucket, pure, clock passed in, debt allowed | every interleaving; mutations | |
+| B2 | `budget/wallet.go`: one account's lease in memory: reserve worst, settle actual, queue the charge; refuse when the last successful beat is older than 30 s | interleavings; mutations; stop-on-stale test | |
+| B3 | `budget/budget.go`: `Take` (key, key+model, money; all or nothing) and `Settle` (once); limits parsed at snapshot load (D-59 defaults) | user races; nothing left over | |
+| B4 | `budget/stage.go`: admit stage: input estimate, price (none = free), `max_tokens` cap from the model's price row; 429 with `Retry-After`, 402, "wait" when money is in other leases (BUG-37) | end to end | |
+| B5 | `budget/sync.go`: one loop: top up at half, flush each second, beat each 10 s, give back what is wanted, return after 30 s idle, release the dead; give back all at shutdown | with the database: 500 users, money for 100 → exactly 100 and balance 0; kill −9 → three equations; database stopped and started under load | about step 3.1's size for B1–B5 |
+| B6 | measure: E1 with `budget` on and off (< 0.05 ms apart); E7 (per-request writes, Redis balances in storebench, escrow) | §12 rows | |
+| C1 | optional Redis: `store/redis.go` + `store/limits.lua` implement `Source`; on with `store.redis_env`, off without (memory source); Lua and Go on the same random sequence | equal results; E8 (two gateways: local about 2× the limit, Redis at most limit + 2 blocks) | a day |
+| D1 | scaling out with the budget: two gateways share money for 100 → exactly 100 in total; N gateways send at most N probes; rolling restart with open requests and leases | tests with real processes | half a day |
+| E1 | deploy for the owner (needs the owner's go-ahead to touch the server): service file, Cloudflare origin, environment, `make stores` equivalent, backup and restore drill | restore on an empty machine, equations hold | a day |
+| F1 | invited people: cache salt for public accounts (P4-9), the launch gate as one test | live test: two accounts, same prompt, the second sees 0 cached tokens | half a day |
+| later | v3 (journal, abuse, fair queue), v4 (comparison with new-api, soak, 8-hour open run); the two suspected defects of bugs.md wait for a real limit answer from Command Code | | |
+
+Online: after A3 + E1 for the owner alone; after B + F1 for invited people; after v3 for strangers.
+

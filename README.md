@@ -74,10 +74,10 @@ Running when this was written (check first): `make check` and stress plain and r
 
 Local stores for the tests: `make stores` (own containers `llmgw-postgres` 127.0.0.1:15432, `llmgw-redis` 127.0.0.1:16379); `make check` runs the database tests when they run.
 
-Next, in this order:
-1. Record the runs above (scorecard; bugs.md if anything failed).
-2. v2a-2: `budget` (escrow in memory: limits per instance, money from leases; one admit stage; limits parsed once at snapshot load; stop charging when the last successful beat is older than 30 s; defaults D-59), then v2b (optional Redis source), then the scale-out tests on one PostgreSQL. Each built, tested and measured (§12).
-3. Deploy (4.5) and the launch gate for v1; then v3, v4 (execution-plan §8).
+Next, in this order (the plan with sizes and proofs: `docs/phases/step-4-accounts.md` §13):
+1. A1–A3: the `failover` pass mark (a test bug: the rule allows about 5 s of double sends), record every run and stop Colab 2, then v1 complete (launch gate with keys, `/v1/models` per key, a key's models and channels enforced).
+2. B1–B6: `budget` in five files (bucket, wallet, budget, stage, sync), measured; E1 on and off, E7.
+3. C1 optional Redis (two files, one setting), D1 scaling out with the budget, E1 deploy for the owner (needs the owner's go-ahead), F1 cache salt for invited people.
 
 Open, small: free test additions (testing.md §4); `staticcheck` and `govulncheck` wait for a download yes; a real "limit reached" answer from Command Code; OpenCode needs a subscription.
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.
