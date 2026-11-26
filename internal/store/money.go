@@ -112,6 +112,9 @@ SELECT coalesce(sum(amount), 0)::bigint FROM u`, d.instances, d.boots, after.Sec
 // anew (its first grant, or it had been declared dead and its leases given back, R1): every local block taken
 // before is then not backed by money and must be dropped (budget does), keeping only this grant.
 func (s *Store) Grant(ctx context.Context, account, want, min int64) (got, elsewhere int64, fresh bool, err error) {
+	if min <= 0 || want < min {
+		return 0, 0, false, fmt.Errorf("store: grant: want (%d) must be >= min (%d) > 0", want, min)
+	}
 	err = s.locked(ctx, []int64{account}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 WITH s AS (
@@ -157,6 +160,9 @@ WHERE l.instance = $1 AND l.boot = $2 AND l.amount > 0 AND a.wanted_at > l.updat
 
 // GiveBackPart returns up to amount of this process's lease of an account to the account.
 func (s *Store) GiveBackPart(ctx context.Context, account, amount int64) error {
+	if amount <= 0 {
+		return fmt.Errorf("store: give back part: amount must be positive, got %d", amount)
+	}
 	err := s.locked(ctx, []int64{account}, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 WITH o AS (SELECT amount FROM leases WHERE account_id = $1 AND instance = $2 AND boot = $3),

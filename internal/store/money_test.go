@@ -262,6 +262,29 @@ func TestR4ReusedCreditIDForAnotherAccountOrAmountConflicts(t *testing.T) {
 	}
 }
 
+// R8: GiveBackPart with a negative amount raised the lease and held without checking money; Grant with
+// want < min granted less than min (or negative). Both must be rejected before touching the database.
+func TestR8RejectsBadGrantAndGiveBackAmounts(t *testing.T) {
+	s, _, acct := funded(t, 1000)
+	ctx := context.Background()
+	if g, _, _, err := s.Grant(ctx, acct, 300, 1); err != nil || g != 300 {
+		t.Fatalf("seed grant: %d %v", g, err)
+	}
+	for _, amt := range []int64{0, -1, -5000} {
+		if err := s.GiveBackPart(ctx, acct, amt); err == nil {
+			t.Fatalf("GiveBackPart(%d) accepted", amt)
+		}
+	}
+	for _, tc := range []struct{ want, min int64 }{{50, 100}, {0, 0}, {-10, -20}, {100, 0}, {100, -1}} {
+		if g, _, _, err := s.Grant(ctx, acct, tc.want, tc.min); err == nil {
+			t.Fatalf("Grant(want=%d, min=%d) accepted (got %d)", tc.want, tc.min, g)
+		}
+	}
+	if tot := equations(t, s, acct); tot.Held != 300 {
+		t.Fatalf("equations after rejected calls: %+v", tot)
+	}
+}
+
 // BenchmarkGrant: one top-up of a lease, one account (in the background, not on the request path).
 func BenchmarkGrant(b *testing.B) {
 	s, _, acct := funded(b, 1<<60)
