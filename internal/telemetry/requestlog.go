@@ -22,16 +22,18 @@ import (
 // when it is two days old (no process can still be writing it), and a file is claimed by renaming it
 // before it is compressed, so two processes never compress it twice (BUG-34).
 type RequestLog struct {
-	dir      string
-	keepDays int
-	now      func() time.Time
-	ch       chan []byte
-	dropped  *Counter
-	written  *Counter
-	done     chan struct{}
-	mu       sync.RWMutex // Write holds it shared, Close exclusively: no send after close
-	closed   bool
-	gzipWait sync.WaitGroup
+	dir       string
+	keepDays  int
+	now       func() time.Time
+	ch        chan []byte
+	dropped   *Counter
+	written   *Counter
+	writeErrs *Counter
+	writeFile func(*os.File, []byte) (int, error)
+	done      chan struct{}
+	mu        sync.RWMutex // Write holds it shared, Close exclusively: no send after close
+	closed    bool
+	gzipWait  sync.WaitGroup
 }
 
 // NewRequestLog starts the writer. dir "" returns a log that drops everything silently (counted as
@@ -39,10 +41,12 @@ type RequestLog struct {
 func NewRequestLog(dir string, queue, keepDays int, now func() time.Time, reg *Registry) (*RequestLog, error) {
 	l := &RequestLog{
 		dir: dir, keepDays: keepDays, now: now,
-		ch:      make(chan []byte, queue),
-		dropped: reg.Counter("llmgw_request_log_dropped_total", "Request log lines dropped because the queue was full."),
-		written: reg.Counter("llmgw_request_log_lines_total", "Request log lines written."),
-		done:    make(chan struct{}),
+		ch:        make(chan []byte, queue),
+		dropped:   reg.Counter("llmgw_request_log_dropped_total", "Request log lines dropped because the queue was full."),
+		written:   reg.Counter("llmgw_request_log_lines_total", "Request log lines written."),
+		writeErrs: reg.Counter("llmgw_request_log_write_errors_total", "Request log lines lost to write errors."),
+		writeFile: (*os.File).Write,
+		done:      make(chan struct{}),
 	}
 	if dir != "" {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -84,17 +88,26 @@ func (l *RequestLog) Close() {
 func (l *RequestLog) run() {
 	defer close(l.done)
 	var (
-		f    *os.File
-		buf  []byte // whole lines only
-		day  string
-		tick = time.NewTicker(time.Second)
+		f        *os.File
+		buf      []byte // whole lines only
+		buffered uint64
+		day      string
+		tick     = time.NewTicker(time.Second)
 	)
 	defer tick.Stop()
+	write := l.writeFile
+	if write == nil {
+		write = (*os.File).Write
+	}
 	flush := func() {
 		if f != nil && len(buf) > 0 {
-			f.Write(buf) // one write: another process's lines go before or after, never inside
+			if _, err := write(f, buf); err != nil { // one write: another process's lines go before or after, never inside
+				l.writeErrs.Add(buffered)
+			} else {
+				l.written.Add(buffered)
+			}
 		}
-		buf = buf[:0]
+		buf, buffered = buf[:0], 0
 	}
 	// closeFile only closes: today's file stays plain so a restart on the same day keeps appending
 	// to it. Finished days are compressed by compressOld two days later.
@@ -123,7 +136,7 @@ func (l *RequestLog) run() {
 				var err error
 				f, err = os.OpenFile(filepath.Join(l.dir, "requests-"+day+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 				if err != nil {
-					l.dropped.Inc()
+					l.writeErrs.Inc()
 					f = nil
 					day = ""
 					continue
@@ -135,7 +148,7 @@ func (l *RequestLog) run() {
 				flush()
 			}
 			buf = append(append(buf, line...), '\n')
-			l.written.Inc()
+			buffered++
 		case <-tick.C:
 			flush() // at most one second of lines in memory
 		}
@@ -173,30 +186,60 @@ func dayOf(name string) string {
 	return name[len(p) : len(p)+10]
 }
 
-// compressOld gzips, in the background, every plain day file at least two days older than today. Yesterday is left alone: a process that has not written since midnight
-// still has it open.
+// compressOld gzips, in the background, every plain day file at least two days older than today, and any
+// leftover claim file older than a day (a crash's leftover, R13). Yesterday is left alone: a process that
+// has not written since midnight still has it open.
 func (l *RequestLog) compressOld(today string) {
 	t, err := time.Parse("2006-01-02", today)
 	if err != nil {
 		return
 	}
+	now := l.now()
 	before := t.AddDate(0, 0, -1).Format("2006-01-02")
 	entries, _ := os.ReadDir(l.dir)
+	seq := 0
 	for _, e := range entries {
 		n := e.Name()
-		// A claim is another process's work in progress (or a crash's leftover, still readable): never taken over.
-		if d := dayOf(n); d == "" || d >= before || !strings.HasSuffix(n, ".jsonl") {
+		d := dayOf(n)
+		if d == "" {
 			continue
 		}
+		switch {
+		case strings.HasSuffix(n, ".jsonl"):
+			if d >= before {
+				continue
+			}
+		case strings.Contains(n, ".jsonl.claim."):
+			if !staleClaim(n, e, now) {
+				continue
+			}
+		default:
+			continue
+		}
+		seq++
 		// Claim it: a rename is atomic, so of two processes exactly one gets the file.
-		claimed := filepath.Join(l.dir, "requests-"+dayOf(n)+".jsonl.claim."+strconv.Itoa(os.Getpid())+"."+strconv.FormatInt(l.now().UnixNano(), 36))
+		claimed := filepath.Join(l.dir, "requests-"+d+".jsonl.claim."+strconv.Itoa(os.Getpid())+"-"+strconv.Itoa(seq)+"."+strconv.FormatInt(now.UnixNano(), 36))
 		if os.Rename(filepath.Join(l.dir, n), claimed) != nil {
 			continue
 		}
-		gz := filepath.Join(l.dir, "requests-"+dayOf(n)+".jsonl.gz")
+		gz := filepath.Join(l.dir, "requests-"+d+".jsonl.gz")
 		l.gzipWait.Add(1)
 		go func() { defer l.gzipWait.Done(); gzipFile(claimed, gz) }()
 	}
+}
+
+// staleClaim reports whether a claim file is at least 24 hours old, reading the base-36 unix-nanosecond
+// timestamp from its suffix (falling back to mtime).
+func staleClaim(name string, e os.DirEntry, now time.Time) bool {
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		if ns, err := strconv.ParseInt(name[i+1:], 36, 64); err == nil && ns > 0 {
+			return now.Sub(time.Unix(0, ns)) >= 24*time.Hour
+		}
+	}
+	if info, err := e.Info(); err == nil {
+		return now.Sub(info.ModTime()) >= 24*time.Hour
+	}
+	return false
 }
 
 // gzipFile compresses a finished day file into dst and removes it. If dst already exists it appends a

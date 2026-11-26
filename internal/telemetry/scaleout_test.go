@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,5 +118,65 @@ func TestBUG34ADayIsCompressedOnlyWhenNobodyWritesIt(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "requests-2026-11-25.jsonl.gz")); err != nil {
 		t.Fatal("the old day was not compressed")
+	}
+}
+
+// R13: a crash's leftover claim file was never compressed; claims older than a day must be reclaimed and
+// compressed, while a recent claim belonging to a live process is left alone.
+func TestR13StaleClaimIsCompressedAndFreshClaimIsLeftAlone(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	staleTime := now.Add(-25 * time.Hour)
+	freshTime := now.Add(-1 * time.Hour)
+	staleName := filepath.Join(dir, "requests-2026-11-20.jsonl.claim.99999."+strconv.FormatInt(staleTime.UnixNano(), 36))
+	freshName := filepath.Join(dir, "requests-2026-11-21.jsonl.claim.99998."+strconv.FormatInt(freshTime.UnixNano(), 36))
+	if err := os.WriteFile(staleName, []byte("{\"stale\":true}\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(freshName, []byte("{\"fresh\":true}\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewRequestLog(dir, 16, 14, func() time.Time { return now }, NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write([]byte(`{"today":true}`))
+	l.Close()
+
+	if _, err := os.Stat(staleName); !os.IsNotExist(err) {
+		t.Fatal("stale claim older than a day was not removed after compression")
+	}
+	if got := readGz(t, filepath.Join(dir, "requests-2026-11-20.jsonl.gz")); got != "{\"stale\":true}\n" {
+		t.Fatalf("compressed stale claim: %q", got)
+	}
+	if _, err := os.Stat(freshName); err != nil {
+		t.Fatal("fresh claim less than a day old was touched")
+	}
+}
+
+// R13: lines are counted as written only after f.Write succeeds; write errors increment writeErrs instead.
+func TestR13WriteErrorsAreCountedAndNotMarkedWritten(t *testing.T) {
+	dir := t.TempDir()
+	reg := NewRegistry()
+	l := &RequestLog{
+		dir:       dir,
+		keepDays:  14,
+		now:       func() time.Time { return time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC) },
+		ch:        make(chan []byte, 16),
+		dropped:   reg.Counter("llmgw_request_log_dropped_total", "dropped"),
+		written:   reg.Counter("llmgw_request_log_lines_total", "written"),
+		writeErrs: reg.Counter("llmgw_request_log_write_errors_total", "write errors"),
+		writeFile: func(*os.File, []byte) (int, error) { return 0, io.ErrShortWrite },
+		done:      make(chan struct{}),
+	}
+	go l.run()
+	l.Write([]byte(`{"n":1}`))
+	l.Write([]byte(`{"n":2}`))
+	l.Close()
+	if l.written.Value() != 0 {
+		t.Fatalf("failed write counted as written: %d", l.written.Value())
+	}
+	if l.writeErrs.Value() != 2 {
+		t.Fatalf("writeErrs = %d, want 2", l.writeErrs.Value())
 	}
 }
