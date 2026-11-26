@@ -64,13 +64,23 @@ Built and tested since the last resume point:
 - Defects BUG-44..54 fixed, each with a test that failed first; 23/23 mutations caught; budget coverage 95.7%.
 - Measured: `Take`+`Settle` 0.37 µs (limits) / 1.19 µs (money); +3.0–3.5 µs per request end to end (target 50 µs).
 
-Verification of this state: `make check` all ok on 978253c; `make release` (local, `LLMGW_DOCKER=1`) and Colab 4 (`lgw-rel4`, 8 vCPU, native PostgreSQL and Redis) running at the time of writing; results go to docs/scorecard.md.
+Verification of this state (written before a context compaction, 2026-11-26 night):
+- `make check` all ok on 978253c. `make deploy-test` passed (Docker compose: two gateway containers, money for exactly 100, kill -9, stores under load).
+- Local `make release` (started with `LLMGW_DOCKER=1`, log in the session scratchpad) is still running. Everything ok so far except `stress`: every failed request was status 0 (client side, out of local sockets) while other tests ran on the same machine at the same time; the gateway had no error, nothing leaked; `TestStressAHold` (5,000 streams) passed. **Rerun `scripts/stress.sh plain` alone after the release ends.**
+- Colab 4 (`colab` session `lgw-rel4`, 8 vCPU, 50 GB, native PostgreSQL and Redis, Go 1.26.11, main at 978253c) is still running: ok so far (races, depth-11 interleavings, mutations, stores, large-race). Read its summary with `colab exec -s lgw-rel4 -f <scratchpad>/c4/peek.py`; when done, download `/content/release-logs.tgz`, write the results to docs/scorecard.md (a §1.6 like §1.5) and **stop the session** (`colab stop -s lgw-rel4`).
+- A session-only 12-minute check job was created; it dies with the session.
 
-Next:
-1. Read the release and Colab 4 results; fix what fails (D-56).
-2. Coverage total with `-coverpkg` in `scripts/test.sh` (store's admin functions are tested from `admin`).
-3. Open-loop E1 with keys needs loadgen to send real keys (follow-up); today's number is the in-process comparison above.
-4. Then the owner's go-ahead for a real deployment (E1 on a host) and v3 (journal + simple fair queue, D-60).
+**Unmerged fixes:** branch `fix-review4` (worktree in the session scratchpad, commit bacaa4b): BUG-57..64 and BUG-67 from the second review agent, each with a test that failed first (BUG-63 not reproduced, hardened). Merge it into main **after the local release ends** (fast-forward), then run `make check`.
+
+Next, in this order:
+1. Wait for both releases; merge `fix-review4`; rerun stress alone; fix any real failure (D-56).
+2. BUG-65 and BUG-66 (need `scripts/test.sh`, not to be edited while a release runs): set `LLMGW_DOCKER=1` in the release `stores` step, print "redis skipped" when no Redis; in the Redis outage test check that the fallback counter stops rising after the restart.
+3. Coverage total with `-coverpkg=./internal/...,./cmd/...` in the release `coverage` step (store's admin functions are tested from `admin`).
+4. Scorecard §1.6 from both runs; stop Colab; delete the check job.
+5. Open-loop E1 with keys needs loadgen to send real keys (follow-up); today's number: +3.0–3.5 µs per request (in-process comparison).
+6. Then the owner's go-ahead for a real deployment, and v3 (D-60): the request journal (not built; see below) and a simple fair queue.
+
+Not built yet: **the request journal** (D-60, v3: full request record, local append-only, retention). What exists is the operational request log (`internal/telemetry/requestlog.go`: one JSON line per request without prompt text, daily files, gzip after two days, deleted after `keep_days`).
 
 Key owner decisions: D-1..D-64 in `docs/decisions.md`. Read first: `docs/phases/step-4-accounts.md` §14, `docs/walkthroughs/step-4.md`, `docs/bugs.md`, the architecture page `docs/architecture-v2.html`.
 
