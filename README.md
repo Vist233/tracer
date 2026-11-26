@@ -54,21 +54,24 @@ from `../datasets`, `make e2e` with the real binaries, saved benchmarks).
 
 ## Status (2026-11-26)
 
-**Resume here (2026-11-26, after v1 complete + R1–R13 + live + Colab 3 release + BUG-44..46 from the review of that work).** Main is the only branch that matters (`fix-open-errors` is merged; delete it when convenient). Nothing is running; all Colab sessions are stopped. Nothing is pushed.
+**Resume here (2026-11-26, late night: step 4 v2 built: budget, optional Redis, scale-out; D-61..D-64).** Main is the only branch. Nothing is pushed.
 
-Built and tested: phase 0 (mock upstream), phase 1 (working gateway), step 2 (loadgen & experiments), step 3.1 (provider/capacity/route/dispatch), step 4 v1 complete (A3 done: keys before the body, admin API, `gatewayctl`, public listener allowed with store) and the store side of v2a (leases, ledger, heartbeat, wanted money). All defects BUG-1..46 and second-review R1–R13 are fixed (`docs/bugs.md`). Go is 1.26.11 in every module (`govulncheck`: 0 vulnerabilities); `staticcheck` and `govulncheck` in `bin/tools` (`make tools`). Serving model confirmed (Qwen3.6-35B-A3B, D-31); GPUs deferred (D-53) until hardware is ready.
+Built and tested since the last resume point:
+- `internal/budget` (D-62, six rules in phases/step-4-accounts.md §14): limits and money admitted in memory (`Take`), settled once (`Settle`), one loop for PostgreSQL; blocks are a quarter of the free money, at least $0.1 (D-64); the output cap reaches the upstream.
+- Optional Redis (`store.redis_env`): limits shared by blocks (Lua with Redis `TIME`), concurrency slots scored by the request's deadline; Redis down → per gateway.
+- Scale-out: two gateways share money exactly; kill -9 → the other serves at once, the lease returns in ~60 s; stores stopped under load; the same in Docker compose (`make deploy-test`, D-61: no real deployment yet).
+- No cache salt (D-63). No Co-Authored-By lines (D-61).
+- Defects BUG-44..54 fixed, each with a test that failed first; 23/23 mutations caught; budget coverage 95.7%.
+- Measured: `Take`+`Settle` 0.37 µs (limits) / 1.19 µs (money); +3.0–3.5 µs per request end to end (target 50 µs).
 
-- **Local verification**: `make check` 18/18 ok (with PostgreSQL `stores`); `scripts/mutate.sh` 15/15 caught (one for `dispatch` since BUG-46); `LIVE=1 make live` passed 100% on Command Code (BUG-31 verified: 0 reasoning tokens by default; BUG-42 fixed nested JSON error unwrapping).
-- **Cloud verification (Colab 3 `lgw-rel` on `edfd00f`, Go 1.26.11 + native PostgreSQL 16)**: 46/48 passed (all 15 races, depth-11 interleavings 10.7M histories, 14/14 mutations, `stores`, `stress` plain+race 5,000 open streams / 113,516 race-chaos reqs / 0 races, all 5 fault experiments including `failover`, `bench`, `govulncheck` clean, 88.2% coverage); the 2 failures (`fuzz-FuzzParseChat` + `coverage` re-running its corpus file) were one test bug (BUG-43: `"streAm":true` vs case-insensitive struct unmarshal), fixed in `fead6be` (3.82M fuzz execs, 0 failures). Full tables in `docs/scorecard.md` §1.5 and `docs/highlights.md` §3.9.
+Verification of this state: `make check` all ok on 978253c; `make release` (local, `LLMGW_DOCKER=1`) and Colab 4 (`lgw-rel4`, 8 vCPU, native PostgreSQL and Redis) running at the time of writing; results go to docs/scorecard.md.
 
-Key owner decisions: D-1..D-61 in `docs/decisions.md` (stdlib + `pgx` + `go-redis` D-32; REST admin API for agents D-33; AI writes code, owner decides D-37; small new-api scope D-55; 7-step bug process D-56; escrow design + optional Redis D-58; v3 journal + simple fair queue D-60; no Co-Authored-By, no deployment for now, local Docker as the deployment test D-61). Open questions (when needed: `docs/execution-plan.md` §5): O-2..O-7, O-21.
+Next:
+1. Read the release and Colab 4 results; fix what fails (D-56).
+2. Coverage total with `-coverpkg` in `scripts/test.sh` (store's admin functions are tested from `admin`).
+3. Open-loop E1 with keys needs loadgen to send real keys (follow-up); today's number is the in-process comparison above.
+4. Then the owner's go-ahead for a real deployment (E1 on a host) and v3 (journal + simple fair queue, D-60).
 
-Read first: `docs/highlights.md`, `docs/scorecard.md` §1.5, `docs/walkthroughs/step-4.md`, `docs/bugs.md`, and `docs/phases/step-4-accounts.md` §13.
-
-**Next, when resuming (owner paused here on 2026-11-26):**
-1. **Plan (§13, order per D-61):** the plan for B–F is shown to the owner first and written only after the owner agrees → B1–B6 `budget` (five files: bucket, wallet, budget, stage, sync; written against R1 and R8) → C1 optional Redis (`store.redis_env` names an environment variable; two files) → D1 scale-out with the budget (F1 cache salt dropped, D-63) → deployment test in local Docker (E1 on a real host is **not** done now) → v3 (D-60: full journal and a simple fair queue). Measure every step locally first (D-61).
-2. Optional lower-priority test additions (deferred unless wanted): stress with keys and database, interleavings with "broken answer"/"timeout", mutations for `provider`/`dispatch`/`auth`/`store`; Docker image pull (`golang:1.26.11-bookworm`).
-
-Online: for the owner after A3 (done) + deploy (E1, deferred by D-61); for invited people after `budget` (no cache salt, D-63); for strangers after v3.
+Key owner decisions: D-1..D-64 in `docs/decisions.md`. Read first: `docs/phases/step-4-accounts.md` §14, `docs/walkthroughs/step-4.md`, `docs/bugs.md`, the architecture page `docs/architecture-v2.html`.
 
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English. Commits carry no `Co-Authored-By` line (D-61).
