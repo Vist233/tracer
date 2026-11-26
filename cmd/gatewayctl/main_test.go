@@ -30,6 +30,7 @@ func TestCommands(t *testing.T) {
 	}{
 		{"account add alice owner", `POST /admin/accounts {"name":"alice","owner":true}`},
 		{"account list", `GET /admin/accounts `},
+		{"account credit 1 5000000 first top up", `POST /admin/accounts/1/credit {"amount_micro_usd":5000000,"note":"first top up"}`},
 		{"key add 1 agent -models qwen3.6 -limits {\"rpm\":60}", `POST /admin/keys {"account_id":1,"channels":[],"limits":{"rpm":60},"models":["qwen3.6"],"name":"agent"}`},
 		{"key list 1", `GET /admin/keys?account_id=1 `},
 		{"key revoke 7", `POST /admin/keys/7/revoke `},

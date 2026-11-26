@@ -4,6 +4,7 @@
 //
 //	account add NAME [owner]         key add ACCOUNT_ID [NAME] [-models a,b] [-channels c] [-limits JSON] [-expires RFC3339]
 //	account list                     key list [ACCOUNT_ID]
+//	account credit ID MICRO_USD [NOTE]
 //	price add MODEL IN CACHED OUT MAX_OUTPUT    key revoke KEY_ID
 //	audit [N]
 //
@@ -86,6 +87,12 @@ func request(a []string) (method, path string, body []byte, err error) {
 		return "POST", "/admin/accounts", enc(map[string]any{"name": at(2), "owner": at(3) == "owner"}), nil
 	case "account list":
 		return "GET", "/admin/accounts", nil, nil
+	case "account credit":
+		amount, err := num(at(3))
+		if _, err2 := num(at(2)); err != nil || err2 != nil {
+			return "", "", nil, errors.New("account credit ACCOUNT_ID MICRO_USD [NOTE]")
+		}
+		return "POST", "/admin/accounts/" + at(2) + "/credit", enc(map[string]any{"amount_micro_usd": amount, "note": strings.Join(a[min(4, len(a)):], " ")}), nil
 	case "key add":
 		id, err := num(at(2))
 		if err != nil {

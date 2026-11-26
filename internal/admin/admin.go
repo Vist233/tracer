@@ -26,6 +26,7 @@ func Handler(st *store.Store, token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /admin/accounts", a.createAccount)
 	mux.HandleFunc("GET /admin/accounts", a.accounts)
+	mux.HandleFunc("POST /admin/accounts/{id}/credit", a.credit)
 	mux.HandleFunc("POST /admin/keys", a.createKey)
 	mux.HandleFunc("GET /admin/keys", a.keys)
 	mux.HandleFunc("POST /admin/keys/{id}/revoke", a.revokeKey)
@@ -97,6 +98,30 @@ func (a *api) createAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusCreated, map[string]int64{"id": id})
+}
+
+func (a *api) credit(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "id must be a number")
+		return
+	}
+	var in struct {
+		Amount int64  `json:"amount_micro_usd"`
+		Note   string `json:"note"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	if in.Amount <= 0 {
+		fail(w, http.StatusBadRequest, "amount_micro_usd must be positive")
+		return
+	}
+	if err := a.st.Credit(r.Context(), actor, id, in.Amount, in.Note); err != nil {
+		failStore(w, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"id": id, "credited_micro_usd": in.Amount})
 }
 
 func (a *api) accounts(w http.ResponseWriter, r *http.Request) {

@@ -83,6 +83,15 @@ func TestAWholeLife(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("%d %s", code, body)
 	}
+	if code, b := do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":5000000,"note":"start"}`); code != 200 {
+		t.Fatalf("credit: %d %s", code, b)
+	}
+	if code, _ := do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":-1}`); code != 400 {
+		t.Fatalf("a negative credit: %d", code)
+	}
+	if code, _ := do(t, srv, "POST", "/admin/accounts/9/credit", token, `{"amount_micro_usd":1}`); code != 404 {
+		t.Fatalf("credit to a missing account: %d", code)
+	}
 	if code, _ := do(t, srv, "POST", "/admin/accounts", token, `{"name":"alice"}`); code != 409 {
 		t.Fatalf("duplicate account: %d", code)
 	}
@@ -134,7 +143,7 @@ func TestAWholeLife(t *testing.T) {
 	for _, r := range rows {
 		actions = append(actions, r.Action)
 	}
-	if got := strings.Join(actions, ","); got != "key.revoke,key.revoke,price.add,key.create,account.create" {
+	if got := strings.Join(actions, ","); got != "key.revoke,key.revoke,price.add,key.create,account.credit,account.create" {
 		t.Fatalf("audit %s", got)
 	}
 

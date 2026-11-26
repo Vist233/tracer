@@ -57,7 +57,9 @@ func exec(t testing.TB, s *Store, sql string, args ...any) {
 func TestMigrateUpDownUp(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()
-	for _, step := range []struct{ target, want int }{{-1, 1}, {-1, 1}, {0, 0}, {-1, 1}} {
+	ms, _ := migrations()
+	newest := len(ms)
+	for _, step := range []struct{ target, want int }{{-1, newest}, {-1, newest}, {0, 0}, {1, 1}, {-1, newest}} {
 		v, err := s.MigrateTo(ctx, step.target)
 		if err != nil || v != step.want {
 			t.Fatalf("to %d: version %d, %v", step.target, v, err)
@@ -88,7 +90,7 @@ func TestManyProcessesMigrateAtOnce(t *testing.T) {
 				return
 			}
 			defer s.Close()
-			if v, err := s.Migrate(ctx); err != nil || v != 1 {
+			if v, err := s.Migrate(ctx); err != nil || v != 2 {
 				errs <- fmt.Errorf("version %d, %v", v, err)
 			}
 		}()
