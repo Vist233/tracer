@@ -30,7 +30,7 @@ func TestCommands(t *testing.T) {
 	}{
 		{"account add alice owner", `POST /admin/accounts {"name":"alice","owner":true}`},
 		{"account list", `GET /admin/accounts `},
-		{"account credit 1 5000000 first top up", `POST /admin/accounts/1/credit {"amount_micro_usd":5000000,"note":"first top up"}`},
+		{"account credit 1 5000000 -id c1 first top up", `POST /admin/accounts/1/credit {"amount_micro_usd":5000000,"id":"c1","note":"first top up"}`},
 		{"key add 1 agent -models qwen3.6 -limits {\"rpm\":60}", `POST /admin/keys {"account_id":1,"channels":[],"limits":{"rpm":60},"models":["qwen3.6"],"name":"agent"}`},
 		{"key list 1", `GET /admin/keys?account_id=1 `},
 		{"key revoke 7", `POST /admin/keys/7/revoke `},
@@ -39,7 +39,7 @@ func TestCommands(t *testing.T) {
 	} {
 		got = nil
 		var out bytes.Buffer
-		if err := run(append([]string{"-addr", addr}, strings.Fields(c.args)...), "tok", &out); err != nil {
+		if err := run(append([]string{"-addr", addr}, strings.Fields(c.args)...), "tok", &out, io.Discard); err != nil {
 			t.Fatalf("%s: %v", c.args, err)
 		}
 		if len(got) != 1 || got[0] != c.want {
@@ -51,14 +51,49 @@ func TestCommands(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "account add", "key add x", "key revoke", "price add m 1 2", "frobnicate"} {
-		if err := run(append([]string{"-addr", addr}, strings.Fields(bad)...), "tok", io.Discard); err == nil {
+		if err := run(append([]string{"-addr", addr}, strings.Fields(bad)...), "tok", io.Discard, io.Discard); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if err := run([]string{"-addr", addr, "account", "list"}, "", io.Discard); err == nil {
+	if err := run([]string{"-addr", addr, "account", "list"}, "", io.Discard, io.Discard); err == nil {
 		t.Error("no token accepted")
 	}
-	if err := run([]string{"-addr", addr, "account", "list"}, "wrong", io.Discard); err == nil {
+	if err := run([]string{"-addr", addr, "account", "list"}, "wrong", io.Discard, io.Discard); err == nil {
 		t.Error("a 401 was not an error")
+	}
+}
+
+// R3: account credit must always send an idempotency id (generated if -id is omitted) and print it before the
+// call so a retry after a client timeout never credits twice.
+func TestR3AccountCreditSendsID(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	var out, errOut bytes.Buffer
+	if err := run([]string{"-addr", addr, "account", "credit", "1", "500", "top", "up"}, "tok", &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := body["id"].(string)
+	if id == "" {
+		t.Fatalf("generated credit sent no id: %v", body)
+	}
+	if !strings.Contains(errOut.String(), id) {
+		t.Fatalf("stderr did not print generated id %q: %q", id, errOut.String())
+	}
+	errOut.Reset()
+	if err := run([]string{"-addr", addr, "account", "credit", "1", "500", "-id", "ord-7", "top", "up"}, "tok", &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if body["id"] != "ord-7" || body["note"] != "top up" {
+		t.Fatalf("explicit -id: %v", body)
+	}
+	if !strings.Contains(errOut.String(), "ord-7") {
+		t.Fatalf("stderr did not print explicit id: %q", errOut.String())
 	}
 }

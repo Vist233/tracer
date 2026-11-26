@@ -4,7 +4,7 @@
 //
 //	account add NAME [owner]         key add ACCOUNT_ID [NAME] [-models a,b] [-channels c] [-limits JSON] [-expires RFC3339]
 //	account list                     key list [ACCOUNT_ID]
-//	account credit ID MICRO_USD [NOTE]
+//	account credit ID MICRO_USD [-id ID] [NOTE]
 //	price add MODEL IN CACHED OUT MAX_OUTPUT    key revoke KEY_ID
 //	audit [N]
 //
@@ -13,6 +13,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -26,14 +28,14 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Getenv("LLMGW_ADMIN_TOKEN"), os.Stdout); err != nil {
+	if err := run(os.Args[1:], os.Getenv("LLMGW_ADMIN_TOKEN"), os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "gatewayctl:", err)
 		os.Exit(1)
 	}
 }
 
 // run does one command; separate from main for the tests.
-func run(args []string, token string, out io.Writer) error {
+func run(args []string, token string, out, errOut io.Writer) error {
 	fs := flag.NewFlagSet("gatewayctl", flag.ContinueOnError)
 	addr := fs.String("addr", "127.0.0.1:8081", "admin listener")
 	if err := fs.Parse(args); err != nil {
@@ -42,9 +44,12 @@ func run(args []string, token string, out io.Writer) error {
 	if token == "" {
 		return errors.New("LLMGW_ADMIN_TOKEN is not set")
 	}
-	method, path, body, err := request(fs.Args())
+	method, path, body, note, err := request(fs.Args())
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		fmt.Fprintln(errOut, note)
 	}
 	req, err := http.NewRequest(method, "http://"+*addr+path, bytes.NewReader(body))
 	if err != nil {
@@ -69,8 +74,9 @@ func run(args []string, token string, out io.Writer) error {
 	return nil
 }
 
-// request turns a command into a call of the admin API.
-func request(a []string) (method, path string, body []byte, err error) {
+// request turns a command into a call of the admin API. note, when non-empty, is printed to stderr before
+// sending (so a generated credit id is known even if the call times out, R3).
+func request(a []string) (method, path string, body []byte, note string, err error) {
 	at := func(i int) string {
 		if i < len(a) {
 			return a[i]
@@ -82,21 +88,36 @@ func request(a []string) (method, path string, body []byte, err error) {
 	switch at(0) + " " + at(1) {
 	case "account add":
 		if at(2) == "" {
-			return "", "", nil, errors.New("account add NAME [owner]")
+			return "", "", nil, "", errors.New("account add NAME [owner]")
 		}
-		return "POST", "/admin/accounts", enc(map[string]any{"name": at(2), "owner": at(3) == "owner"}), nil
+		return "POST", "/admin/accounts", enc(map[string]any{"name": at(2), "owner": at(3) == "owner"}), "", nil
 	case "account list":
-		return "GET", "/admin/accounts", nil, nil
+		return "GET", "/admin/accounts", nil, "", nil
 	case "account credit":
 		amount, err := num(at(3))
 		if _, err2 := num(at(2)); err != nil || err2 != nil {
-			return "", "", nil, errors.New("account credit ACCOUNT_ID MICRO_USD [NOTE]")
+			return "", "", nil, "", errors.New("account credit ACCOUNT_ID MICRO_USD [-id ID] [NOTE]")
 		}
-		return "POST", "/admin/accounts/" + at(2) + "/credit", enc(map[string]any{"amount_micro_usd": amount, "note": strings.Join(a[min(4, len(a)):], " ")}), nil
+		fs := flag.NewFlagSet("account credit", flag.ContinueOnError)
+		id := fs.String("id", "", "idempotency id (generated if omitted)")
+		if err := fs.Parse(a[min(4, len(a)):]); err != nil {
+			return "", "", nil, "", err
+		}
+		cid := *id
+		if cid == "" {
+			var b [12]byte
+			if _, err := rand.Read(b[:]); err != nil {
+				return "", "", nil, "", err
+			}
+			cid = hex.EncodeToString(b[:])
+		}
+		return "POST", "/admin/accounts/" + at(2) + "/credit",
+			enc(map[string]any{"amount_micro_usd": amount, "id": cid, "note": strings.Join(fs.Args(), " ")}),
+			"credit id: " + cid, nil
 	case "key add":
 		id, err := num(at(2))
 		if err != nil {
-			return "", "", nil, errors.New("key add ACCOUNT_ID [NAME] [-models a,b] [-channels c] [-limits JSON] [-expires RFC3339]")
+			return "", "", nil, "", errors.New("key add ACCOUNT_ID [NAME] [-models a,b] [-channels c] [-limits JSON] [-expires RFC3339]")
 		}
 		fs := flag.NewFlagSet("key add", flag.ContinueOnError)
 		models := fs.String("models", "", "comma separated; empty: every model")
@@ -109,53 +130,53 @@ func request(a []string) (method, path string, body []byte, err error) {
 			name, rest = rest[0], rest[1:]
 		}
 		if err := fs.Parse(rest); err != nil {
-			return "", "", nil, err
+			return "", "", nil, "", err
 		}
 		in := map[string]any{"account_id": id, "name": name, "models": split(*models), "channels": split(*channels)}
 		if *limits != "" {
 			if !json.Valid([]byte(*limits)) {
-				return "", "", nil, errors.New("-limits must be JSON")
+				return "", "", nil, "", errors.New("-limits must be JSON")
 			}
 			in["limits"] = json.RawMessage(*limits)
 		}
 		if *expires != "" {
 			t, err := time.Parse(time.RFC3339, *expires)
 			if err != nil {
-				return "", "", nil, fmt.Errorf("-expires: %w", err)
+				return "", "", nil, "", fmt.Errorf("-expires: %w", err)
 			}
 			in["expires_at"] = t
 		}
-		return "POST", "/admin/keys", enc(in), nil
+		return "POST", "/admin/keys", enc(in), "", nil
 	case "key list":
 		if at(2) != "" {
 			if _, err := num(at(2)); err != nil {
-				return "", "", nil, errors.New("key list [ACCOUNT_ID]")
+				return "", "", nil, "", errors.New("key list [ACCOUNT_ID]")
 			}
-			return "GET", "/admin/keys?account_id=" + at(2), nil, nil
+			return "GET", "/admin/keys?account_id=" + at(2), nil, "", nil
 		}
-		return "GET", "/admin/keys", nil, nil
+		return "GET", "/admin/keys", nil, "", nil
 	case "key revoke":
 		if _, err := num(at(2)); err != nil {
-			return "", "", nil, errors.New("key revoke KEY_ID")
+			return "", "", nil, "", errors.New("key revoke KEY_ID")
 		}
-		return "POST", "/admin/keys/" + at(2) + "/revoke", nil, nil
+		return "POST", "/admin/keys/" + at(2) + "/revoke", nil, "", nil
 	case "price add":
 		var v [4]int64
 		for i := range v {
 			if v[i], err = num(at(3 + i)); err != nil || at(2) == "" {
-				return "", "", nil, errors.New("price add MODEL IN CACHED OUT MAX_OUTPUT (micro-dollars per million tokens)")
+				return "", "", nil, "", errors.New("price add MODEL IN CACHED OUT MAX_OUTPUT (micro-dollars per million tokens)")
 			}
 		}
-		return "POST", "/admin/prices", enc(map[string]any{"model": at(2), "input": v[0], "cached": v[1], "output": v[2], "max_output": v[3]}), nil
+		return "POST", "/admin/prices", enc(map[string]any{"model": at(2), "input": v[0], "cached": v[1], "output": v[2], "max_output": v[3]}), "", nil
 	}
 	if at(0) == "audit" {
 		n := "100"
 		if at(1) != "" {
 			n = at(1)
 		}
-		return "GET", "/admin/audit?limit=" + n, nil, nil
+		return "GET", "/admin/audit?limit=" + n, nil, "", nil
 	}
-	return "", "", nil, errors.New("commands: account add|list, key add|list|revoke, price add, audit")
+	return "", "", nil, "", errors.New("commands: account add|list|credit, key add|list|revoke, price add, audit")
 }
 
 func split(s string) []string {
