@@ -74,6 +74,12 @@ func start(t *testing.T, upstreamURL string, tweak func(*config.Config)) *gw {
 
 func fakeUpstream(t *testing.T, gap time.Duration, contentEvents int) *httptest.Server {
 	t.Helper()
+	return gatedUpstream(t, gap, contentEvents, nil)
+}
+
+// gatedUpstream holds every stream after its first event until gate is closed (nil: never holds).
+func gatedUpstream(t *testing.T, gap time.Duration, contentEvents int, gate <-chan struct{}) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if !strings.Contains(string(body), `"stream":true`) {
@@ -90,6 +96,13 @@ func fakeUpstream(t *testing.T, gap time.Duration, contentEvents int) *httptest.
 			return true
 		}
 		send(`{"choices":[{"delta":{"role":"assistant","content":""}}]}`)
+		if gate != nil {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-gate:
+			}
+		}
 		for i := 0; i < contentEvents; i++ {
 			if gap > 0 {
 				select {
@@ -229,14 +242,31 @@ func TestTwoThousandStreamsNoLeaks(t *testing.T) {
 		// test machine, not a gateway defect. The other concurrency tests still run on one CPU.
 		t.Skip("capacity test: needs at least 2 CPUs")
 	}
-	up := fakeUpstream(t, 80*time.Millisecond, 25) // ~2 s streams
+	// Every stream is held after its first event until all 2,000 are open, so they overlap however slow the
+	// machine is (BUG-33: on a busy machine the first ones ended before the last ones began).
+	const n = 2000
+	gate := make(chan struct{})
+	var open atomic.Int64
+	up := gatedUpstream(t, 80*time.Millisecond, 25, gate) // ~2 s streams once released
+	go func() {
+		limit := time.After(60 * time.Second) // a client that never connects must not hang the test
+		for open.Load() < n {
+			select {
+			case <-limit:
+				close(gate)
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		time.Sleep(100 * time.Millisecond) // let the gauge be sampled with all of them open
+		close(gate)
+	}()
 	g := start(t, up.URL, func(c *config.Config) { c.Pool.MaxIdleConns = 4096 })
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 4096, MaxConnsPerHost: 0}}
 	defer client.CloseIdleConnections()
 
 	runtime.GC()
 	base := runtime.NumGoroutine()
-	const n = 2000
 	var ok, abandoned atomic.Int64
 	var errMu sync.Mutex
 	errs := map[string]int{}
@@ -276,6 +306,7 @@ func TestTwoThousandStreamsNoLeaks(t *testing.T) {
 				return
 			}
 			defer resp.Body.Close()
+			open.Add(1)
 			if resp.StatusCode != 200 {
 				errMu.Lock()
 				errs[fmt.Sprintf("status %d", resp.StatusCode)]++

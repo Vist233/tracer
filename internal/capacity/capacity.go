@@ -9,7 +9,8 @@
 //   - a lease is given back exactly once, however the request ends;
 //   - a rest is only ever lengthened by failures; only a successful probe ends it;
 //   - when a rest is over, exactly one request goes through as a probe until the place begins to answer;
-//   - requests that were out together are one observation: their failures count once.
+//   - requests that were out together are one observation: their failures count once;
+//   - a request that waited long without any sign of life from the place is enough evidence alone (BUG-29).
 //
 // Windows (5 hours, week) are not here: the provider's refusal is the only signal (D-52). They would be a
 // new kind of state in this package and nowhere else.
@@ -38,8 +39,10 @@ type place struct {
 	rest     time.Time // zero = not resting
 	probing  bool
 	fails    streak // rests in a row
-	strikes  streak // failures in a row, resting or not
+	strikes  streak // failures in a row, resting or not; a beginning answer ends them
+	cuts     streak // answers that broke after they began, in a row; only a whole answer ends them (BUG-28)
 	entered  uint64 // requests so far: the order in which they were sent
+	lives    uint64 // signs of life so far: answers that began
 }
 
 // streak counts failures in a row. A failure counts only if its request was sent after the previous counted one
@@ -91,6 +94,8 @@ type hold struct {
 	probe bool
 	order uint64
 	fails int
+	lives uint64    // signs of life before this request was sent
+	since time.Time // when it was sent
 }
 
 // probeRetry is when to ask again while somebody else's probe is out.
@@ -146,7 +151,7 @@ func (h *hold) enter(now time.Time) (until time.Time) {
 	h.probe = !p.rest.IsZero()
 	p.probing = p.probing || h.probe
 	p.entered++
-	h.order, h.fails = p.entered, p.fails.n
+	h.order, h.fails, h.lives, h.since = p.entered, p.fails.n, p.lives, now
 	p.inflight++
 	p.requests++
 	return time.Time{}
@@ -172,10 +177,14 @@ type Rest struct {
 	// this one (At), and no sign of life in between. A number alone is not enough: failures are known at
 	// once and successes later, and at 200 requests a second, three in a row happen every second to a provider
 	// that answers 80% (BUG-27). How long nothing has worked does not depend on the traffic. A failed probe
-	// rests at once.
+	// rests at once, and so does a request that itself waited at least Over without the place showing any
+	// sign of life to anybody since it was sent: that wait is the time without a sign of life (BUG-29).
 	After int
 	Over  time.Duration
 	At    time.Time
+	// Broken: the answer broke after it had begun. The place is alive, so a beginning answer proves nothing;
+	// these count in a row until an answer is whole (BUG-28).
+	Broken bool
 }
 
 // Fails is the number of rests in a row before this request was sent. Requests that were out together see the
@@ -209,6 +218,7 @@ func (h *hold) answered() {
 func (h *hold) healthyLocked() {
 	p := h.p
 	p.strikes = streak{}
+	p.lives++
 	if h.probe {
 		p.rest, p.probing, p.fails = time.Time{}, false, streak{}
 		h.probe, h.fails = false, 0
@@ -247,10 +257,17 @@ func (h *hold) end(ok bool, r Rest, microUSD int64) (rested bool) {
 	p.spent += microUSD
 	if ok {
 		h.healthyLocked()
+		p.cuts = streak{} // a whole answer
 	}
 	if !r.Until.IsZero() {
-		p.strikes.add(h.order, p.entered, r.At)
-		if h.probe || p.strikes.n >= r.After && r.At.Sub(p.strikes.first) >= r.Over {
+		row := &p.strikes
+		if r.Broken {
+			row = &p.cuts
+		}
+		row.add(h.order, p.entered, r.At)
+		inRow := row.n >= r.After && r.At.Sub(row.first) >= r.Over
+		silent := r.Over > 0 && !r.Broken && p.lives == h.lives && r.At.Sub(h.since) >= r.Over
+		if h.probe || inRow || silent {
 			rested = true
 			if r.Until.After(p.rest) { // a rest is only ever lengthened
 				p.rest = r.Until

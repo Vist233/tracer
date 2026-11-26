@@ -29,15 +29,16 @@ func TestCommandCodeRequests(t *testing.T) {
 	p := builtin(t, "commandcode")
 	head := `{"model":"up/model","messages":[{"role":"user","content":"x"}]`
 	for in, want := range map[string]string{
-		"":                                "}",
+		"":                                `,"reasoning_effort":"off"}`, // D-24: off unless asked (BUG-31)
 		`,"reasoning_effort":"none"`:      `,"reasoning_effort":"off"}`,
 		`,"reasoning_effort":"n\u006fne"`: `,"reasoning_effort":"off"}`,
 		`,"reasoning_\u0065ffort":"none"`: `,"reasoning_\u0065ffort":"off"}`,
 		`,"reasoning_effort":"low"`:       `,"reasoning_effort":"low"}`,
-		`,"reasoning_effort":null`:        `,"reasoning_effort":null}`,
-		`,"user":"u","seed":7,"tools":[]`: `,"user":"u","seed":7,"tools":[]}`,
-		`,"thinking":null`:                `,"thinking":null}`,
-		`,"stream":true`:                  `,"stream":true,"stream_options":{"include_usage":true}}`,
+		`,"reasoning_effort":null`:        `,"reasoning_effort":"off"}`,
+		`,"reasoning_effort":"high"`:      `,"reasoning_effort":"high"}`,
+		`,"user":"u","seed":7,"tools":[]`: `,"user":"u","seed":7,"tools":[],"reasoning_effort":"off"}`,
+		`,"thinking":null`:                `,"thinking":null,"reasoning_effort":"off"}`,
+		`,"stream":true`:                  `,"stream":true,"stream_options":{"include_usage":true},"reasoning_effort":"off"}`,
 	} {
 		got, perr := translate(t, p, in)
 		if perr != nil || got != head+want {
@@ -59,15 +60,16 @@ func TestEveryOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for in, want := range map[string]string{
-		`,"a":1`:                           `,"b":1,"e":1}`,
-		`,"c":50`:                          `,"c":10,"e":1}`,
-		`,"c":0`:                           `,"c":1,"e":1}`,
-		`,"c":5`:                           `,"c":5,"e":1}`,
-		`,"c":"x"`:                         `,"c":"x","e":1}`,
-		`,"d":[1],"e":2`:                   `,"e":2}`,
-		`,"e":null`:                        `,"e":1}`,
-		`,"f":{"k":true}`:                  `,"f":{"k":false},"e":1}`,
-		`,"f":{"k":false}`:                 `,"f":{"k":false},"e":1}`,
+		// The base profile's rules come first: its default adds reasoning_effort before this one adds e (BUG-31).
+		`,"a":1`:                           `,"b":1,"reasoning_effort":"off","e":1}`,
+		`,"c":50`:                          `,"c":10,"reasoning_effort":"off","e":1}`,
+		`,"c":0`:                           `,"c":1,"reasoning_effort":"off","e":1}`,
+		`,"c":5`:                           `,"c":5,"reasoning_effort":"off","e":1}`,
+		`,"c":"x"`:                         `,"c":"x","reasoning_effort":"off","e":1}`,
+		`,"d":[1],"e":2`:                   `,"e":2,"reasoning_effort":"off"}`,
+		`,"e":null`:                        `,"e":1,"reasoning_effort":"off"}`,
+		`,"f":{"k":true}`:                  `,"f":{"k":false},"reasoning_effort":"off","e":1}`,
+		`,"f":{"k":false}`:                 `,"f":{"k":false},"reasoning_effort":"off","e":1}`,
 		`,"reasoning_effort":"none","d":1`: `,"reasoning_effort":"off","e":1}`,
 	} {
 		got, perr := translate(t, p, in)

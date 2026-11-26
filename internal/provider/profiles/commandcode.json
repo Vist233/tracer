@@ -2,6 +2,7 @@
   "id": "commandcode",
   "request": [
     {"member": "reasoning_effort", "when": "none", "set": "off"},
+    {"member": "reasoning_effort", "default": "off"},
     {"member": "thinking", "refuse": "this channel ignores it; use reasoning_effort (\"none\" turns thinking off)"},
     {"member": "enable_thinking", "refuse": "this channel ignores it; use reasoning_effort (\"none\" turns thinking off)"},
     {"member": "chat_template_kwargs", "refuse": "this channel ignores it; use reasoning_effort (\"none\" turns thinking off)"},

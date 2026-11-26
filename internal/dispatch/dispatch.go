@@ -35,9 +35,10 @@ import (
 
 const maxAttempts = 3
 
-// Overload failures with no time named rest a place after overloadStrikes in a row over at least overloadOver
-// without a sign of life: one can be a dead pooled connection (BUG-22), many can be one moment or a provider
-// that fails now and then (BUG-27).
+// Overload failures and broken answers with no time named rest a place after overloadStrikes in a row over at
+// least overloadOver without a sign of life: one can be a dead pooled connection (BUG-22), many can be one
+// moment or a provider that fails now and then (BUG-27). One request that itself waited overloadOver without
+// any sign of life is enough (BUG-29).
 const (
 	overloadStrikes = 3
 	overloadOver    = 5 * time.Second
@@ -206,7 +207,11 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			continue
 		}
 		sends++
-		again, until, err := s.attempt(ctx, w, rc, ch, lease, body)
+		alone := true // could another place have taken it? Then this one may rest longer.
+		for j := range rows {
+			alone = alone && (j == i || !rows[j].Feasible)
+		}
+		again, until, err := s.attempt(ctx, w, rc, ch, lease, body, alone)
 		if !again { // answered, or nothing more may be tried
 			return err
 		}
@@ -217,7 +222,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 }
 
 // attempt sends once and gives the lease back. again reports whether another place may be tried.
-func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext, ch *channel, lease *capacity.Lease, body protocol.Pieces) (again bool, until time.Time, err error) {
+func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext, ch *channel, lease *capacity.Lease, body protocol.Pieces, alone bool) (again bool, until time.Time, err error) {
 	start := s.clock.Now()
 	note := func(verdict string) {
 		a := reqctx.Attempt{Channel: ch.ID, Verdict: verdict, MS: float64(s.clock.Since(start).Microseconds()) / 1000}
@@ -245,11 +250,11 @@ func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.R
 	switch {
 	case v.Kind == provider.Client:
 		lease.Success(0) // the place is well: it judged the request
-	case v.Kind.Retryable():
+	case v.Kind.Retryable(), v.Kind == provider.Cut:
 		channelWide := v.Scope == provider.ScopeChannel
-		until = v.RestUntil(now, lease.Fails(channelWide), s.rnd())
-		rest := capacity.Rest{Channel: channelWide, Until: until, At: now}
-		if v.Kind == provider.Overload && v.RetryAt.IsZero() {
+		until = v.RestUntil(now, lease.Fails(channelWide), s.rnd(), alone)
+		rest := capacity.Rest{Channel: channelWide, Until: until, At: now, Broken: v.Kind == provider.Cut}
+		if (v.Kind == provider.Overload || v.Kind == provider.Cut) && v.RetryAt.IsZero() {
 			rest.After, rest.Over = overloadStrikes, overloadOver
 		}
 		if !lease.Fail(rest) {

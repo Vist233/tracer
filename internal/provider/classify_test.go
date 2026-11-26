@@ -60,7 +60,7 @@ func TestClassify(t *testing.T) {
 		{"html from a proxy", Failure{Status: 502, Body: []byte(`<html>`)}, Overload, ScopeModel, time.Time{}, ""},
 		{"redirect", Failure{Status: 302}, Overload, ScopeModel, time.Time{}, ""},
 		{"no response", Failure{}, Overload, ScopeChannel, time.Time{}, ""},
-		{"cut", Failure{Status: 200, Started: true}, Cut, ScopeNone, time.Time{}, ""},
+		{"cut", Failure{Status: 200, Started: true}, Cut, ScopeModel, time.Time{}, ""},
 		{"BUG-25: a limit after keep-alive began", Failure{Status: 429, Started: true, Header: h("Retry-After", "7")}, Rate, ScopeModel, in(7 * time.Second), ""},
 		{"BUG-25: no money after keep-alive began", Failure{Status: 402, Started: true}, Money, ScopeChannel, time.Time{}, ""},
 		{"BUG-25: an error event in a stream", Failure{Status: 200, Started: true, Body: []byte(`{"error":{"message":"You've reached your 5-hour usage limit. Resets in 2h","type":"rate_limit_error"}}`)}, Plan, ScopeChannel, in(2 * time.Hour), ""},
@@ -102,20 +102,29 @@ func TestWordsTime(t *testing.T) {
 
 func TestRestUntil(t *testing.T) {
 	at := now.Add(time.Hour)
-	if got := (Verdict{Kind: Plan, Scope: ScopeChannel, RetryAt: at}).RestUntil(now, 0, 0.5); got.Before(at) || got.After(at.Add(time.Second)) {
+	if got := (Verdict{Kind: Plan, Scope: ScopeChannel, RetryAt: at}).RestUntil(now, 0, 0.5, false); got.Before(at) || got.After(at.Add(time.Second)) {
 		t.Errorf("named time %v", got)
 	}
 	last := time.Duration(0)
 	for i := range 9 {
-		d := (Verdict{Kind: Money, Scope: ScopeChannel}).RestUntil(now, i, 0).Sub(now)
+		d := (Verdict{Kind: Money, Scope: ScopeChannel}).RestUntil(now, i, 0, false).Sub(now)
 		if d < last || d > 168*time.Hour {
 			t.Errorf("money rest %d: %v after %v", i, d, last)
 		}
 		last = d
 	}
-	for _, k := range []Kind{OK, Client, Cut} {
-		if !(Verdict{Kind: k, Scope: ScopeChannel}).RestUntil(now, 0, 0).IsZero() {
+	for _, k := range []Kind{OK, Client} {
+		if !(Verdict{Kind: k, Scope: ScopeChannel}).RestUntil(now, 0, 0, false).IsZero() {
 			t.Errorf("%v must not rest anything", k)
+		}
+	}
+	for _, k := range []Kind{Overload, Cut} { // BUG-28, BUG-30
+		v := Verdict{Kind: k, Scope: ScopeModel}
+		if d := v.RestUntil(now, 0, 0.99, false).Sub(now); d < 30*time.Second || d > 36*time.Second {
+			t.Errorf("%v with another place: %v", k, d)
+		}
+		if d := v.RestUntil(now, 0, 0.99, true).Sub(now); d < 5*time.Second || d > 6*time.Second {
+			t.Errorf("%v alone: %v", k, d)
 		}
 	}
 }
@@ -144,7 +153,7 @@ func FuzzClassify(f *testing.F) {
 			if !v.RetryAt.IsZero() && (!v.RetryAt.After(now) || v.RetryAt.Sub(now) > maxWindow) {
 				t.Fatalf("retry at %v", v.RetryAt)
 			}
-			if u := v.RestUntil(now, 3, rnd); !u.IsZero() && !u.After(now) {
+			if u := v.RestUntil(now, 3, rnd, false); !u.IsZero() && !u.After(now) {
 				t.Fatalf("rest until %v", u)
 			}
 			_ = v.Kind.String()

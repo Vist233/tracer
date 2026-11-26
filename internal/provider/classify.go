@@ -26,7 +26,7 @@ const (
 	Rate          // a short limit: per second, per minute, concurrency
 	Plan          // a plan's window is used up
 	Overload      // the provider cannot answer now, or cannot be reached
-	Cut           // the answer broke without a word after the client received something
+	Cut           // the answer broke without a word after the client received something: not retried, but it counts (BUG-28)
 )
 
 func (k Kind) String() string {
@@ -77,7 +77,7 @@ const maxScan = 64 << 10 // bytes of an error body that are looked at
 // Classify says what a failure means. The profile's own rules come first, then the general ones.
 func (p *Profile) Classify(f Failure, now time.Time) Verdict {
 	if f.Started && f.Status < 400 && len(f.Body) == 0 {
-		return Verdict{Kind: Cut, Scope: ScopeNone} // it broke and said nothing
+		return Verdict{Kind: Cut, Scope: ScopeModel} // it broke and said nothing
 	}
 	if f.Status == 0 {
 		return Verdict{Kind: Overload, Scope: ScopeChannel}
@@ -348,9 +348,12 @@ func millis(ms float64) time.Duration { return seconds(ms / 1000) }
 var moneyLadder = [...]time.Duration{30 * time.Minute, 2 * time.Hour, 8 * time.Hour, 24 * time.Hour, 72 * time.Hour, 168 * time.Hour}
 
 // RestUntil is how long what the verdict names must rest. fails counts the failures in a row before this
-// one; rnd in [0,1) spreads short rests so that waiting clients do not come back together.
-func (v Verdict) RestUntil(now time.Time, fails int, rnd float64) time.Time {
-	if v.Scope == ScopeNone || !v.Kind.Retryable() {
+// one; rnd in [0,1) spreads short rests so that waiting clients do not come back together. alone: no other
+// place could take the request, so resting refuses everybody; a guessed rest is then short, because one
+// request every few seconds to a provider that is down costs nothing and one that is well again is found
+// within seconds instead of half a minute (BUG-30).
+func (v Verdict) RestUntil(now time.Time, fails int, rnd float64, alone bool) time.Time {
+	if v.Scope == ScopeNone || v.Kind == OK || v.Kind == Client {
 		return time.Time{}
 	}
 	if !v.RetryAt.IsZero() {
@@ -363,7 +366,10 @@ func (v Verdict) RestUntil(now time.Time, fails int, rnd float64) time.Time {
 		return now.Add(15 * time.Minute)
 	case Money:
 		return now.Add(moneyLadder[min(max(fails, 0), len(moneyLadder)-1)])
-	case Overload:
+	case Overload, Cut:
+		if alone {
+			return now.Add(5*time.Second + time.Duration(rnd*float64(time.Second)))
+		}
 		return now.Add(30*time.Second + time.Duration(rnd*float64(6*time.Second)))
 	default: // Auth, Config: someone has to fix it; one probe every ten minutes notices
 		return now.Add(10 * time.Minute)

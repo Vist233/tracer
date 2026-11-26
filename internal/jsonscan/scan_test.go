@@ -178,7 +178,8 @@ func FuzzKeys(f *testing.F) {
 		// encoding/json replaces invalid UTF-8 in keys with U+FFFD; the scanner keeps bytes as they
 		// are. Such a key can never equal one of the gateway's ASCII field names, and the upstream
 		// (Python) rejects the body, so UTF-8 validity is left to the upstream.
-		if !utf8.Valid(b) || json.Unmarshal(b, &m) != nil || depth(b) > MaxDepth {
+		// "null" decodes into a map without an error (BUG-32); the scanner rightly wants an object.
+		if !utf8.Valid(b) || json.Unmarshal(b, &m) != nil || m == nil || depth(b) > MaxDepth {
 			return
 		}
 		s := New(b)

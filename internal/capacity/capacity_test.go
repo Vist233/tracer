@@ -497,3 +497,62 @@ func TestBUG27ManyInARowInAMomentIsAMoment(t *testing.T) {
 		t.Fatal("five seconds of nothing but failures")
 	}
 }
+
+// BUG-28: a beginning answer ends a row of failures, but not a row of answers that broke after they began; only
+// a whole answer does.
+func TestBUG28OnlyAWholeAnswerEndsARowOfBrokenOnes(t *testing.T) {
+	b := &Channel{}
+	cut := func(at time.Duration) bool {
+		now := t0.Add(at)
+		l := take(t, b, now)
+		l.Answered()
+		return l.Fail(Rest{Until: now.Add(time.Minute), After: 3, Over: 5 * time.Second, At: now, Broken: true})
+	}
+	if cut(0) || cut(time.Second) || cut(4*time.Second) {
+		t.Fatal("rested within five seconds")
+	}
+	other := take(t, b, t0.Add(4*time.Second))
+	other.Answered() // began, did not finish: proves nothing about breaking
+	if !cut(5 * time.Second) {
+		t.Fatal("five seconds of broken answers")
+	}
+	other.Cancel()
+
+	b = &Channel{}
+	cut(0)
+	cut(time.Second)
+	take(t, b, t0.Add(2*time.Second)).Success(0) // a whole answer starts over
+	if cut(5*time.Second) || cut(6*time.Second) {
+		t.Fatal("a whole answer did not end the row")
+	}
+	idleBook(t, b)
+}
+
+// BUG-29: a request that itself waited Over without any sign of life from the place rests it at once; if the
+// place answered anybody while it waited, it does not, and a quick failure never does.
+func TestBUG29ALongSilenceIsEnough(t *testing.T) {
+	r := func(at time.Duration) Rest {
+		now := t0.Add(at)
+		return Rest{Until: now.Add(time.Minute), After: 3, Over: 5 * time.Second, At: now}
+	}
+	b := &Channel{}
+	if !take(t, b, t0).Fail(r(15 * time.Second)) {
+		t.Fatal("fifteen seconds of silence")
+	}
+
+	b = &Channel{}
+	hung := take(t, b, t0)
+	alive := take(t, b, t0.Add(3*time.Second))
+	alive.Answered() // the place answered somebody while the first one waited
+	if hung.Fail(r(15 * time.Second)) {
+		t.Fatal("rested although it answered in the meantime")
+	}
+	alive.Success(0)
+	if take(t, b, t0.Add(16*time.Second)).Fail(r(16*time.Second + 4900*time.Millisecond)) {
+		t.Fatal("a failure after less than Over")
+	}
+	if take(t, b, t0.Add(20*time.Second)).Fail(Rest{Until: t0.Add(time.Hour), At: t0.Add(time.Hour)}) == false {
+		t.Fatal("a rest without After rests at once, as before")
+	}
+	idleBook(t, b)
+}
