@@ -121,7 +121,7 @@ priorities, weights.
 | Step | What | Done when | Size |
 |---|---|---|---|
 | J1 | `internal/journal`: format, writer, reader, fuzz | round trip, torn frame, two writers, plaintext absent | 2 days |
-| J2 | hooks: config, proxy capture, observe record, admission check; `tracerctl journal read` | end to end and money stress with records = answered | 1 day |
+| J2 | hooks: config, proxy capture, observe record; `tracerctl journal read` | end to end; records = answered − dropped | 1 day |
 | J3 | kill -9, slow and full disk, E11 | §1.3 table | 1 day |
 | Q1 | queue in dispatch, capacity notification, config, metrics | every interleaving, user races | 1–2 days |
 | Q2 | E9 and the experiments with the queue on | §2.3 table, scorecard | 1 day |
