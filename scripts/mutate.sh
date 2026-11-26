@@ -41,6 +41,7 @@ f=internal/budget/budget.go
 mut 'a ticket settles twice (R-f)' 's/if t == nil \|\| !t\.settled\.CompareAndSwap\(false, true\) \{/if t == nil {/'
 mut 'spending goes on without a beat (R-b)' 's/if b\.o\.Clock\.Since\(\*b\.lastOK\.Load\(\)\) > b\.o\.StaleAfter \{/if false {/'
 mut 'a refused take keeps what it took (all or nothing)' 's/(if e := t\.limit\(ctx, lim\.prefix, lim\.l\); e != nil \{\n\t\t\t\t)t\.undo\(\)\n/$1/'
+mut 'an empty account asks PostgreSQL per request (BUG-69)' 's/if b\.o\.Clock\.Now\(\)\.Before\(w\.empty\) \{/if false {/'
 mut 'waiting needs are not added (BUG-49)' 's/w\.need \+= worst/w.need = max(w.need, worst)/'
 f=internal/budget/sync.go
 mut 'a failed flush drops its charges (R-a)' 's/b\.entries, b\.attempts = append\(es, b\.entries\.\.\.\), append\(as, b\.attempts\.\.\.\)/_ = as/'

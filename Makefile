@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress live load deploy-test
+.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress stress-money docker-test docker-stress live load deploy-test
 
 ## check: the short process, before every push (about 3 minutes): everything once, both kinds of race, short fuzz
 check:
@@ -87,6 +87,11 @@ e2e:
 stress:
 	scripts/stress.sh plain
 	scripts/stress.sh race
+
+## stress-money: money and limits under load (two gateways, PostgreSQL and Redis from make stores)
+stress-money:
+	scripts/stress.sh money
+	scripts/stress.sh money-race
 
 ## tools: install staticcheck and govulncheck into bin/tools (versions pinned)
 tools:

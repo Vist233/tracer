@@ -75,6 +75,7 @@ const (
 	deadAfter  = time.Minute
 	idleAfter  = 30 * time.Second
 	stmtLimit  = 5 * time.Second // one statement
+	emptyFor   = time.Second     // after a grant found no free money: answer without asking again (a credit shows within it)
 )
 
 // Run is the one loop that talks to the Bank (R-f: one writer of leases): merged grants when a request needs
@@ -160,6 +161,10 @@ func (b *Budget) grants(ctx context.Context, topUp bool) {
 		w.failed = err != nil
 		if err == nil {
 			w.lease, w.elsewhere, w.granted = g.Lease, g.Elsewhere, g.Got // a refused top-up is not retried until a grant succeeds
+			w.empty = time.Time{}
+			if g.Got == 0 { // nothing free: the same answer for a second, without asking again (BUG-69)
+				w.empty = b.o.Clock.Now().Add(emptyFor)
+			}
 		}
 		if need > 0 { // wake the requests waiting for this grant, answered or not
 			w.need = 0

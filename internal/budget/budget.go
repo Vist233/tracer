@@ -293,6 +293,14 @@ func (t *Ticket) money(ctx context.Context) *protocol.Error {
 			t.wallet, t.worst = w, worst
 			return nil
 		}
+		if b.o.Clock.Now().Before(w.empty) { // a grant just found nothing free: do not ask PostgreSQL per request (BUG-69)
+			elsewhere := w.elsewhere
+			w.mu.Unlock()
+			if elsewhere > 0 {
+				return b.retryMoney()
+			}
+			return b.noMoney(worst)
+		}
 		w.need += worst
 		asked := w.asked
 		w.mu.Unlock()
@@ -323,13 +331,21 @@ func (t *Ticket) money(ctx context.Context) *protocol.Error {
 		case !expired && more:
 			continue // the last grant brought money, just not enough for everybody: wait for the next one
 		case elsewhere > 0 || expired:
-			b.m.waitMoney.Inc()
-			return &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "the account's money is in use; retry", RetryAfter: 1}
+			return b.retryMoney()
 		}
-		b.m.refusedMoney.Inc()
-		return &protocol.Error{Status: http.StatusPaymentRequired, Code: protocol.CodeInsufficientBalance, Param: "max_tokens",
-			Message: fmt.Sprintf("the balance does not cover this request's worst case (%d micro-dollars); add money or lower max_tokens", worst)}
+		return b.noMoney(worst)
 	}
+}
+
+func (b *Budget) retryMoney() *protocol.Error {
+	b.m.waitMoney.Inc()
+	return &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "the account's money is in use; retry", RetryAfter: 1}
+}
+
+func (b *Budget) noMoney(worst int64) *protocol.Error {
+	b.m.refusedMoney.Inc()
+	return &protocol.Error{Status: http.StatusPaymentRequired, Code: protocol.CodeInsufficientBalance, Param: "max_tokens",
+		Message: fmt.Sprintf("the balance does not cover this request's worst case (%d micro-dollars); add money or lower max_tokens", worst)}
 }
 
 // undo gives back everything a refused Take had already taken.

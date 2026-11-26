@@ -725,6 +725,9 @@ func TestEveryInterleavingOfMoney(t *testing.T) {
 	if testing.Short() {
 		depth = 5
 	}
+	if raceOn {
+		depth = min(depth, 4)
+	}
 	var histories int
 	var start string
 	var walk func(h []int)

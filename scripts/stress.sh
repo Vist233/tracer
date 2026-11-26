@@ -1,12 +1,35 @@
 #!/bin/sh
-# Stress run (make stress): usage scripts/stress.sh plain|race
+# Stress run (make stress): usage scripts/stress.sh plain|race|money|money-race
 # The gateway binary is built plain or with the race detector; mock and client are always plain.
+# money: two gateways with PostgreSQL and Redis (the own containers, make stores) under paying clients
+# (TestStressDMoney starts them itself); money-race the same with the race detector.
 # A data race makes the gateway exit 66, and its report stays in bin/stress-MODE/gateway.log.
 set -eu
-mode=${1:?plain or race}
+mode=${1:?plain, race, money or money-race}
 cd "$(dirname "$0")/.."
 work=bin/stress-$mode
 rm -rf "$work"; mkdir -p "$work/logs"
+
+case $mode in money|money-race)
+  flag=""; clients=${TRACER_STRESS_CLIENTS:-200}; dur=${TRACER_STRESS_DURATION:-60s}
+  # race: fewer clients (the race runtime's goroutine limit) and longer
+  if [ $mode = money-race ]; then flag=-race; clients=${TRACER_STRESS_CLIENTS:-60}; dur=${TRACER_STRESS_DURATION:-120s}; fi
+  pg=${TRACER_PG_URL:-postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable}
+  redis=${TRACER_REDIS_URL:-redis://127.0.0.1:16379/0}
+  go build $flag -o "$work/gateway" ./cmd/tracer
+  (cd tools/mockllm && go build -o "../../$work/mockllm" ./cmd/mockllm)
+  go test -c -tags stress -o "$work/stress.test" ./cmd/tracer
+  "$work/mockllm" -port 18301 -admin-port 18300 -backends 1 -profile paced -step 2ms >"$work/mock.log" 2>&1 &
+  mock=$!
+  trap 'kill $mock 2>/dev/null || true' EXIT
+  for i in $(seq 1 100); do curl -fs http://127.0.0.1:18300/mock/stats >/dev/null && break; sleep 0.1; done
+  status=0
+  (cd cmd/tracer && TRACER_STRESS_BIN="$PWD/../../$work/gateway" TRACER_STRESS_LOGS="$PWD/../../$work/logs" TRACER_E2E_DIRECT=127.0.0.1:18301 \
+    TRACER_PG_URL="$pg" TRACER_REDIS_URL="$redis" TRACER_STRESS_CLIENTS=$clients TRACER_STRESS_DURATION=$dur \
+    ../../"$work/stress.test" -test.run StressDMoney -test.v -test.timeout 30m) || status=$?
+  echo "stress $mode: tests exit $status, race reports: $(cat "$work"/logs/gw*.log | grep -c 'DATA RACE' || true), panics: $(cat "$work"/logs/gw*.log | grep -ci 'panic' || true)"
+  exit $status;;
+esac
 flag=""; levels=500,1000,2000,5000; chaos=120s; cap=5000; step=200ms
 # The race runtime dies above 8128 goroutines; the gateway uses 4 per stream.
 if [ "$mode" = race ]; then flag=-race; levels=250,500,1000,1500; chaos=300s; cap=1600; fi

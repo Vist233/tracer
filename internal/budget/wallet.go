@@ -28,6 +28,7 @@ type wallet struct {
 	elsewhere int64         // what other processes held at the last refused grant (BUG-37)
 	failed    bool          // the last grant failed (PostgreSQL unreachable): the answer is "retry", not "no money"
 	granted   int64         // the last block, to top up when half of it is used
+	empty     time.Time     // a grant found no free money: until then requests that do not fit are answered without asking PostgreSQL (BUG-69)
 	used      time.Time
 	gone      bool // given back while idle and forgotten: look it up again
 }
