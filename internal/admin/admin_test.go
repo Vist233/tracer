@@ -180,3 +180,38 @@ func BenchmarkCreateKey(b *testing.B) {
 	}
 	_ = t0
 }
+
+// Every bad input gets a clear status, never a 500.
+func TestBadInputs(t *testing.T) {
+	srv, _, _ := setup(t)
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"a"}`)
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"POST", "/admin/accounts", `{"name":""}`, 400},
+		{"POST", "/admin/accounts", `not json`, 400},
+		{"POST", "/admin/keys", `{"account_id":1,"limits":[1]}`, 400},
+		{"POST", "/admin/keys", `{"account_id":0}`, 400},
+		{"GET", "/admin/keys?account_id=x", ``, 400},
+		{"POST", "/admin/keys/x/revoke", ``, 400},
+		{"POST", "/admin/prices", `{"model":""}`, 400},
+		{"GET", "/admin/audit?limit=0", ``, 400},
+		{"GET", "/admin/audit?limit=x", ``, 400},
+		{"POST", "/admin/accounts/x/credit", `{"amount_micro_usd":1}`, 400},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":1,"x":1}`, 400},
+		{"GET", "/admin/nothing", ``, 404},
+		{"POST", "/admin/accounts", `{"name":"` + strings.Repeat("x", 2<<20) + `"}`, 400}, // over 1 MB
+	} {
+		if code, body := do(t, srv, c.method, c.path, token, c.body); code != c.want {
+			t.Errorf("%s %s: %d, want %d (%.80s)", c.method, c.path, code, c.want, body)
+		}
+	}
+	// A credit with an id, sent twice, counts once through the API too.
+	for range 2 {
+		do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":7,"id":"retry-1"}`)
+	}
+	if _, b := do(t, srv, "GET", "/admin/accounts", token, ""); !strings.Contains(b, `"balance_micro_usd":7`) {
+		t.Fatalf("credited twice: %s", b)
+	}
+}

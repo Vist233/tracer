@@ -5,16 +5,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The writes of the admin API. Each one and its audit row are one transaction: a change nobody can trace does
 // not happen (D-33). The key itself never reaches this package, only its hash and a short prefix.
 
-// ErrNotFound means the named row does not exist.
-var ErrNotFound = errors.New("not found")
+// The errors of a write, in the caller's words: nothing outside this package knows the database's error codes.
+var (
+	ErrNotFound = errors.New("not found")
+	ErrConflict = errors.New("already exists")
+	ErrRefused  = errors.New("refused by the database") // a constraint: unknown account, negative price, bad value
+)
+
+// meaning turns a database error into one of the errors above (wrapped, so the detail stays readable).
+func meaning(err error) error {
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) {
+		return err
+	}
+	switch {
+	case pg.Code == "23505":
+		return fmt.Errorf("%w: %s", ErrConflict, pg.Message)
+	case pg.Code == "23503", pg.Code == "23514", strings.HasPrefix(pg.Code, "22"):
+		return fmt.Errorf("%w: %s", ErrRefused, pg.Message)
+	}
+	return err
+}
 
 // Account as an owner sees it.
 type Account struct {
@@ -72,7 +93,7 @@ type AuditRow struct {
 
 // audited runs f and records the change in the same transaction.
 func (s *Store) audited(ctx context.Context, actor, action string, f func(tx pgx.Tx) (target string, detail any, err error)) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return meaning(pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		target, detail, err := f(tx)
 		if err != nil {
 			return err
@@ -83,7 +104,7 @@ func (s *Store) audited(ctx context.Context, actor, action string, f func(tx pgx
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO audit (actor, action, target, detail) VALUES ($1, $2, $3, $4)`, actor, action, target, d)
 		return err
-	})
+	}))
 }
 
 // CreateAccount adds an account with no money.

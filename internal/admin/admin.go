@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"llmgateway/internal/auth"
 	"llmgateway/internal/store"
 )
@@ -53,16 +51,15 @@ func fail(w http.ResponseWriter, status int, msg string) {
 	reply(w, status, map[string]any{"error": map[string]string{"message": msg}})
 }
 
-// failStore tells the owner what was wrong without the database's internals.
+// failStore tells the owner what was wrong in the store's own words.
 func failStore(w http.ResponseWriter, err error) {
-	var pg *pgconn.PgError
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		fail(w, http.StatusNotFound, "not found")
-	case errors.As(err, &pg) && pg.Code == "23505":
+	case errors.Is(err, store.ErrConflict):
 		fail(w, http.StatusConflict, "already exists")
-	case errors.As(err, &pg) && (pg.Code == "23503" || pg.Code == "23514" || len(pg.Code) == 5 && pg.Code[:2] == "22"):
-		fail(w, http.StatusBadRequest, "refused by the database: "+pg.Message)
+	case errors.Is(err, store.ErrRefused):
+		fail(w, http.StatusBadRequest, err.Error())
 	default:
 		fail(w, http.StatusInternalServerError, "store error")
 	}

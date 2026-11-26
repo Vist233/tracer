@@ -72,6 +72,22 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 					})
 				}
 			}
+		case *ast.BasicLit:
+			// The key format has one owner (auth.Generate, auth.Who): a second copy drifts (BUG-38).
+			if v.Kind == token.STRING && strings.Contains(v.Value, `"sk-`) && !strings.HasPrefix(rel, "internal/auth/") {
+				add(v, "the key format outside internal/auth")
+			}
+		case *ast.FuncDecl:
+			// A statement that changes money or leases must run under the account lock (s.locked) or in an audited
+			// transaction: two statements locking in different orders deadlock (BUG-38).
+			if strings.HasPrefix(rel, "internal/store/") && v.Body != nil && changesMoney(v.Body) && !callsAny(v.Body, "locked", "audited") {
+				add(v, "a money statement outside s.locked or s.audited")
+			}
+		case *ast.ImportSpec:
+			// The database drivers are the store's business (D-58: information hiding).
+			if p := strings.Trim(v.Path.Value, `"`); (strings.HasPrefix(p, "github.com/jackc/") || strings.HasPrefix(p, "github.com/redis/")) && !strings.HasPrefix(rel, "internal/store/") {
+				add(v, "a database driver imported outside internal/store")
+			}
 		case *ast.SelectorExpr:
 			switch {
 			case exprName(v) == "http.DefaultClient" || exprName(v) == "http.DefaultTransport":
@@ -84,6 +100,41 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 		return true
 	})
 	return out
+}
+
+// changesMoney reports whether a function body holds SQL that writes accounts or leases.
+func changesMoney(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if b, ok := n.(*ast.BasicLit); ok && b.Kind == token.STRING {
+			q := strings.ToUpper(b.Value)
+			for _, w := range []string{"UPDATE ACCOUNTS", "UPDATE LEASES", "INTO LEASES", "FROM LEASES WHERE", "DELETE FROM LEASES"} {
+				if strings.Contains(q, w) && (strings.Contains(q, "UPDATE") || strings.Contains(q, "INSERT") || strings.Contains(q, "DELETE")) {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// callsAny reports whether a body calls a method with one of the names.
+func callsAny(body *ast.BlockStmt, names ...string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if s, ok := c.Fun.(*ast.SelectorExpr); ok {
+				for _, name := range names {
+					if s.Sel.Name == name {
+						found = true
+					}
+				}
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func callName(c *ast.CallExpr) string {
@@ -150,13 +201,27 @@ func f() {
 	fmt.Println("x")
 	slog.Info("x", "key", up.APIKey)
 	_ = protocol.CodeClientTimeout
+	_ = "sk-abc"
 }`
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "x.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := check(fset, "internal/proxy/x.go", f); len(got) != 8 {
-		t.Fatalf("%d of 8 violations found: %v", len(got), got)
+	if got := check(fset, "internal/proxy/x.go", f); len(got) != 9 {
+		t.Fatalf("%d of 9 violations found: %v", len(got), got)
+	}
+	store := `package store
+import "github.com/jackc/pgx/v5"
+func (s *Store) bad() { s.pool.Exec(ctx, "UPDATE accounts SET held = 0") }
+func (s *Store) good() { s.locked(ctx, nil, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, "UPDATE accounts SET held = 0"); return err }) }`
+	f, _ = parser.ParseFile(fset, "y.go", store, 0)
+	if got := check(fset, "internal/store/y.go", f); len(got) != 1 || !strings.Contains(got[0].rule, "money statement") {
+		t.Fatalf("store rules: %v", got)
+	}
+	f, _ = parser.ParseFile(fset, "z.go", `package admin
+import "github.com/jackc/pgx/v5/pgconn"`, 0)
+	if got := check(fset, "internal/admin/z.go", f); len(got) != 1 || !strings.Contains(got[0].rule, "driver") {
+		t.Fatalf("import rule: %v", got)
 	}
 }
