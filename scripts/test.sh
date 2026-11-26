@@ -82,7 +82,7 @@ else
   if [ -x bin/tools/govulncheck ]; then step govulncheck 'bin/tools/govulncheck ./...'; else echo "govulncheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"; fi
   # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
   # stores when available.
-  step coverage    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1 && grep -o 'github.com/Vist233/tracer/[a-z/]*.*coverage: [0-9.]*%' $out/cover-test.log | sed 's|github.com/Vist233/tracer/||; s|\t.*coverage:| |'"
+  step coverage    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -short -count=1 -coverpkg=./internal/...,./cmd/... -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1"
   if docker info >/dev/null 2>&1; then
     step docker-tests  'scripts/docker.sh test'
     step docker-stress 'scripts/docker.sh stress'
