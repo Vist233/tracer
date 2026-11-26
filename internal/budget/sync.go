@@ -9,7 +9,8 @@ import (
 // Bank is where money is: PostgreSQL, through store (D-58: store implements this port). Every statement is one
 // round trip, can be repeated without harm (R-a), and returns the leases it leaves, which reset memory (R-c).
 type Bank interface {
-	// Grant moves up to want of the account's free money into this process's lease if at least min is free.
+	// Grant moves a block into this process's lease if at least min is free: a quarter of the free money, at
+	// least want, never more than is free (D-64).
 	Grant(ctx context.Context, account, want, min int64) (Granted, error)
 	// Flush writes charges and attempts once (by request id) and returns this process's leases of the accounts.
 	Flush(ctx context.Context, es []Entry, as []Attempt) (map[int64]int64, error)
@@ -146,7 +147,8 @@ func (b *Budget) grants(ctx context.Context, topUp bool) {
 		if need == 0 && !low {
 			continue
 		}
-		// Ask for what is missing (BUG-49), at least a block; take whatever is free (min 1): a waiter whose worst
+		// Ask for what is missing (BUG-49), at least Options.Block ($0.1); the store gives a quarter of the free
+		// money when that is more (D-64). Take whatever is free (min 1): a waiter whose worst
 		// case still does not fit waits for the next grant, and hears 402 only when a grant found nothing free.
 		sctx, cancel := context.WithTimeout(ctx, stmtLimit)
 		g, err := b.o.Bank.Grant(sctx, w.account, max(need-avail, b.o.Block), 1)

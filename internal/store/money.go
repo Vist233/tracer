@@ -147,8 +147,10 @@ SELECT coalesce(sum(amount), 0)::bigint FROM u`, d.instances, d.boots, after.Sec
 	return back, nil
 }
 
-// Grant moves up to want of an account's available money (balance − held) into this process's lease, but only
-// if at least min is available. It returns what was granted, and, when nothing was, how much other processes hold
+// Grant moves a block of an account's available money (balance − held) into this process's lease, but only if
+// at least min is available. A block is a quarter of the available money, at least want, never more than is
+// available (D-64): one process never takes everything, so another can serve the account at once, and with little
+// money left the blocks shrink to what is there. It returns what was granted, and, when nothing was, how much other processes hold
 // of the account: money that may come free within a second (BUG-37), so "wait" is the right answer, not "no
 // money". A grant that fails marks the account as wanted; holders give back their unused part (Wanted). It also
 // beats: a lease never exists without a recent beat of its holder. fresh says the grant registered this process
@@ -162,7 +164,7 @@ func (s *Store) Grant(ctx context.Context, account, want, min int64) (Granted, e
 	err := s.locked(ctx, []int64{account}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 WITH s AS (
-  SELECT id, LEAST($2::bigint, balance - held) AS g FROM accounts
+  SELECT id, LEAST(balance - held, GREATEST($2::bigint, (balance - held) / 4)) AS g FROM accounts
    WHERE id = $1 AND NOT frozen AND balance - held >= $3::bigint),
 a AS (UPDATE accounts SET held = held + s.g FROM s WHERE accounts.id = s.id RETURNING s.g),
 i AS (INSERT INTO leases (account_id, instance, boot, amount) SELECT $1, $4, $5, g FROM a

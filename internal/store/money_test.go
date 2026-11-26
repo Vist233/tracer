@@ -356,7 +356,7 @@ func TestStatementsReturnTheLease(t *testing.T) {
 		t.Fatalf("%+v %v", g, err)
 	}
 	check("grant", g.Lease)
-	if g, _ = s.Grant(ctx, acct, 100, 1); g.Lease != 500 || g.Fresh {
+	if g, _ = s.Grant(ctx, acct, 100, 1); g.Lease != 550 || g.Fresh { // a quarter of the free 600
 		t.Fatalf("second grant %+v", g)
 	}
 	l, err := s.Flush(ctx, []Entry{{RequestID: "a", AccountID: acct, Amount: -150}}, nil)
@@ -364,10 +364,10 @@ func TestStatementsReturnTheLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("flush", l[acct])
-	if l[acct] != 350 {
+	if l[acct] != 400 {
 		t.Fatalf("lease after a charge of 150: %d", l[acct])
 	}
-	if l, _ = s.Flush(ctx, []Entry{{RequestID: "a", AccountID: acct, Amount: -150}}, nil); l[acct] != 350 {
+	if l, _ = s.Flush(ctx, []Entry{{RequestID: "a", AccountID: acct, Amount: -150}}, nil); l[acct] != 400 {
 		t.Fatalf("a repeated flush reports %d", l[acct])
 	}
 	left, err := s.GiveBackPart(ctx, acct, 50)
@@ -375,11 +375,29 @@ func TestStatementsReturnTheLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("give back part", left)
-	if left != 300 {
+	if left != 350 {
 		t.Fatalf("left %d", left)
 	}
 	if err := s.GiveBack(ctx, acct); err != nil {
 		t.Fatal(err)
 	}
 	check("give back", 0)
+}
+
+// D-64: a block is a quarter of the free money, at least what was asked (budget asks at least $0.1), never more
+// than is free (failed first).
+func TestABlockIsAQuarterOfTheFreeMoney(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct{ balance, want, got int64 }{
+		{1_000_000_000, 100_000, 250_000_000}, // $1000 free: a quarter
+		{200_000, 100_000, 100_000},           // $0.2 free: a quarter is less than asked
+		{50_000, 100_000, 50_000},             // $0.05 free: all of it
+	} {
+		s, _, acct := funded(t, c.balance)
+		g, err := s.Grant(ctx, acct, c.want, 1)
+		if err != nil || g.Got != c.got {
+			t.Errorf("balance %d, asked %d: got %d (%v), want %d", c.balance, c.want, g.Got, err, c.got)
+		}
+		equations(t, s, acct)
+	}
 }

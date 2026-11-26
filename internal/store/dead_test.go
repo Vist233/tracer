@@ -38,7 +38,7 @@ func TestBUG36LiveProcessesKeepTheirLeases(t *testing.T) {
 	defer live.Close()
 	cut, _ := Open(ctx, url, "gw-cut")
 	defer cut.Close()
-	live.Grant(ctx, acct, 200, 1)
+	live.Grant(ctx, acct, 250, 1) // a quarter of 1000 (D-64)
 	cut.Grant(ctx, acct, 300, 1)
 	exec(t, s, `UPDATE instances SET beat = now() - interval '2 minutes'`) // both silent for two minutes...
 	live.Beat(ctx)                                                         // ...but the live one beats again
@@ -48,14 +48,14 @@ func TestBUG36LiveProcessesKeepTheirLeases(t *testing.T) {
 	if back, _ := cut.ReleaseDead(ctx, DeadAfter); back != 0 { // it never releases itself, nor the live one
 		t.Fatalf("back %d", back)
 	}
-	if tot := equations(t, s, acct); tot.Held != 200 {
+	if tot := equations(t, s, acct); tot.Held != 250 {
 		t.Fatalf("%+v", tot)
 	}
 	// The cut-off process comes back and flushes a charge it made from its lost lease.
 	if n, err := cut.FlushCount(ctx, []Entry{{RequestID: "late", AccountID: acct, Amount: -50}}, nil); err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
-	if tot := equations(t, s, acct); tot.Balance != 950 || tot.Held != 200 {
+	if tot := equations(t, s, acct); tot.Balance != 950 || tot.Held != 250 {
 		t.Fatalf("after a late flush: %+v", tot)
 	}
 }
@@ -73,23 +73,23 @@ func TestR1AGrantAfterDeathSaysFresh(t *testing.T) {
 	if gr, err := cut.Grant(ctx, acct, 300, 1); err != nil || gr.Got != 300 || !gr.Fresh {
 		t.Fatalf("first grant: %d fresh=%v %v", gr.Got, gr.Fresh, err)
 	}
-	if gr, err := cut.Grant(ctx, acct, 100, 1); err != nil || gr.Got != 100 || gr.Fresh {
+	if gr, err := cut.Grant(ctx, acct, 175, 1); err != nil || gr.Got != 175 || gr.Fresh { // a quarter of 700
 		t.Fatalf("second grant of a live process: %d fresh=%v %v", gr.Got, gr.Fresh, err)
 	}
 	exec(t, s, `UPDATE instances SET beat = now() - interval '61 seconds' WHERE instance = 'gw-cut'`)
-	if back, err := other.ReleaseDead(ctx, DeadAfter); err != nil || back != 400 {
+	if back, err := other.ReleaseDead(ctx, DeadAfter); err != nil || back != 475 {
 		t.Fatalf("back %d, %v", back, err)
 	}
 	// The cut-off process reconnects and asks for more before its next beat.
-	gr, err := cut.Grant(ctx, acct, 100, 1)
+	gr, err := cut.Grant(ctx, acct, 250, 1) // a quarter of 1000
 	g, fresh := gr.Got, gr.Fresh
-	if err != nil || g != 100 {
+	if err != nil || g != 250 {
 		t.Fatalf("grant after death: %d %v", g, err)
 	}
 	if !fresh {
-		t.Fatal("a grant revived a dead process without saying so: its 400 of local blocks are not backed any more")
+		t.Fatal("a grant revived a dead process without saying so: its 475 of local blocks are not backed any more")
 	}
-	if tot := equations(t, s, acct); tot.Held != 100 {
+	if tot := equations(t, s, acct); tot.Held != 250 {
 		t.Fatalf("%+v", tot)
 	}
 }
@@ -109,7 +109,7 @@ func TestR2OnlyTheProcessesChosenWithTheLocksAreReleased(t *testing.T) {
 	late, _ := Open(ctx, url, "gw-late")
 	defer late.Close()
 	early.Grant(ctx, acctA, 300, 1)
-	late.Grant(ctx, acctB, 200, 1)
+	late.Grant(ctx, acctB, 250, 1) // a quarter of 1000
 	exec(t, s, `UPDATE instances SET beat = now() - interval '61 seconds' WHERE instance = 'gw-early'`)
 	d, err := s.chooseDead(ctx, DeadAfter)
 	if err != nil || len(d.instances) != 1 || len(d.accounts) != 1 || d.accounts[0] != acctA {
@@ -119,10 +119,10 @@ func TestR2OnlyTheProcessesChosenWithTheLocksAreReleased(t *testing.T) {
 	if back, err := s.release(ctx, d, DeadAfter); err != nil || back != 300 {
 		t.Fatalf("released %d (only gw-early's 300 was chosen, under account %d's lock), %v", back, acctA, err)
 	}
-	if tot := equations(t, s, acctB); tot.Held != 200 {
+	if tot := equations(t, s, acctB); tot.Held != 250 {
 		t.Fatalf("account B released without its lock: %+v", tot)
 	}
-	if back, _ := s.ReleaseDead(ctx, DeadAfter); back != 200 { // the next pass takes it, with its lock
+	if back, _ := s.ReleaseDead(ctx, DeadAfter); back != 250 { // the next pass takes it, with its lock
 		t.Fatalf("next pass %d", back)
 	}
 }

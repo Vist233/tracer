@@ -148,7 +148,7 @@ func TestCommittedButTheReplyIsLost(t *testing.T) {
 		do     func() (int64, error) // returns the lease it reports
 		want   int64                 // the lease after the step, done once
 	}{
-		{"grant", "commit", func() (int64, error) { g, err := p.Grant(ctx, acct, 500, 1); return g.Lease, err }, 3500},
+		{"grant", "commit", func() (int64, error) { g, err := p.Grant(ctx, acct, 2000, 1); return g.Lease, err }, 0},
 		{"flush", "commit", func() (int64, error) {
 			l, err := p.Flush(ctx, []Entry{{RequestID: "lost-1", AccountID: acct, Amount: -200}}, []Attempt{{RequestID: "lost-1", N: 1, Channel: "c"}})
 			return l[acct], err
@@ -175,8 +175,8 @@ func TestCommittedButTheReplyIsLost(t *testing.T) {
 			}
 			switch step.name {
 			case "grant": // a repeated grant is a second block: more held, never lost (R-d: safe side)
-				if reported != before+1000 {
-					t.Fatalf("lease %d, want %d (two blocks of 500)", reported, before+1000)
+				if reported != before+4000 { // 2000 each: more than a quarter of the free 7000 and 5000
+					t.Fatalf("lease %d, want %d (two blocks of 2000)", reported, before+4000)
 				}
 			case "flush": // charged once
 				if tot.Balance != 10_000-200 || reported != before-200 {

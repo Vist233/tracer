@@ -61,7 +61,7 @@ func (k *bank) Grant(_ context.Context, account, want, min int64) (Granted, erro
 		k.lease = map[int64]int64{}
 	}
 	if free := k.balance[account] - k.held[account]; free >= min {
-		g.Got = minI(want, free)
+		g.Got = minI(free, max(want, free/4)) // as the store: a quarter, at least want (D-64)
 		k.held[account] += g.Got
 		k.lease[account] += g.Got
 	} else {

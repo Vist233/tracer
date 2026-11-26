@@ -90,7 +90,8 @@ func paid(addr, key string) int {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		code := call(addr, key, []byte(streamBody()))
-		if code != http.StatusServiceUnavailable || time.Now().After(deadline) {
+		// 0: the test machine ran out of local sockets for a moment (earlier tests open thousands)
+		if (code != http.StatusServiceUnavailable && code != 0) || time.Now().After(deadline) {
 			return code
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -183,7 +184,7 @@ func TestKillNineWithTheDatabase(t *testing.T) {
 		return cmd, pub, adm
 	}
 	cmdA, pubA, admA := run("gw-a")
-	key := paidAccount(t, admA, 10_000)
+	key := paidAccount(t, admA, 10_000_000)                                            // $10: a's block is a quarter, $2.5 (D-64)
 	for t1 := time.Now(); paid(pubA, key) != 200; time.Sleep(200 * time.Millisecond) { // the next key reload
 		if time.Since(t1) > 7*time.Second {
 			t.Fatal("the key never worked on a")
@@ -201,23 +202,19 @@ func TestKillNineWithTheDatabase(t *testing.T) {
 	cmdA.Process.Signal(syscall.SIGKILL) // no flush, no give-back
 	cmdA.Wait()
 	_, pubB, _ := run("gw-b")
-	// a took the whole balance as one block. Until it is declared dead (1 min of silence, R-b) its money is
-	// nobody's: b answers "retry" (503), never spends it (R-d). Then b's own grant gets it.
+	// a took a quarter of the money as its block (D-64), so b serves at once from the rest; a's block stays
+	// nobody's until a is declared dead (1 min of silence, R-b), then it is given back.
+	if code := paid(pubB, key); code != 200 {
+		t.Fatalf("b: status %d with three quarters of the money free", code)
+	}
 	t0 := time.Now()
 	for {
-		code := call(pubB, key, []byte(streamBody()))
 		var aLeases int64
 		db.QueryRow(context.Background(), `SELECT coalesce(sum(amount),0)::bigint FROM leases WHERE instance = 'gw-a'`).Scan(&aLeases)
 		totals(t, db) // the equations hold at every moment
-		if code == 200 {
-			if aLeases != 0 {
-				t.Fatal("b answered while a still held the money")
-			}
-			t.Logf("b answered %v after the kill, once a's lease was given back", time.Since(t0).Round(time.Second))
+		if aLeases == 0 {
+			t.Logf("a's lease given back %v after the kill", time.Since(t0).Round(time.Second))
 			break
-		}
-		if code != 503 {
-			t.Fatalf("b: status %d", code)
 		}
 		if time.Since(t0) > 100*time.Second {
 			t.Fatalf("a's lease %d still held after 100 s", aLeases)

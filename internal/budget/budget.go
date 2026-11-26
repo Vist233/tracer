@@ -35,7 +35,7 @@ type Options struct {
 	Clock  clock.Clock
 	Reg    *telemetry.Registry
 
-	Block      int64         // micro-dollars asked per grant; default 1,000,000 (one dollar)
+	Block      int64         // the least asked per grant, in micro-dollars; default 100,000 ($0.1, D-64)
 	Wait       time.Duration // how long a request waits for money the loop is asking for; default 2 s
 	StaleAfter time.Duration // no money is spent when the last successful beat is older; default 30 s
 	SharedDown time.Duration // after a failed shared call, count here for this long; default 1 s
@@ -73,7 +73,7 @@ type metrics struct {
 // New returns a Budget. Run its loop with Run when it has a Bank.
 func New(o Options) *Budget {
 	if o.Block <= 0 {
-		o.Block = 1_000_000
+		o.Block = 100_000
 	}
 	if o.Wait <= 0 {
 		o.Wait = 2 * time.Second
