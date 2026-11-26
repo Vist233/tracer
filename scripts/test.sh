@@ -55,8 +55,14 @@ if [ -z "$redis_url" ] && docker inspect -f '{{.State.Running}}' tracer-redis 2>
   redis_url='redis://127.0.0.1:16379/0'
 fi
 slow=''; [ "$mode" = release ] && slow=1 # kill -9 with real processes, about 80 s
+# The outage tests stop and start the own containers: only in release and only when the stores are those
+# containers (an explicit TRACER_PG_URL elsewhere, e.g. Colab, is not ours to stop) (BUG-65).
+own=''
+if [ "$mode" = release ] && [ "$pg_url" = 'postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable' ] && { [ -z "$redis_url" ] || [ "$redis_url" = 'redis://127.0.0.1:16379/0' ]; }; then own=1; fi
+[ -n "$pg_url" ] && [ -z "$redis_url" ] && echo "tracer-redis is not running: redis tests skipped (make stores)" | tee -a "$out/summary.txt"
+[ "$mode" = release ] && [ -z "$own" ] && echo "stores are not the own containers: outage tests skipped" | tee -a "$out/summary.txt"
 if [ -n "$pg_url" ]; then
-  step stores    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' TRACER_SLOW='$slow' go test -race -count=1 -timeout 600s -v -run 'WithTheDatabase|ShareRedis' ./cmd/tracer"
+  step stores    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' TRACER_SLOW='$slow' TRACER_DOCKER='$own' go test -race -count=1 -timeout 600s -v -run 'WithTheDatabase|ShareRedis' ./cmd/tracer"
 else
   echo "tracer-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
 fi

@@ -77,7 +77,11 @@ func TestPostgresStoppedUnderLoadWithTheDatabase(t *testing.T) {
 	up := fakeUpstream(t, 0, 2)
 	g := start(t, up.URL, withStoreNamed(url, "gw-pg"))
 	key := paidAccount(t, g.admin, 1_000_000)
-	waitStatus(t, g.public, key, 200, 3*time.Second)
+	for t1 := time.Now(); callWhole(g.public, key, []byte(streamBody())) != 200; time.Sleep(20 * time.Millisecond) {
+		if time.Since(t1) > 3*time.Second {
+			t.Fatal("key never worked")
+		}
+	}
 	stop := make(chan struct{})
 	counts, wait := load(g.public, key, 4, stop)
 	time.Sleep(2 * time.Second)
@@ -155,14 +159,21 @@ func TestRedisStoppedUnderLoadWithTheDatabase(t *testing.T) {
 	if fallbacks == 0 {
 		t.Error("no fallback counted")
 	}
+	// BUG-66: wait past SharedDown (1 s) so the next request must ask Redis, then confirm fallbacks do not rise.
+	time.Sleep(1500 * time.Millisecond)
+	fbBefore, _ := strconv.Atoi(metric(t, g.ops, "tracer_budget_shared_fallback_total"))
 	var after atomic.Int64
 	for range 20 {
-		if call(g.public, key, []byte(streamBody())) == 200 {
+		if callWhole(g.public, key, []byte(streamBody())) == 200 {
 			after.Add(1)
 		}
 	}
 	if after.Load() != 20 {
 		t.Errorf("after the restart %d of 20 answered", after.Load())
+	}
+	fbAfter, _ := strconv.Atoi(metric(t, g.ops, "tracer_budget_shared_fallback_total"))
+	if fbAfter != fbBefore {
+		t.Errorf("fallbacks rose after Redis restarted (%d -> %d): Redis is not being used again", fbBefore, fbAfter)
 	}
 }
 

@@ -89,11 +89,12 @@ FROM accounts a WHERE a.id = 1`).Scan(&balance, &held, &entries, &leases)
 }
 
 // paid sends one request, retrying while the answer is "retry" (503: money held by the other gateway, given
-// back within a second), and returns the final status.
+// back within a second), and returns the final status. Reads the whole answer so the gateway sees the
+// upstream's exact usage instead of settling early on client disconnect (D-43).
 func paid(addr, key string) int {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		code := call(addr, key, []byte(streamBody()))
+		code := callWhole(addr, key, []byte(streamBody()))
 		// 0: the test machine ran out of local sockets for a moment (earlier tests open thousands)
 		if (code != http.StatusServiceUnavailable && code != 0) || time.Now().After(deadline) {
 			return code
@@ -303,7 +304,7 @@ func TestBUG63ARequestCutByTheDrainIsChargedWithTheDatabase(t *testing.T) {
 	adm("POST", "/admin/prices", `{"model":"qwen3.6","input":1000000,"cached":0,"output":1000000,"max_output":10}`)
 	_, v := adm("POST", "/admin/keys", `{"account_id":1}`)
 	key := v["key"].(string)
-	for t1 := time.Now(); paid(g.public, key) != 200; time.Sleep(100 * time.Millisecond) { // the gate holds: 200 + headers
+	for t1 := time.Now(); call(g.public, key, []byte(streamBody())) != 200; time.Sleep(100 * time.Millisecond) { // the gate holds: 200 + headers; do not read body
 		if time.Since(t1) > 7*time.Second {
 			t.Fatal("key never worked")
 		}
