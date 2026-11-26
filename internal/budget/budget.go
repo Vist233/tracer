@@ -384,7 +384,7 @@ func (t *Ticket) Settle(u protocol.Usage, source string, attempts []reqctx.Attem
 }
 
 // maxTokens bounds every token count from outside, so prices × tokens cannot overflow (prices are at most
-// 1e10 micro-dollars per million, checked by the store).
+// 1e10 micro-dollars per million, checked by store.AddPrice, BUG-84).
 const maxTokens = 10_000_000
 
 func clampTokens(n int64) int64 { return min(max(n, 0), maxTokens) }

@@ -269,3 +269,20 @@ func TestStoreDownAnswers500(t *testing.T) {
 		}
 	}
 }
+
+// BUG-84: budget.cost assumes a price of at most 1e10 micro-dollars per million tokens ("checked by the store")
+// so that price × 10 million tokens cannot overflow; nothing checked it. A larger price is refused.
+func TestBUG84APriceAboveTheBoundIsRefused(t *testing.T) {
+	srv, _, _ := setup(t)
+	for _, f := range []string{"input", "cached", "output"} {
+		p := map[string]any{"model": "m-" + f, "input": 1, "cached": 0, "output": 1, "max_output": 10}
+		p[f] = int64(10_000_000_001)
+		b, _ := json.Marshal(p)
+		if code, body := do(t, srv, "POST", "/admin/prices", token, string(b)); code != 400 {
+			t.Errorf("%s above 1e10: %d %s", f, code, body)
+		}
+	}
+	if code, body := do(t, srv, "POST", "/admin/prices", token, `{"model":"m","input":10000000000,"cached":10000000000,"output":10000000000,"max_output":10}`); code != 201 {
+		t.Errorf("the bound itself: %d %s", code, body)
+	}
+}

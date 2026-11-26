@@ -83,3 +83,15 @@ func TestBUG83AHugeMaxTokensDoesNotOverflowTheNeed(t *testing.T) {
 		}
 	}
 }
+
+// BUG-84: the price bound the store enforces (1e10 per million) keeps the worst cost positive and exact.
+func TestBUG84TheWorstCostAtThePriceBoundDoesNotOverflow(t *testing.T) {
+	const bound = 10_000_000_000
+	got := cost(Price{Input: bound, Cached: bound, Output: bound}, math.MaxInt64, math.MaxInt64, math.MaxInt64)
+	if want := int64(maxTokens) * bound / 1_000_000; got != want { // all input cached, at the same price
+		t.Fatalf("cost %d, want %d", got, want)
+	}
+	if got := cost(Price{Input: bound, Output: bound}, maxTokens, 0, maxTokens); got != 2*int64(maxTokens)*bound/1_000_000 {
+		t.Fatalf("cost %d", got)
+	}
+}
