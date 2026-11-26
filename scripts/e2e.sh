@@ -8,6 +8,8 @@ mkdir -p "$work/logs"
 go build -o "$work/gateway" ./cmd/tracer
 (cd tools/mockllm && go build -o "../../$work/mockllm" ./cmd/mockllm)
 
+# The queue is off here: these tests check the rest rules themselves (503 and Retry-After while a place rests,
+# nothing reaches it); the queue has its own end-to-end test (cmd/tracer/queue_test.go).
 cat > "$work/gateway.json" <<JSON
 {
   "listen": {"public": "127.0.0.1:18180", "admin": "127.0.0.1:18181", "ops": "127.0.0.1:18190"},
@@ -15,6 +17,7 @@ cat > "$work/gateway.json" <<JSON
   "channels": [{"id": "mock", "base_url": "http://127.0.0.1:18101", "profile": "openai", "models": {"qwen3.6": "qwen3.6"}}],
   "routing": {"qwen3.6": ["mock"]},
   "limits": {"max_context_tokens": 200000},
+  "queue": {"max_wait": "0s"},
   "request_log": {"dir": "$work/logs"}
 }
 JSON
