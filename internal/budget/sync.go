@@ -141,14 +141,13 @@ func (b *Budget) ok() {
 func (b *Budget) grants(ctx context.Context, topUp bool) {
 	for _, w := range b.list() {
 		w.mu.Lock()
-		need, low := w.need, topUp && w.lowLocked()
+		need, needMax, low := w.need, w.needMax, topUp && w.lowLocked()
 		w.mu.Unlock()
 		if need == 0 && !low {
 			continue
 		}
-		min := max(need, 1)
 		sctx, cancel := context.WithTimeout(ctx, stmtLimit)
-		g, err := b.o.Bank.Grant(sctx, w.account, max(min, b.o.Block), min)
+		g, err := b.o.Bank.Grant(sctx, w.account, max(need, b.o.Block), max(needMax, 1))
 		cancel()
 		if err != nil {
 			b.m.grantFail.Inc()
@@ -170,7 +169,7 @@ func (b *Budget) grants(ctx context.Context, topUp bool) {
 			w.lease, w.elsewhere, w.granted = g.Lease, g.Elsewhere, g.Got // a refused top-up is not retried until a grant succeeds
 		}
 		if need > 0 { // wake the requests waiting for this grant, answered or not
-			w.need = 0
+			w.need, w.needMax = 0, 0
 			close(w.asked)
 			w.asked = make(chan struct{})
 		}

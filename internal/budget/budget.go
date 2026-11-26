@@ -254,7 +254,12 @@ func (t *Ticket) money(ctx context.Context) *protocol.Error {
 		b.m.stale.Inc() // R-b, R-d: PostgreSQL unreachable, the leases may already be somebody else's
 		return &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "billing is unavailable right now", RetryAfter: 5}
 	}
-	for range 2 {
+	// Wait for the loop until Options.Wait is over. Requests waiting together add their needs, so one grant
+	// serves them all; while grants still bring money, a request that lost the race waits for the next one.
+	// "No money" (402) is said only when a grant found too little free money.
+	timer := b.o.Clock.NewTimer(b.o.Wait)
+	defer timer.Stop()
+	for {
 		w := b.wallet(t.req.Who.AccountID)
 		w.mu.Lock()
 		if w.gone {
@@ -270,38 +275,41 @@ func (t *Ticket) money(ctx context.Context) *protocol.Error {
 			t.wallet, t.worst = w, worst
 			return nil
 		}
-		w.need = max(w.need, worst)
+		w.need += worst
+		w.needMax = max(w.needMax, worst)
 		asked := w.asked
 		w.mu.Unlock()
 		b.wake()
-		timer := b.o.Clock.NewTimer(b.o.Wait)
+		expired := false
 		select {
 		case <-asked:
 		case <-timer.C():
+			expired = true
 		case <-ctx.Done():
+			expired = true
 		}
-		timer.Stop()
 		w.mu.Lock()
 		if !w.gone && w.tryLocked(worst, b.o.Clock.Now()) {
 			w.mu.Unlock()
 			t.wallet, t.worst = w, worst
 			return nil
 		}
-		elsewhere, failed := w.elsewhere, w.failed
+		elsewhere, failed, more := w.elsewhere, w.failed, w.granted > 0
 		w.mu.Unlock()
-		if failed {
+		switch {
+		case failed:
 			b.m.stale.Inc()
 			return &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "billing is unavailable right now", RetryAfter: 5}
-		}
-		if elsewhere > 0 || ctx.Err() != nil {
+		case !expired && more:
+			continue // the last grant brought money, just not enough for everybody: wait for the next one
+		case elsewhere > 0 || expired:
 			b.m.waitMoney.Inc()
-			return &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "the account's money is in use by another gateway; retry", RetryAfter: 1}
+			return &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "the account's money is in use; retry", RetryAfter: 1}
 		}
 		b.m.refusedMoney.Inc()
 		return &protocol.Error{Status: http.StatusPaymentRequired, Code: protocol.CodeInsufficientBalance, Param: "max_tokens",
 			Message: fmt.Sprintf("the balance does not cover this request's worst case (%d micro-dollars); add money or lower max_tokens", worst)}
 	}
-	return &protocol.Error{Status: http.StatusServiceUnavailable, Code: protocol.CodeOverloaded, Message: "billing is busy; retry", RetryAfter: 1}
 }
 
 // undo gives back everything a refused Take had already taken.

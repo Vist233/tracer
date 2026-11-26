@@ -52,7 +52,8 @@ type limiter struct {
 	limit int64
 	mu    sync.Mutex
 	local *bucket
-	have  int64 // tokens taken from the shared bucket and not used yet; below zero: a debt
+	have  int64     // tokens taken from the shared bucket and not used yet; below zero: a debt
+	until time.Time // the shared bucket said it is empty until then: refuse here without asking again
 	used  time.Time
 	gone  bool // pruned: look it up again
 }
@@ -74,6 +75,9 @@ func (l *limiter) take(ctx context.Context, n int64, now time.Time, shared Share
 		ok, wait = l.local.take(n, now)
 		return ok, false, wait, nil
 	}
+	if l.have < n && now.Before(l.until) {
+		return false, true, l.until.Sub(now), nil // a flood of refused requests does not reach Redis
+	}
 	if l.have < n {
 		// Under the lock: concurrent requests of one key wait for one top-up instead of each taking a block.
 		cctx, cancel := context.WithTimeout(ctx, sharedTimeout)
@@ -85,6 +89,7 @@ func (l *limiter) take(ctx context.Context, n int64, now time.Time, shared Share
 		}
 		l.have += got
 		if l.have < n {
+			l.until = now.Add(w)
 			return false, true, w, nil
 		}
 	}
