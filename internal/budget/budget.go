@@ -356,8 +356,8 @@ func (t *Ticket) Settle(u protocol.Usage, source string, attempts []reqctx.Attem
 		in, cached, out = 0, 0, 0
 	}
 	for _, k := range t.taken {
-		if k.tpm {
-			k.l.give(k.n-(in+out), k.fromShared, now) // a negative give is a debt
+		if k.tpm { // looked up again: a long request may outlive its limiter's prune (BUG-82)
+			b.limiter(k.l.name, k.l.limit).give(k.n-(in+out), k.fromShared, now) // a negative give is a debt
 		}
 	}
 	b.releaseAll(t.slots)
