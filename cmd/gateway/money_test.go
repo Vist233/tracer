@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -284,5 +287,67 @@ func TestBudgetLatencyWithTheDatabase(t *testing.T) {
 		q(dOff, .5), q(dOff, .9), q(dOn, .5), q(dOn, .9), q(dOn, .5)-q(dOff, .5))
 	if diff := q(dOn, .5) - q(dOff, .5); diff > 200*time.Microsecond {
 		t.Errorf("the budget adds %v at the median (target 0.05 ms, alarm at 0.2 ms)", diff)
+	}
+}
+
+// BUG-63: a request still open when the drain deadline passes settles after the budget's last flush, so its
+// charge was never written. The budget now stops only after every request has ended (bounded wait).
+func TestBUG63ARequestCutByTheDrainIsChargedWithTheDatabase(t *testing.T) {
+	url, db := pgSchema(t)
+	gate := make(chan struct{}) // never opened: the stream stays open past the drain deadline
+	up := gatedUpstream(t, 0, 2, gate)
+	g := start(t, up.URL, withStore(url))
+	adm := adminAPI(t, g.admin)
+	adm("POST", "/admin/accounts", `{"name":"slow"}`)
+	adm("POST", "/admin/accounts/1/credit", `{"amount_micro_usd":1000000}`)
+	adm("POST", "/admin/prices", `{"model":"qwen3.6","input":1000000,"cached":0,"output":1000000,"max_output":10}`)
+	_, v := adm("POST", "/admin/keys", `{"account_id":1}`)
+	key := v["key"].(string)
+	for t1 := time.Now(); paid(g.public, key) != 200; time.Sleep(100 * time.Millisecond) { // the gate holds: 200 + headers
+		if time.Since(t1) > 7*time.Second {
+			t.Fatal("key never worked")
+		}
+	}
+	db.Exec(context.Background(), `DELETE FROM entries WHERE kind = 'charge'`) // only the cut request counts below
+	db.Exec(context.Background(), `UPDATE accounts SET balance = 1000000`)
+	go func() {
+		req, _ := http.NewRequest("POST", "http://"+g.public+"/v1/chat/completions", strings.NewReader(streamBody()))
+		req.Header.Set("Authorization", "Bearer "+key)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	g.stop() // drain 2 s, then the open stream is cancelled
+	var n int
+	db.QueryRow(context.Background(), `SELECT count(*) FROM entries WHERE kind = 'charge'`).Scan(&n)
+	if n == 0 {
+		t.Fatal("the request cut by the drain was never charged")
+	}
+}
+
+// BUG-67: when start-up failed after the budget's loop began, the loop was never stopped.
+func TestBUG67AFailedStartStopsTheBudgetWithTheDatabase(t *testing.T) {
+	url, _ := pgSchema(t)
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	cfg := config.Default()
+	cfg.Listen = config.Listen{Public: busy.Addr().String(), Admin: "127.0.0.1:0", Ops: "127.0.0.1:0"}
+	cfg.Channels = []config.Channel{{ID: "fake", BaseURL: "http://127.0.0.1:1", Profile: json.RawMessage(`"openai"`), Models: map[string]string{"qwen3.6": "qwen3.6"}}}
+	cfg.Routing = map[string][]string{"qwen3.6": {"fake"}}
+	cfg.RequestLog.Dir = t.TempDir()
+	withStore(url)(&cfg)
+	cfg.Derive()
+	if err := run(context.Background(), cfg, slog.New(slog.DiscardHandler), nil, nil); err == nil {
+		t.Fatal("started on a busy port")
+	}
+	time.Sleep(100 * time.Millisecond)
+	buf := make([]byte, 1<<20)
+	if s := string(buf[:runtime.Stack(buf, true)]); strings.Contains(s, "budget.(*Budget).Run") {
+		t.Fatal("the budget's loop still runs after a failed start")
 	}
 }

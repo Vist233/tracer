@@ -214,10 +214,19 @@ func (b *Budget) beat(ctx context.Context) {
 		return
 	}
 	b.ok()
+	known := map[int64]bool{}
 	for _, w := range b.list() {
+		known[w.account] = true
 		w.mu.Lock()
 		w.lease = leases[w.account] // absent: nothing held (or declared dead: R1)
 		w.mu.Unlock()
+	}
+	for account, lease := range leases { // a lease no wallet knows: an idle give-back that failed (BUG-64)
+		if !known[account] && lease > 0 {
+			sctx, cancel := context.WithTimeout(ctx, stmtLimit)
+			_ = b.o.Bank.GiveBack(sctx, account)
+			cancel()
+		}
 	}
 }
 

@@ -161,3 +161,46 @@ func TestTheBudgetsCapReachesTheUpstream(t *testing.T) {
 		}
 	}
 }
+
+// BUG-57: the budget's cap and a profile rule on the same member edited the same bytes twice (a panic, 500), and
+// rules never saw an added max_tokens (a default added a second one). The cap now goes through the member's
+// rules: a clamp or set bounds it further, a rename renames it, a drop drops it (failed first).
+func TestBUG57TheCapGoesThroughTheRules(t *testing.T) {
+	for _, c := range []struct{ rules, extra, want, not string }{
+		{`[{"member":"max_tokens","clamp":[1,4096]}]`, `,"max_tokens":100000`, `"max_tokens":4096`, ``},
+		{`[{"member":"max_tokens","clamp":[1,99999]}]`, `,"max_tokens":100000`, `"max_tokens":8192`, ``},
+		{`[{"member":"max_tokens","default":1000}]`, ``, `"max_tokens":8192`, `"max_tokens":1000`},
+		{`[{"member":"max_tokens","rename":"max_completion_tokens"}]`, ``, `"max_completion_tokens":8192`, `"max_tokens"`},
+		{`[{"member":"max_tokens","rename":"max_completion_tokens"}]`, `,"max_tokens":100000`, `"max_completion_tokens":8192`, `"max_tokens"`},
+		{`[{"member":"max_tokens","set":2000}]`, `,"max_tokens":100000`, `"max_tokens":2000`, ``},
+	} {
+		p, err := Parse([]byte(`{"id":"x","request":` + c.rules + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := chat(t, c.extra)
+		ch.CapTokens = 8192
+		b, perr := p.Translate(ch, "up/model")
+		if perr != nil {
+			t.Fatalf("%s %s: %v", c.rules, c.extra, perr)
+		}
+		got := string(b.Bytes())
+		if !strings.Contains(got, c.want) || (c.not != "" && strings.Contains(got, c.not)) || !json.Valid(b.Bytes()) || strings.Count(got, "max_") != 1 {
+			t.Errorf("%s %s: %s", c.rules, c.extra, got)
+		}
+	}
+}
+
+// BUG-58: a client that sent max_tokens and max_completion_tokens (equal, allowed) had only one capped.
+func TestBUG58BothTokenFieldsAreCapped(t *testing.T) {
+	ch := chat(t, `,"max_tokens":50000,"max_completion_tokens":50000`)
+	ch.CapTokens = 100
+	b, perr := builtin(t, "openai").Translate(ch, "up/model")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	got := string(b.Bytes())
+	if !strings.Contains(got, `"max_tokens":100`) || !strings.Contains(got, `"max_completion_tokens":100`) {
+		t.Errorf("%s", got)
+	}
+}

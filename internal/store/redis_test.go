@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"math"
 	mrand "math/rand/v2"
+	"net"
 	"os"
 	"strconv"
 	"testing"
@@ -143,7 +145,47 @@ func TestOpenFailures(t *testing.T) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if _, _, err := OpenRedis(cctx, "redis://127.0.0.1:1/0"); err == nil {
-		t.Error("an unreachable Redis was accepted")
+	if _, warning, err := OpenRedis(cctx, "redis://127.0.0.1:1/0"); err != nil || warning == "" {
+		t.Errorf("an unreachable Redis at start is a warning (BUG-62): %v %q", err, warning)
+	}
+}
+
+// BUG-59: a stalled Redis (accepts, never answers) held a request up to go-redis's 3 s read timeout instead of
+// the 50 ms after which limits count here; BUG-62: Redis unreachable at start stopped the gateway from starting,
+// although Redis is optional and is handled like an outage later (failed first).
+func TestBUG59And62ARedisThatDoesNotAnswer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go io.Copy(io.Discard, c) // reads, never writes
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	l, warning, err := OpenRedis(ctx, "redis://"+ln.Addr().String()+"/0")
+	if err != nil || l == nil || warning == "" {
+		t.Fatalf("an unreachable Redis at start must be a warning, not a failure: %v %q", err, warning)
+	}
+	defer l.Close()
+	if d := time.Since(t0); d > time.Second {
+		t.Fatalf("opening took %v", d)
+	}
+	tctx, tcancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer tcancel()
+	t0 = time.Now()
+	if _, _, err := l.Take(tctx, "x", 10, time.Minute, 1, 1); err == nil {
+		t.Fatal("no error from a Redis that never answers")
+	}
+	if d := time.Since(t0); d > 500*time.Millisecond {
+		t.Fatalf("a take waited %v, its deadline was 50 ms", d)
 	}
 }

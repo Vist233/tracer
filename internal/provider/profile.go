@@ -206,20 +206,98 @@ func (r *ErrorRule) matches(status int, e apiError, body []byte) bool {
 func (p *Profile) Translate(c *protocol.Chat, model string) (protocol.Pieces, *protocol.Error) {
 	e := c.Edit()
 	e.Rewrite(protocol.Rewrite{Model: model, IncludeUsage: true})
-	if c.CapTokens > 0 && (c.MaxTokens == 0 || c.MaxTokens > c.CapTokens) { // the budget's worst case holds (BUG-54)
-		v := strconv.AppendInt(nil, c.CapTokens, 10)
-		if i, n := c.Find(c.MaxTokensKey); c.MaxTokens > 0 && n == 1 {
-			e.Set(i, v)
-		} else {
-			e.Add("max_tokens", v)
-		}
-	}
+	caps := tokenCaps(c)
 	for i := range p.Request {
-		if perr := p.Request[i].apply(c, e); perr != nil {
+		r := &p.Request[i]
+		if k := capOf(caps, r.Member); k != nil { // the cap passes through the member's rules (BUG-57)
+			if perr := r.applyToCap(c, k); perr != nil {
+				return protocol.Pieces{}, perr
+			}
+			continue
+		}
+		if perr := r.apply(c, e); perr != nil {
 			return protocol.Pieces{}, perr
 		}
 	}
+	for _, k := range caps {
+		v := strconv.AppendInt(nil, k.value, 10)
+		switch {
+		case k.drop && k.index >= 0:
+			e.Drop(k.index)
+		case k.drop:
+		case k.index >= 0:
+			e.Set(k.index, v)
+			if k.name != k.key {
+				e.Rename(k.index, k.name)
+			}
+		default:
+			e.Add(k.name, v)
+		}
+	}
 	return e.Build(), nil
+}
+
+// tokenCap is the budget's output cap on one member: the bound its worst case assumed (BUG-54). Every token
+// field the client sent gets it (BUG-58); with none, max_tokens is added.
+type tokenCap struct {
+	key, name string // the member, and its name after a rename rule
+	index     int    // -1: added
+	value     int64
+	drop      bool
+}
+
+func tokenCaps(c *protocol.Chat) []*tokenCap {
+	if c.CapTokens <= 0 || (c.MaxTokens > 0 && c.MaxTokens <= c.CapTokens) {
+		return nil
+	}
+	var caps []*tokenCap
+	for _, key := range []string{"max_tokens", "max_completion_tokens"} {
+		if i, n := c.Find(key); n == 1 {
+			caps = append(caps, &tokenCap{key: key, name: key, index: i, value: c.CapTokens})
+		}
+	}
+	if len(caps) == 0 {
+		caps = append(caps, &tokenCap{key: "max_tokens", name: "max_tokens", index: -1, value: c.CapTokens})
+	}
+	return caps
+}
+
+func capOf(caps []*tokenCap, member string) *tokenCap {
+	for _, k := range caps {
+		if k.key == member {
+			return k
+		}
+	}
+	return nil
+}
+
+// applyToCap applies a rule to a capped member: a clamp or a numeric set can only lower it further, a rename
+// renames it, a drop drops it (the provider does not take the field), a default changes nothing (it is set), a
+// refusal refuses what the client sent.
+func (r *Rule) applyToCap(c *protocol.Chat, k *tokenCap) *protocol.Error {
+	if r.When != nil && (k.index < 0 || !sameValue(c.Value(k.index), r.When)) {
+		return nil
+	}
+	switch {
+	case r.Refuse != "":
+		if k.index >= 0 {
+			return protocol.InvalidRequest(r.Member+" is not supported: "+r.Refuse, r.Member)
+		}
+	case r.Set != nil:
+		if x, err := strconv.ParseInt(string(r.Set), 10, 64); err == nil {
+			k.value = min(k.value, x)
+		}
+	case r.Rename != "":
+		if _, dup := c.Find(r.Rename); dup > 0 {
+			return protocol.InvalidRequest(r.Member+" and "+r.Rename+" mean the same; send one", r.Member)
+		}
+		k.name = r.Rename
+	case r.Clamp != nil:
+		k.value = min(max(k.value, r.Clamp[0]), r.Clamp[1])
+	case r.Drop:
+		k.drop = true
+	}
+	return nil
 }
 
 func (r *Rule) apply(c *protocol.Chat, e *protocol.Editor) *protocol.Error {

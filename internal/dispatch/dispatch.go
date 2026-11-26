@@ -4,7 +4,7 @@
 // order) and the sender (the wire); none of those know each other.
 //
 // Invariants:
-//   - at most maxAttempts sends per request, and none after the client received anything;
+//   - at most MaxAttempts sends per request, and none after the client received anything;
 //   - every lease is given back exactly once, also on panic, cancel and reload;
 //   - a request uses one table from start to end; a reload affects later requests only;
 //   - the received body is never copied (pieces), however many attempts there are.
@@ -33,7 +33,8 @@ import (
 	"llmgateway/internal/telemetry"
 )
 
-const maxAttempts = 3
+// MaxAttempts is the most sends of one request; budget sizes a concurrency slot by it.
+const MaxAttempts = 3
 
 // Overload failures and broken answers with no time named rest a place after overloadStrikes in a row over at
 // least overloadOver without a sign of life: one can be a dead pooled connection (BUG-22), many can be one
@@ -223,7 +224,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 	var last error // why the last place that was tried did not answer
 	sends := 0
 	for _, i := range order {
-		if sends == maxAttempts {
+		if sends == MaxAttempts {
 			break
 		}
 		ch := places[i]

@@ -26,18 +26,20 @@ var takeLua string
 //go:embed lua/acquire.lua
 var acquireLua string
 
-// OpenRedis connects to the Redis named by url (redis://host:port/db). warning is not empty when Redis may lose
-// the limits under memory pressure (an eviction policy other than noeviction): limits would silently reset.
+// OpenRedis connects to the Redis named by url (redis://host:port/db). Only a bad URL is an error. warning is not
+// empty when Redis is unreachable now (limits count per gateway until it answers) or may lose the limits under
+// memory pressure (an eviction policy other than noeviction: limits would silently reset).
 func OpenRedis(ctx context.Context, url string) (l *Limits, warning string, err error) {
 	opt, err := redis.ParseURL(url)
 	if err != nil {
 		return nil, "", fmt.Errorf("store: redis: %w", err)
 	}
-	opt.MaxRetries = -1 // one try: a failure means "count here" (R-d), never a hidden retry on the request path
+	opt.MaxRetries = -1              // one try: a failure means "count here" (R-d), never a hidden retry on the request path
+	opt.ContextTimeoutEnabled = true // a call's deadline bounds socket reads and writes too (BUG-59; the default read timeout is 3 s)
 	c := redis.NewClient(opt)
-	if err := c.Ping(ctx).Err(); err != nil {
-		c.Close()
-		return nil, "", fmt.Errorf("store: redis: %w", err)
+	if err := c.Ping(ctx).Err(); err != nil { // Redis is optional: unreachable at start is an outage like any other (BUG-62)
+		return &Limits{c: c, take: redis.NewScript(takeLua), acquire: redis.NewScript(acquireLua)},
+			"redis is not reachable at start (" + err.Error() + "): limits count per gateway until it is", nil
 	}
 	if v, err := c.ConfigGet(ctx, "maxmemory-policy").Result(); err == nil && v["maxmemory-policy"] != "noeviction" {
 		warning = "redis maxmemory-policy is " + v["maxmemory-policy"] + ", not noeviction: limits may be evicted and reset"

@@ -77,6 +77,9 @@ func (l *limiter) take(ctx context.Context, n int64, now time.Time, shared Share
 	if l.have < n && now.Before(l.until) {
 		return false, true, l.until.Sub(now), nil // a flood of refused requests does not reach Redis
 	}
+	if l.have < n-l.limit {
+		l.have = n - l.limit // a debt beyond one window is forgiven: the shared bucket never holds more (BUG-60)
+	}
 	if l.have < n {
 		// Under the lock: concurrent requests of one key wait for one top-up instead of each taking a block.
 		cctx, cancel := context.WithTimeout(ctx, sharedTimeout)

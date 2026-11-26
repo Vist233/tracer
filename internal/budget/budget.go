@@ -39,8 +39,10 @@ type Options struct {
 	Wait       time.Duration // how long a request waits for money the loop is asking for; default 2 s
 	StaleAfter time.Duration // no money is spent when the last successful beat is older; default 30 s
 	SharedDown time.Duration // after a failed shared call, count here for this long; default 1 s
-	// The deadlines the gateway enforces; a concurrency slot ends at its request's (R-b).
+	// The deadlines the gateway enforces per attempt, and the attempts per request; a concurrency slot ends when
+	// its request must have ended (R-b, BUG-61).
 	StreamTotal, NonStreamTotal time.Duration
+	Attempts                    int
 }
 
 // Budget is safe for concurrent use.
@@ -89,6 +91,9 @@ func New(o Options) *Budget {
 	}
 	if o.NonStreamTotal <= 0 {
 		o.NonStreamTotal = 10 * time.Minute
+	}
+	if o.Attempts <= 0 {
+		o.Attempts = 3
 	}
 	if o.Clock == nil {
 		o.Clock = clock.Real{}
@@ -244,10 +249,11 @@ func rateLimited(kind string, wait time.Duration) *protocol.Error {
 }
 
 func (t *Ticket) deadline() time.Duration {
+	d := t.b.o.NonStreamTotal
 	if t.req.Stream {
-		return t.b.o.StreamTotal
+		d = t.b.o.StreamTotal
 	}
-	return t.b.o.NonStreamTotal
+	return d*time.Duration(t.b.o.Attempts) + time.Minute // every attempt, and the settle after it
 }
 
 // money reserves the worst case from the account's wallet, asking the loop for a block if needed and waiting

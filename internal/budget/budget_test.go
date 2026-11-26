@@ -665,8 +665,8 @@ func TestSharedSlots(t *testing.T) {
 	if e != nil {
 		t.Fatalf("after the retried release: %v", e)
 	}
-	_ = t2 // never settled: a crashed gateway
-	clk.Advance(10*time.Minute + time.Second)
+	_ = t2                                                    // never settled: a crashed gateway
+	clk.Advance(3*10*time.Minute + time.Minute + time.Second) // three attempts and the settle (BUG-61)
 	if t3, e := b.Take(ctx, Request{ID: "e", Who: p, Model: "free"}); e != nil {
 		t.Fatalf("a slot nobody released did not end at its deadline: %v", e)
 	} else {

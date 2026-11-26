@@ -95,7 +95,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	var adminAPI http.Handler
 	stopBudget := func() {}
 	if cfg.Store.PostgresURL != "" {
-		bud := budget.New(budget.Options{Clock: clk, Reg: reg, StreamTotal: t.StreamTotal.Std(), NonStreamTotal: t.NonStreamTotal.Std()})
+		bud := budget.New(budget.Options{Clock: clk, Reg: reg, StreamTotal: t.StreamTotal.Std(), NonStreamTotal: t.NonStreamTotal.Std(), Attempts: dispatch.MaxAttempts})
 		st, keys, closeStore, err := openKeys(ctx, cfg, logger, reg, bud.SetPrices)
 		if err != nil {
 			return err
@@ -120,7 +120,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		done := make(chan struct{})
 		go func() { defer close(done); bud.Run(bctx) }() // stopped by stopBudget, after the server drained
 		reg.GaugeFunc("llmgw_budget_pending_charges", "Charges waiting for the flush.", func() float64 { return float64(bud.Pending()) })
-		stopBudget = func() { cancel(); <-done }
+		stopBudget = func() { cancel(); <-done } // twice is harmless: done stays closed
+		defer stopBudget()                       // every way out, a failed start too (BUG-67)
 	}
 	stages = append(stages, d)
 	pl, err := pipeline.New(clk, stages...)
@@ -156,7 +157,11 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		select {
 		case <-ctx.Done():
 			err := srv.Shutdown()
-			stopBudget() // after the drain: every request has settled; flush once more and give the leases back
+			// Every request must have settled before the last flush; a handler that ignores cancellation is
+			// waited for at most a little longer (BUG-63).
+			for t0 := time.Now(); srv.OpenRequests() > 0 && time.Since(t0) < 10*time.Second; time.Sleep(10 * time.Millisecond) {
+			}
+			stopBudget() // flush once more and give the leases back
 			return err
 		case err := <-srv.Err():
 			_ = srv.Shutdown()

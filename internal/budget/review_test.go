@@ -244,3 +244,58 @@ func TestAFreshGrantDropsOtherBlocksWithoutABeat(t *testing.T) {
 		t.Fatal("spent money that was given back")
 	}
 }
+
+// BUG-60: a debt larger than the limit asked the shared bucket for more than it can ever hold, so the key was
+// refused forever on the Redis path (the local bucket recovers). A debt is forgiven beyond one window (failed first).
+func TestBUG60ADebtBeyondTheLimitIsForgiven(t *testing.T) {
+	clk := clock.NewFake(t0)
+	sh := newShared(clk)
+	l := &limiter{name: "k1/tpm/10000", limit: 10000, local: newBucket(10000, limitPer, t0)}
+	l.have = -12000
+	clk.Advance(2 * time.Minute)
+	if ok, _, _, err := l.take(context.Background(), 100, clk.Now(), sh); !ok || err != nil {
+		t.Fatalf("still refused after two windows: ok=%v err=%v have=%d", ok, err, l.have)
+	}
+}
+
+// BUG-61: a slot lived one request deadline, but a request may make up to three attempts of that length.
+func TestBUG61ASlotOutlivesEveryAttempt(t *testing.T) {
+	b := New(Options{StreamTotal: 30 * time.Minute, NonStreamTotal: 10 * time.Minute, Attempts: 3})
+	tk := &Ticket{b: b, req: Request{Stream: true}}
+	if d := tk.deadline(); d < 90*time.Minute {
+		t.Fatalf("slot ttl %v for three attempts of 30 min", d)
+	}
+}
+
+// BUG-64: an idle give-back that failed left the lease in PostgreSQL with no wallet to know it; it stayed held
+// until exit, and not even shutdown gave it back. A beat now gives back leases of accounts it has no wallet for.
+func TestBUG64AnOrphanLeaseIsGivenBack(t *testing.T) {
+	clk := clock.NewFake(t0)
+	k := &failingGiveBack{bank: newBank(map[int64]int64{1: 10_000}), fail: 1}
+	b := New(Options{Bank: k, Clock: clk, Block: 1000})
+	b.wallet(1).need = 1
+	b.grants(context.Background(), false)
+	clk.Advance(31 * time.Second)
+	b.beat(context.Background())
+	b.giveBackIdle(context.Background()) // forgets the wallet; the statement fails
+	if k.held[1] == 0 {
+		t.Fatal("setup: the give-back did not fail")
+	}
+	b.beat(context.Background())
+	if k.held[1] != 0 {
+		t.Fatalf("an orphan lease of %d is still held", k.held[1])
+	}
+}
+
+type failingGiveBack struct {
+	*bank
+	fail int
+}
+
+func (f *failingGiveBack) GiveBack(ctx context.Context, account int64) error {
+	if f.fail > 0 {
+		f.fail--
+		return errDown
+	}
+	return f.bank.GiveBack(ctx, account)
+}
