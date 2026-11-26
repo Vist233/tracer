@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -73,19 +74,23 @@ type table struct {
 
 // Metrics are the stage's numbers.
 type Metrics struct {
-	Attempts telemetry.CounterVec
-	Decide   *telemetry.Histogram
-	Fallback *telemetry.Counter
-	Refused  *telemetry.Counter
+	Attempts  telemetry.CounterVec
+	Decide    *telemetry.Histogram
+	Fallback  *telemetry.Counter
+	Refused   *telemetry.Counter
+	Queued    *telemetry.Counter
+	QueueFull *telemetry.Counter
 }
 
 // NewMetrics registers them.
 func NewMetrics(r *telemetry.Registry) *Metrics {
 	return &Metrics{
-		Attempts: r.CounterVec("tracer_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
-		Decide:   r.Histogram("tracer_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
-		Fallback: r.Counter("tracer_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
-		Refused:  r.Counter("tracer_no_place_total", "Requests refused because no place could take them."),
+		Attempts:  r.CounterVec("tracer_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
+		Decide:    r.Histogram("tracer_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
+		Fallback:  r.Counter("tracer_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
+		Refused:   r.Counter("tracer_no_place_total", "Requests refused because no place could take them."),
+		Queued:    r.Counter("tracer_queued_total", "Requests that waited in the queue for a place."),
+		QueueFull: r.Counter("tracer_queue_full_total", "Requests refused because their key or model had as many waiting as allowed."),
 	}
 }
 
@@ -97,6 +102,34 @@ type Stage struct {
 	rnd    func() float64
 	m      *Metrics
 	tab    atomic.Pointer[table]
+
+	queue  queueConfig
+	qmu    sync.Mutex
+	queues map[string]*turns // per public model
+}
+
+type queueConfig struct {
+	maxWait          time.Duration
+	perKey, perModel int
+}
+
+// SetQueue turns the queue on (maxWait > 0) or off; call before serving.
+func (s *Stage) SetQueue(maxWait time.Duration, perKey, perModel int) {
+	s.queue = queueConfig{maxWait, perKey, perModel}
+}
+
+func (s *Stage) queueFor(model string) *turns {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	if s.queues == nil {
+		s.queues = map[string]*turns{}
+	}
+	q := s.queues[model]
+	if q == nil {
+		q = newTurns(s.queue.perKey, s.queue.perModel)
+		s.queues[model] = q
+	}
+	return q
 }
 
 // New returns a stage without channels; call Load.
@@ -222,62 +255,118 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 	if !slices.ContainsFunc(places, granted) {
 		return notFound
 	}
-	rows := make([]route.Row, len(places))
-	rc.Decision.Rows = make([]reqctx.DecisionRow, len(places))
-	for i, ch := range places {
-		ok, until := ch.cap.Ready(ch.Models[model], t0)
-		rows[i] = route.Row{Channel: ch.ID, Feasible: ok, Until: until, Inflight: ch.cap.Inflight()}
-		switch {
-		case !granted(ch):
-			rows[i] = route.Row{Channel: ch.ID, Why: "not granted"}
-		case !ok:
-			rows[i].Why = "resting"
+	// The queue (D-60): while every place rests and the earliest is free again within the queue's wait and the
+	// client's own deadline, the request waits and tries again in its turn, instead of 503.
+	var q *turns
+	var holding, queued bool
+	key := int64(0)
+	if rc.Who != nil {
+		key = rc.Who.KeyID
+	}
+	defer func() {
+		if holding {
+			q.give()
 		}
-		rc.Decision.Rows[i] = reqctx.DecisionRow{Channel: ch.ID, Feasible: rows[i].Feasible, Why: rows[i].Why, Inflight: rows[i].Inflight}
-	}
-	order, sane := route.Apply(s.policy, rows)
-	if !sane {
-		rc.Decision.Fallback = true
-		s.m.Fallback.Inc()
-	}
-	rc.Decision.DecideTime = s.clock.Since(t0)
-	s.m.Decide.Observe(rc.Decision.DecideTime)
-	rc.Marks.Set(reqctx.Routed, s.clock.Now())
-
-	var last error // why the last place that was tried did not answer
+		if queued {
+			q.leave(key)
+		}
+	}()
 	sends := 0
-	for _, i := range order {
-		if sends == MaxAttempts {
-			break
+	for {
+		rows := make([]route.Row, len(places))
+		rc.Decision.Rows = make([]reqctx.DecisionRow, len(places))
+		for i, ch := range places {
+			ok, until := ch.cap.Ready(ch.Models[model], s.clock.Now())
+			rows[i] = route.Row{Channel: ch.ID, Feasible: ok, Until: until, Inflight: ch.cap.Inflight()}
+			switch {
+			case !granted(ch):
+				rows[i] = route.Row{Channel: ch.ID, Why: "not granted"}
+			case !ok:
+				rows[i].Why = "resting"
+			}
+			rc.Decision.Rows[i] = reqctx.DecisionRow{Channel: ch.ID, Feasible: rows[i].Feasible, Why: rows[i].Why, Inflight: rows[i].Inflight}
 		}
-		ch := places[i]
-		lease, until := ch.cap.Reserve(ch.Models[model], s.clock.Now())
-		if lease == nil { // taken by someone else since the table was built
+		order, sane := route.Apply(s.policy, rows)
+		if !sane {
+			rc.Decision.Fallback = true
+			s.m.Fallback.Inc()
+		}
+		rc.Decision.DecideTime = s.clock.Since(t0)
+		s.m.Decide.Observe(rc.Decision.DecideTime)
+		rc.Marks.Set(reqctx.Routed, s.clock.Now())
+
+		var last error // why the last place that was tried did not answer
+		for _, i := range order {
+			if sends == MaxAttempts {
+				break
+			}
+			ch := places[i]
+			lease, until := ch.cap.Reserve(ch.Models[model], s.clock.Now())
+			if lease == nil { // taken by someone else since the table was built
+				rows[i].Until, rows[i].Feasible = until, false
+				continue
+			}
+			rc.OnFinish(func(*reqctx.RequestContext) { lease.Cancel() }) // panic, cancel: give it back
+			if holding {                                                 // this request has a place: the next waiting key may try
+				q.give()
+				holding = false
+			}
+			body, perr := ch.Profile.Translate(rc.Req, ch.Models[model])
+			if perr != nil { // this place cannot take the request as it is; another may
+				lease.Cancel()
+				last, rows[i].Feasible = perr, false
+				continue
+			}
+			sends++
+			// Could another place still take it? Then this one may rest longer. A place that failed in this
+			// request is no longer open (R5): the last place standing is alone.
+			alone := true
+			for j := range rows {
+				alone = alone && (j == i || !rows[j].Feasible)
+			}
+			again, until, err := s.attempt(ctx, w, rc, ch, lease, body, alone)
+			if !again { // answered, or nothing more may be tried
+				return err
+			}
+			last = err // nil when the place only said "later": refuse then answers with the time
 			rows[i].Until, rows[i].Feasible = until, false
-			continue
 		}
-		rc.OnFinish(func(*reqctx.RequestContext) { lease.Cancel() }) // panic, cancel: give it back
-		body, perr := ch.Profile.Translate(rc.Req, ch.Models[model])
-		if perr != nil { // this place cannot take the request as it is; another may
-			lease.Cancel()
-			last, rows[i].Feasible = perr, false
-			continue
+		if last != nil {
+			return last
 		}
-		sends++
-		// Could another place still take it? Then this one may rest longer. A place that failed in this
-		// request is no longer open (R5): the last place standing is alone.
-		alone := true
-		for j := range rows {
-			alone = alone && (j == i || !rows[j].Feasible)
+		until, wait := route.Earliest(rows), s.queue.maxWait
+		limit := t0.Add(wait)
+		if dl, ok := ctx.Deadline(); ok && dl.Before(limit) {
+			limit = dl
 		}
-		again, until, err := s.attempt(ctx, w, rc, ch, lease, body, alone)
-		if !again { // answered, or nothing more may be tried
-			return err
+		if wait <= 0 || sends == MaxAttempts || until.IsZero() || until.After(limit) {
+			return s.refuse(rows, nil)
 		}
-		last = err // nil when the place only said "later": refuse then answers with the time
-		rows[i].Until, rows[i].Feasible = until, false
+		if holding {
+			q.give()
+			holding = false
+		}
+		if !queued {
+			q = s.queueFor(model)
+			if !q.admit(key) {
+				s.m.QueueFull.Inc()
+				return s.refuse(rows, nil)
+			}
+			queued = true
+			s.m.Queued.Inc()
+		}
+		timer := s.clock.NewTimer(until.Sub(s.clock.Now()))
+		select {
+		case <-timer.C():
+		case <-ctx.Done():
+			timer.Stop()
+			return s.refuse(rows, nil)
+		}
+		if !q.take(ctx, key) {
+			return s.refuse(rows, nil)
+		}
+		holding = true
 	}
-	return s.refuse(rows, last)
 }
 
 // attempt sends once and gives the lease back. again reports whether another place may be tried.

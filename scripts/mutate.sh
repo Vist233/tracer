@@ -35,6 +35,12 @@ mut 'broken answers end with a beginning one (BUG-28)' 's/row = &p\.cuts/row = &
 mut 'a whole answer does not end broken ones (BUG-28)' 's/\t\tp\.cuts = streak\{\} \/\/ a whole answer\n//'
 f=internal/dispatch/dispatch.go
 mut 'places named by the public model (BUG-46)' 's/ch\.cap\.(Ready|Reserve)\(ch\.Models\[model\]/ch.cap.$1(model/g'
+f=internal/dispatch/queue.go
+mut 'the queue does not rotate between keys (D-60)' 's/\t\tq\.pos\+\+\n/\t\t_ = 0\n/'
+mut 'a turn handed to a leaving request is lost' 's/\tcase <-ch:\n\t\tq\.passLocked\(\)\n/\tcase <-ch:\n/'
+mut 'two requests hold the turn' 's/\tif !q\.held \&\& len\(q\.ring\) == 0 \{/\tif len(q.ring) == 0 {/'
+mut 'a key leaving moves the turn past the next key' 's/\t\t\tif i < q\.pos \{\n\t\t\t\tq\.pos--\n\t\t\t\}\n//'
+mut 'a key may queue without bound' 's/q\.waiting\[key\] >= q\.perKey \|\| //'
 f=internal/budget/wallet.go
 mut 'available forgets pending (R-c)' 's/return w\.lease - w\.reserved - w\.pending/return w.lease - w.reserved/'
 f=internal/budget/budget.go

@@ -124,6 +124,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		stopBudget = func() { cancel(); <-done } // twice is harmless: done stays closed
 		defer stopBudget()                       // every way out, a failed start too (BUG-67)
 	}
+	d.SetQueue(cfg.Queue.MaxWait.Std(), cfg.Queue.PerKey, cfg.Queue.PerModel)
 	stages = append(stages, d)
 	pl, err := pipeline.New(clk, stages...)
 	if err != nil {
