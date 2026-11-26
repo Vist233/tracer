@@ -54,6 +54,14 @@ type RequestContext struct {
 
 	OnContent func() // set by the stage that chose the upstream; the sender calls it at the first content
 
+	// The journal (nil and 0 when it is off): OnBody receives the body when it is released; the proxy keeps what
+	// it sends in Answer, up to Capture bytes (AnswerCut when more was sent).
+	UserAgent string
+	OnBody    func(rc *RequestContext, body []byte)
+	Capture   int
+	Answer    []byte
+	AnswerCut bool
+
 	finalizers  []func(*RequestContext)
 	finished    bool
 	bodyRelease func()
@@ -68,6 +76,10 @@ func (rc *RequestContext) SetBody(b []byte, release func()) {
 // ReleaseBody drops the body and returns its memory to the budget. Idempotent. The proxy calls it
 // at the upstream's first byte (no retry is possible after that); Finish calls it at the latest.
 func (rc *RequestContext) ReleaseBody() {
+	if f := rc.OnBody; f != nil && rc.Body != nil {
+		rc.OnBody = nil
+		f(rc, rc.Body)
+	}
 	rc.Body = nil
 	if f := rc.bodyRelease; f != nil {
 		rc.bodyRelease = nil
@@ -176,3 +188,14 @@ func WithWho(ctx context.Context, who *Principal) context.Context {
 
 // WhoFrom returns the principal WithWho stored, nil if none.
 func WhoFrom(ctx context.Context) *Principal { w, _ := ctx.Value(whoKey{}).(*Principal); return w }
+
+// Keep records bytes sent to the client for the journal, up to Capture. A no-op when the journal is off.
+func (rc *RequestContext) Keep(b []byte) {
+	if rc.Capture <= 0 {
+		return
+	}
+	if room := rc.Capture - len(rc.Answer); len(b) > room {
+		b, rc.AnswerCut = b[:max(room, 0)], true
+	}
+	rc.Answer = append(rc.Answer, b...)
+}

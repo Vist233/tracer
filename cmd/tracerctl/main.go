@@ -9,11 +9,13 @@
 //	price add MODEL IN CACHED OUT MAX_OUTPUT    key revoke KEY_ID
 //	price list                       usage [-account ID] [-since RFC3339]
 //	channels                         audit [N]
+//	journal read [-key-file F] SEGMENT...   (local files; the key from -key-file or TRACER_JOURNAL_KEY)
 //
 // Prices are micro-dollars per million tokens. The answer is printed as JSON; a new key is printed once.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
@@ -28,9 +30,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Vist233/tracer/internal/journal"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "journal" { // local files, no admin API
+		if err := journalCmd(os.Args[2:], os.Getenv, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "tracerctl:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:], os.Getenv("TRACER_ADMIN_TOKEN"), os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "tracerctl:", err)
 		os.Exit(1)
@@ -242,4 +253,51 @@ func split(s string) []string {
 		return []string{}
 	}
 	return strings.Split(s, ",")
+}
+
+// journalCmd reads journal segments and prints their records as JSON lines, for replay and analysis.
+func journalCmd(args []string, getenv func(string) string, out, errOut io.Writer) error {
+	if len(args) == 0 || args[0] != "read" {
+		return errors.New("journal read [-key-file F] SEGMENT...")
+	}
+	fs := flag.NewFlagSet("journal read", flag.ContinueOnError)
+	keyFile := fs.String("key-file", "", "file with the key (64 hex digits); default: TRACER_JOURNAL_KEY")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	text := getenv("TRACER_JOURNAL_KEY")
+	if *keyFile != "" {
+		b, err := os.ReadFile(*keyFile)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	}
+	key, err := hex.DecodeString(strings.TrimSpace(text))
+	if err != nil || len(key) != 32 {
+		return errors.New("the journal key must be 64 hex digits (-key-file or TRACER_JOURNAL_KEY)")
+	}
+	if fs.NArg() == 0 {
+		return errors.New("no segment named")
+	}
+	w := bufio.NewWriter(out)
+	defer w.Flush()
+	for _, name := range fs.Args() {
+		f, err := os.Open(name)
+		if err != nil {
+			return err
+		}
+		torn, err := journal.Read(f, key, func(rec []byte) error {
+			w.Write(rec)
+			return w.WriteByte('\n')
+		})
+		f.Close()
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if torn {
+			fmt.Fprintf(errOut, "%s: the last frame was torn (a crash while writing); the records before it are printed\n", name)
+		}
+	}
+	return nil
 }

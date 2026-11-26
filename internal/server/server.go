@@ -42,6 +42,7 @@ type Options struct {
 	Admin   http.Handler // admin listener (nil: 404 until phase 6)
 	Metrics http.Handler // ops /metrics (nil: 404 until step 1.4)
 	OnDone  func(*reqctx.RequestContext)
+	OnStart func(*reqctx.RequestContext) // optional: called when a request's record is made (the journal's hooks)
 	Logger  *slog.Logger
 }
 

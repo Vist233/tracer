@@ -23,6 +23,7 @@ import (
 	"github.com/Vist233/tracer/internal/clock"
 	"github.com/Vist233/tracer/internal/config"
 	"github.com/Vist233/tracer/internal/dispatch"
+	"github.com/Vist233/tracer/internal/journal"
 	"github.com/Vist233/tracer/internal/observe"
 	"github.com/Vist233/tracer/internal/parse"
 	"github.com/Vist233/tracer/internal/pipeline"
@@ -129,10 +130,25 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		return err
 	}
 	rec := observe.New(reg, reqlog, clk, pl.Names())
+	var onStart func(*reqctx.RequestContext)
+	switch jc := cfg.Journal; {
+	case jc.Dir != "" && jc.Key == nil:
+		logger.Warn("journal off", "reason", jc.Off)
+	case jc.Dir != "":
+		j, err := journal.New(journal.Options{Dir: jc.Dir, Key: jc.Key, Instance: cfg.Store.Instance, QueueBytes: jc.QueueBytes,
+			SyncEvery: jc.SyncEvery.Std(), KeepDays: jc.KeepDays, Now: time.Now, Reg: reg})
+		if err != nil {
+			return fmt.Errorf("journal: %w", err)
+		}
+		defer j.Close(5 * time.Second) // after the server drained: the last records are written, within 5 s
+		rec.UseJournal(j)
+		capture := int(cfg.Limits.MaxResponseBytes)
+		onStart = func(rc *reqctx.RequestContext) { rc.Capture, rc.OnBody = capture, rec.Body }
+	}
 
 	start := time.Now().Unix()
 	srv, err := server.New(server.Options{
-		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done, Auth: who, Admin: adminAPI,
+		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done, OnStart: onStart, Auth: who, Admin: adminAPI,
 		Models: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(protocol.ModelList(d.ModelsFor(reqctx.WhoFrom(r.Context())), start, "tracer"))

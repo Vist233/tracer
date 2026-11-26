@@ -110,6 +110,7 @@ func (s *call) nonStream(ctx, upCtx context.Context, w http.ResponseWriter, rc *
 		s.fail.Started = true
 		return clientWriteError(err)
 	}
+	rc.Keep(data)
 	now = s.Clock.Now()
 	rc.Marks.Set(reqctx.ClFirst, now)
 	rc.Marks.Set(reqctx.ClContent, now)

@@ -2,10 +2,12 @@ package config
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // Load reads the JSON file at path over the defaults (path "" means defaults only), fills
@@ -35,6 +37,9 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	}
 	if cfg.Store.RedisEnv != "" {
 		cfg.Store.RedisURL = getenv(cfg.Store.RedisEnv)
+	}
+	if err := cfg.Journal.loadKey(getenv); err != nil {
+		return Config{}, err
 	}
 	cfg.Derive()
 	if err := cfg.Validate(); err != nil {
@@ -92,4 +97,34 @@ func overlay(dst *Timeouts, src Timeouts) {
 			*p.d = p.s
 		}
 	}
+}
+
+// loadKey finds the journal's key: the file when one is named (it must then be readable and valid), else the
+// environment variable. No key at all turns the journal off with a reason; a wrong one is an error.
+func (j *Journal) loadKey(getenv func(string) string) error {
+	if j.Dir == "" {
+		return nil
+	}
+	var text, from string
+	switch {
+	case j.KeyFile != "":
+		b, err := os.ReadFile(j.KeyFile)
+		if err != nil {
+			return fmt.Errorf("config: journal.key_file: %w", err)
+		}
+		text, from = string(b), "journal.key_file"
+	case j.KeyEnv != "":
+		text, from = getenv(j.KeyEnv), j.KeyEnv
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		j.Off = "no key (journal.key_file, or the environment variable " + j.KeyEnv + ")"
+		return nil
+	}
+	key, err := hex.DecodeString(text)
+	if err != nil || len(key) != 32 {
+		return fmt.Errorf("config: %s: the journal key must be 64 hex digits", from)
+	}
+	j.Key = key
+	return nil
 }

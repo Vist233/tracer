@@ -190,6 +190,22 @@ func (c *Config) Validate() error {
 			seen[id] = true
 		}
 	}
+	if j := c.Journal; j.Dir != "" {
+		if j.KeepDays < 0 {
+			bad("journal.keep_days", "must be 0 (keep) or positive, got %d", j.KeepDays)
+		}
+		if j.QueueBytes <= 0 {
+			bad("journal.queue_bytes", "must be positive, got %d", j.QueueBytes)
+		}
+		if j.SyncEvery.Std() <= 0 {
+			bad("journal.sync_every", "must be positive")
+		}
+	}
+	if q := c.Queue; q.MaxWait.Std() < 0 || q.MaxWait.Std() > 10*time.Minute {
+		bad("queue.max_wait", "must be between 0 (no queue) and 10m")
+	} else if q.MaxWait.Std() > 0 && (q.PerKey < 1 || q.PerModel < q.PerKey) {
+		bad("queue", "per_key must be at least 1 and per_model at least per_key (got %d, %d)", q.PerKey, q.PerModel)
+	}
 	return errors.Join(errs...)
 }
 

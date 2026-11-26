@@ -23,6 +23,8 @@ type Config struct {
 	Channels       []Channel           `json:"channels"`
 	Routing        map[string][]string `json:"routing"` // public model → channel ids, in order
 	Store          Store               `json:"store"`
+	Journal        Journal             `json:"journal"`
+	Queue          Queue               `json:"queue"`
 
 	// Test changes timing constants, for tests and stress runs. Refused unless the public listener is
 	// on a loopback address, so it cannot reach production by accident.
@@ -79,6 +81,27 @@ type RequestLog struct {
 	Dir       string `json:"dir"` // "" disables the file (tests, local runs)
 	QueueSize int    `json:"-"`   // lines buffered before new ones are dropped (and counted)
 	KeepDays  int    `json:"-"`   // 14
+}
+
+// Journal keeps every request in full, encrypted, on a local disk (internal/journal). It is optional: off when
+// Dir is empty, or when no key is found (the gateway starts with a warning). It never affects requests.
+type Journal struct {
+	Dir        string   `json:"dir"`
+	KeyFile    string   `json:"key_file"`    // a file holding the key: 64 hex digits (32 bytes)
+	KeyEnv     string   `json:"key_env"`     // or an environment variable holding it; default TRACER_JOURNAL_KEY
+	KeepDays   int      `json:"keep_days"`   // segments older than this are deleted; default 30
+	QueueBytes int64    `json:"queue_bytes"` // records waiting in memory, at most; beyond it they are dropped (counted)
+	SyncEvery  Duration `json:"sync_every"`  // a batch is written and synced this often; kill -9 loses at most this much
+	Key        []byte   `json:"-"`
+	Off        string   `json:"-"` // why it is off although Dir is set
+}
+
+// Queue lets a request wait, instead of 503, while every place for its model rests and the earliest is free again
+// within MaxWait (and the client's own deadline); waiting requests are released round robin between keys.
+type Queue struct {
+	MaxWait  Duration `json:"max_wait"`  // 0: no queue
+	PerKey   int      `json:"per_key"`   // waiting requests of one key, at most
+	PerModel int      `json:"per_model"` // waiting requests for one model, at most
 }
 
 // Listen holds the three listener addresses.
@@ -154,6 +177,8 @@ func Default() Config {
 		},
 		Estimate:   Estimate{ReserveBytesPerToken: 3.8, SettleBytesPerToken: 4},
 		RequestLog: RequestLog{QueueSize: 8192, KeepDays: 14},
+		Journal:    Journal{KeyEnv: "TRACER_JOURNAL_KEY", KeepDays: 30, QueueBytes: 64 << 20, SyncEvery: D(200 * time.Millisecond)},
+		Queue:      Queue{MaxWait: D(10 * time.Second), PerKey: 8, PerModel: 1000},
 		// One idle connection per open request at the cap, so a full gateway never redials.
 		Pool: Pool{MaxIdleConns: 10_000, IdleConnTimeout: 90 * time.Second},
 	}

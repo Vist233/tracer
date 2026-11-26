@@ -65,6 +65,10 @@ func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
 	rc := reqctx.New(newID(now), now)
 	rc.Marks.Set(reqctx.Recv, now)
 	rc.ClientIP = clientIP(r, s.trusted)
+	rc.UserAgent = r.UserAgent()
+	if s.opt.OnStart != nil {
+		s.opt.OnStart(rc)
+	}
 	h := w.Header()
 	h.Set("x-request-id", rc.ID)
 	if id := sanitizeClientID(r.Header.Get("x-request-id")); id != "" {

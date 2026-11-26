@@ -235,6 +235,7 @@ func (r *relay) forward(raw []byte, content bool) error {
 	if err := r.write(func() error { _, err := r.w.Write(raw); return err }); err != nil {
 		return err
 	}
+	r.rc.Keep(raw)
 	r.wroteEvent = true
 	now := r.s.Clock.Now()
 	if first {

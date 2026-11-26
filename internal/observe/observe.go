@@ -32,6 +32,52 @@ type Recorder struct {
 	connect  *telemetry.Histogram
 	duration *telemetry.Histogram
 	stages   []*telemetry.Histogram
+
+	journal Journal
+}
+
+// Journal is where full records go (internal/journal): Write never blocks, false means dropped.
+type Journal interface{ Write(rec []byte) bool }
+
+// UseJournal sends full records to j: Body writes the request part when the body is released, Done the answer
+// part. Both carry the request id; a reader joins them.
+func (r *Recorder) UseJournal(j Journal) { r.journal = j }
+
+type journalRequest struct {
+	Type      string `json:"type"` // "request"
+	ID        string `json:"id"`
+	Time      string `json:"time"`
+	ClientIP  string `json:"client_ip,omitempty"`
+	UserAgent string `json:"user_agent,omitempty"`
+	KeyID     int64  `json:"key_id,omitempty"`
+	AccountID int64  `json:"account_id,omitempty"`
+	Body      string `json:"body"`
+}
+
+type journalAnswer struct {
+	Type      string          `json:"type"` // "answer"
+	ID        string          `json:"id"`
+	Line      json.RawMessage `json:"line"`   // the request log line: decision, attempts, usage, timings, outcome
+	Answer    string          `json:"answer"` // what was sent to the client: SSE events, or the JSON body
+	AnswerCut bool            `json:"answer_cut,omitempty"`
+}
+
+// Body writes the request part of a journal record. It is the request's OnBody hook (reqctx).
+func (r *Recorder) Body(rc *reqctx.RequestContext, body []byte) {
+	if r.journal == nil {
+		return
+	}
+	jr := journalRequest{Type: "request", ID: rc.ID, Time: rc.Marks.Start.UTC().Format(time.RFC3339Nano), UserAgent: rc.UserAgent, Body: string(body)}
+	if rc.ClientIP.IsValid() {
+		jr.ClientIP = rc.ClientIP.String()
+	}
+	if rc.Who != nil {
+		jr.KeyID, jr.AccountID = rc.Who.KeyID, rc.Who.AccountID
+	}
+	b, err := json.Marshal(jr)
+	if err == nil {
+		r.journal.Write(b)
+	}
 }
 
 // New registers the request metrics. stageNames are the pipeline's stages in order.
@@ -96,8 +142,19 @@ func (r *Recorder) Done(rc *reqctx.RequestContext) {
 			h.Observe(rc.StageTime[i])
 		}
 	}
+	var line []byte
+	if r.log != nil || r.journal != nil {
+		line = r.line(rc)
+	}
 	if r.log != nil {
-		r.log.Write(r.line(rc))
+		r.log.Write(line)
+	}
+	if r.journal != nil && rc.Capture > 0 {
+		rc.ReleaseBody() // a request that never reached the proxy still writes its request part (OnBody)
+		b, err := json.Marshal(journalAnswer{Type: "answer", ID: rc.ID, Line: line, Answer: string(rc.Answer), AnswerCut: rc.AnswerCut})
+		if err == nil {
+			r.journal.Write(b)
+		}
 	}
 }
 

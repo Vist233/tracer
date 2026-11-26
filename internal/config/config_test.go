@@ -186,7 +186,56 @@ func TestSettingsAreFew(t *testing.T) {
 		}
 	}
 	walk(v, "")
-	if n != 19 { // 15, then store.postgres_env, store.instance, store.admin_token_env (D-58), store.redis_env (D-62)
-		t.Fatalf("%d settings, the list has 19: %s", n, b)
+	if n != 28 { // 15, store (4: D-58, D-62), journal (6) and queue (3: D-60)
+		t.Fatalf("%d settings, the list has 28: %s", n, b)
+	}
+}
+
+// The journal's key comes from a file or an environment variable, neither required (owner, 2026-11-26).
+func TestJournalKey(t *testing.T) {
+	dir := t.TempDir()
+	hexKey := strings.Repeat("ab", 32)
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cfgFile := func(journal string) string { return write("c.json", `{"journal":`+journal+`}`) }
+	none := func(string) string { return "" }
+
+	keyFile := write("key", hexKey+"\n")
+	c, err := Load(cfgFile(`{"dir":"`+dir+`","key_file":"`+keyFile+`"}`), none)
+	if err != nil || len(c.Journal.Key) != 32 || c.Journal.Off != "" {
+		t.Fatalf("key file: %v %d %q", err, len(c.Journal.Key), c.Journal.Off)
+	}
+	c, err = Load(cfgFile(`{"dir":"`+dir+`"}`), func(n string) string {
+		if n == "TRACER_JOURNAL_KEY" {
+			return hexKey
+		}
+		return ""
+	})
+	if err != nil || len(c.Journal.Key) != 32 {
+		t.Fatalf("default environment variable: %v %d", err, len(c.Journal.Key))
+	}
+	c, err = Load(cfgFile(`{"dir":"`+dir+`"}`), none)
+	if err != nil || c.Journal.Key != nil || c.Journal.Off == "" {
+		t.Fatalf("no key: the journal must be off with a reason, not an error: %v %q", err, c.Journal.Off)
+	}
+	if _, err := Load(cfgFile(`{"dir":"`+dir+`","key_file":"`+write("bad", "xyz")+`"}`), none); err == nil {
+		t.Fatal("a key that is not 64 hex digits was accepted")
+	}
+	if _, err := Load(cfgFile(`{"dir":"`+dir+`","key_file":"`+filepath.Join(dir, "missing")+`"}`), none); err == nil {
+		t.Fatal("a named key file that does not exist was accepted")
+	}
+	if _, err := Load(cfgFile(`{"dir":"`+dir+`","key_file":"`+keyFile+`","sync_every":"0s"}`), none); err == nil {
+		t.Fatal("sync_every 0 was accepted")
+	}
+	if _, err := Load(write("q.json", `{"queue":{"max_wait":"10s","per_key":0,"per_model":5}}`), none); err == nil {
+		t.Fatal("queue.per_key 0 was accepted")
+	}
+	if c, err := Load(write("q2.json", `{"queue":{"max_wait":"0s"}}`), none); err != nil || c.Queue.MaxWait != 0 {
+		t.Fatalf("queue off: %v", err)
 	}
 }

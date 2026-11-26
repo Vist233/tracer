@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Vist233/tracer/internal/journal"
 )
 
 // Each command becomes the right call of the admin API.
@@ -125,5 +130,38 @@ func TestAccountDebitSendsID(t *testing.T) {
 func TestBUG45KeyAddRefusesTwoNames(t *testing.T) {
 	if _, _, _, _, err := request(strings.Fields("key add 1 agent -models a extra")); err == nil {
 		t.Fatal("a second name was accepted")
+	}
+}
+
+func TestJournalRead(t *testing.T) {
+	dir := t.TempDir()
+	hexKey := strings.Repeat("0c", 32)
+	key, _ := hex.DecodeString(hexKey)
+	j, err := journal.New(journal.Options{Dir: dir, Key: key, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Write([]byte(`{"type":"request","id":"a"}`))
+	j.Write([]byte(`{"type":"answer","id":"a"}`))
+	j.Close(time.Second)
+	names, _ := filepath.Glob(filepath.Join(dir, "*.seg"))
+	var out, errOut bytes.Buffer
+	env := func(n string) string {
+		if n == "TRACER_JOURNAL_KEY" {
+			return hexKey
+		}
+		return ""
+	}
+	if err := journalCmd(append([]string{"read"}, names...), env, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "{\"type\":\"request\",\"id\":\"a\"}\n{\"type\":\"answer\",\"id\":\"a\"}\n" {
+		t.Fatalf("printed %q", out.String())
+	}
+	if err := journalCmd(append([]string{"read"}, names...), func(string) string { return "" }, &out, &errOut); err == nil {
+		t.Fatal("read without a key")
+	}
+	if err := journalCmd([]string{"write"}, env, &out, &errOut); err == nil {
+		t.Fatal("an unknown journal command was accepted")
 	}
 }
