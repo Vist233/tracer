@@ -6,56 +6,62 @@ later), architecture.md §9 (the journal's first sketch), first-principles.md E9
 
 ## 1. The journal
 
-### 1.1 What must hold, and where the rules collide
+### 1.1 From the data flow (owner, 2026-11-26: the gateway must never be affected by the disk)
 
-| Requirement (D-8, D-60) | Meaning |
+Follow one request: client → front door (key, body read) → parse → budget → dispatch → proxy (the answer streams
+to the client) → finish (settle, the request log line). Everything the journal needs is already in memory at
+"finish": the body (read at the front door), the answer (the proxy parses every event), the decision, the
+attempts, the timings, the cost. **So the journal is a side branch at the end of the flow, a copy of data that
+already exists.** The main flow must not depend on the branch in any way:
+
+| Question | Answer from the flow |
 |---|---|
-| everything | request body as received, the answer as sent (text assembled from the stream), usage and cost, every routing decision and attempt, timings, outcome; refused requests too |
-| never blocks a request | no request waits for a disk on its path |
-| never loses a line | no silent loss: every record written, or counted as lost, or the gateway stops taking requests |
-| one writer | one goroutine owns the files (as the request log) |
-| encrypted at rest | strangers' prompts and answers; readable only by the owner; never in a repository |
+| can the request wait for the journal? | no: the answer is already sent; waiting would only add latency and couple the gateway to a disk |
+| what if the disk is slower than the traffic? | the branch has a bounded queue (bytes); when it is full the record is **dropped and counted**. The gateway serves on (owner's decision; the earlier proposal to refuse new requests is withdrawn) |
+| what if the disk fails or is full? | the writer counts the error and keeps trying; requests never see it |
+| is the journal required? | no: without a key or a directory it is off, with a warning at start; the gateway runs the same |
+| what does it cost the request? | appending the answer's text to a buffer while streaming (bounded by `max_response_bytes`; beyond it the record says "truncated") and one non-blocking enqueue |
 
-**The collision, from first principles.** "Never block" and "never lose" cannot both hold when the disk is
-slower than the traffic: a bounded queue fills, and then something has to give. There are only three choices:
-wait (blocks), drop (loses), or **stop taking new requests** (neither). The journal takes the third, the same
-choice as money (R-d: unknown falls to the safe side): when the backlog passes a bound, the front door answers
-503 until it drains. The requests already admitted are never slowed.
+**When can a record be lost, and why?** A record lives in memory from "finish" until the writer has put it on disk
+and synced it. It is lost (1) when the queue is full (counted: `tracer_journal_dropped_total`); (2) when the disk
+write fails (counted: `tracer_journal_write_errors_total`); (3) when the process is killed at once (kill -9, power
+loss): what was still in the queue or written but not yet synced. Nothing can count (3), because the process is
+gone; the writer syncs every 200 ms, so normally that is the last fraction of a second. A graceful shutdown
+writes the queue out (with a deadline, so a dead disk cannot hold the shutdown).
 
-**The second collision: kill -9.** A record exists in memory until it is written and synced. To lose nothing at
-all on kill -9, the answer's last byte would have to wait for an fsync: a block. So "never lose" is made
-precise the way money's "a second of unflushed charges" is: **graceful shutdown loses nothing; kill -9 loses at
-most the records of the last sync interval** (default 200 ms, owner decision J1), and the test measures it.
+This is the request log's pattern exactly (one writer, never blocks, drops and counts when full, several
+processes per directory, BUG-34). The journal is that writer with a bigger record, compression, encryption and a
+sync per batch.
 
 ### 1.2 The minimal design
 
 | Part | What | Why this and not more |
 |---|---|---|
-| record | the request log line (it already holds identity, decision, attempts, timings, outcome) plus the body and the answer text; key ids only, never keys; headers minus secrets | one record per request, built where the log line is built today (`observe`'s finalizer); no second pipeline |
-| capturing the answer | the proxy appends each content delta to the request's buffer, bounded by `max_response_bytes` (already a limit) | the proxy already parses every event; the body is already in memory |
-| writer | `journal.Write(rec) bool`: enqueue only; one goroutine batches, compresses, encrypts and appends one frame per batch, fsync per batch (every 200 ms or 1 MB) | the request log's pattern (one writer, O_APPEND whole writes, several processes per directory, BUG-34) plus a sync |
-| file format | segment files `journal-<instance>-<boot>-<hour>.seg`; each frame = length, CRC32, nonce, AES-256-GCM(gzip(records)) | the CRC finds a torn last frame after kill -9 (skipped, counted); per-batch compression and encryption are cheap; the instance and boot in the name keep two processes apart |
-| back-pressure | when queued + unsynced bytes pass `max_backlog`, `Ready()` is false; an admission check before the body is read answers 503 `journal_backlog` | stop taking, never drop |
-| key | from an environment variable named in the config (as every other secret); its id in each segment header | nothing secret in files; rotation is a later step |
-| retention | delete segments older than `keep_days` (owner decision J2, O-7) | the request log already prunes the same way |
-| reading | `tracerctl journal read FILE...` decrypts to JSON lines, for replay (loadgen trace) and analysis | the owner's only window; no server endpoint shows prompts |
+| record | the request log line plus the body and the answer text, client IP and user agent; key ids only, never keys; no other headers | one record per request, built where the log line is built today (`observe`'s finalizer); no second pipeline |
+| capturing the answer | the proxy appends each content delta to the request's buffer, bounded by `max_response_bytes` | the proxy already parses every event; the body is already in memory |
+| queue | bounded by bytes (`queue_bytes`, default 64 MB); `Write(rec)` never blocks: full → dropped and counted | the gateway is never affected by the disk |
+| writer | one goroutine batches, gzips, encrypts and appends one frame per batch, syncs every 200 ms or 1 MB | one writer (R-f); a frame per batch keeps compression and encryption cheap |
+| file format | segment files `journal-<instance>-<boot>-<hour>.seg`; each frame = length, CRC32, nonce, AES-256-GCM(gzip(records)) | the CRC finds a torn last frame after kill -9 (skipped and counted when read); instance and boot in the name keep processes apart |
+| key | `key_file` (a path) or `key_env` (an environment variable, default name `TRACER_JOURNAL_KEY`); either works, neither is required: without a key the journal is off | the owner's rule: an environment variable may be used and has a default name, but is never the only way |
+| retention | segments older than `keep_days` (default 30) are deleted | the request log prunes the same way |
+| reading | `tracerctl journal read FILE...` decrypts to JSON lines, for replay (loadgen trace) and analysis | the only window onto prompts; no server endpoint shows them |
 
-**New code:** one package, `internal/journal` (the writer, the format, the reader), and four small hooks:
-config (`journal` section), proxy (append deltas), `observe` (hand the record over), and one admission check.
-Without a `journal` section nothing changes (as Redis is optional).
+**New code:** one package, `internal/journal` (writer, format, reader), and three small hooks: config
+(`journal` section), proxy (append deltas), `observe` (hand the record over). No admission check: the gateway
+never asks the journal anything.
 
 ### 1.3 How it is proven
 
 | Test | Shows |
 |---|---|
-| kill -9 under load (real processes) | records on disk ≥ answered requests − those of the last sync interval; a torn frame is skipped and counted; the next start appends cleanly |
+| kill -9 under load (real processes) | records on disk ≥ answered − dropped − those of the last sync interval; a torn frame is skipped and counted; the next start appends cleanly |
 | graceful shutdown under load | records = requests, exactly |
-| a slow and a full disk (a fault writer) | admission turns 503 while the backlog is over the bound, back to 200 after; no record lost; nothing counted as dropped |
+| a slow, a failing and a full disk (a fault writer) | every request still answered at the same latency; records dropped are counted, the rest written; after the disk recovers, writing goes on |
 | two processes, one directory (rolling restart) | no frame broken or interleaved (BUG-34) |
 | plaintext never on disk | a test greps every segment for the request's prompt and key: absent |
 | round trip | `tracerctl journal read` gives back exactly what was written, for streams, non-streams, refusals, cancels |
 | fuzz the reader | any bytes: an error, never a panic or a wrong record |
-| E11 | added latency (target: none measurable at p50, < 0.1 ms p99) and throughput with the journal on and off, at E1's rate; disk bytes per request |
+| E11 | added latency (target: none measurable at p50, < 0.1 ms p99) and throughput with the journal on and off, at E1's rate; disk bytes per request; at what rate this machine's disk starts dropping |
 | money stress with the journal on | the existing stress test, plus "records = answered" at the end |
 
 ## 2. The simple fair queue
@@ -103,9 +109,9 @@ priorities, weights.
 | Rule | Journal | Queue |
 |---|---|---|
 | R-a numbered and repeatable | a record's id is the request id; a reader skips a repeat | a waiter is its request |
-| R-b every holding ends without its holder | a backlog drains or the door stays shut; a torn frame is skipped | every wait ends at its deadline |
+| R-b every holding ends without its holder | the queue is bounded; shutdown writes it out within a deadline; a torn frame is skipped | every wait ends at its deadline |
 | R-c the store is the truth | "written" counts only synced frames | the place's rest is the truth; the queue only remembers who waits |
-| R-d unknown falls to the safe side | disk unknown → stop taking requests, never drop | no known end in time → 503 now |
+| R-d unknown falls to the safe side | the safe side is the gateway: a disk problem drops records (counted), never requests | no known end in time → 503 now |
 | R-e time from the owner of the state | sync interval from the writer's clock | rest ends from capacity |
 | R-f one writer | one goroutine owns the files | one queue per model, released by capacity's events |
 | cohesion, no new layer | one package; hooks where the data already is | inside dispatch, at its refusal |
@@ -120,15 +126,16 @@ priorities, weights.
 | Q1 | queue in dispatch, capacity notification, config, metrics | every interleaving, user races | 1–2 days |
 | Q2 | E9 and the experiments with the queue on | §2.3 table, scorecard | 1 day |
 
-## 5. Decisions for the owner
+## 5. Decisions (owner, 2026-11-26)
 
-| Id | Question | Proposal |
+| Id | Question | Decided |
 |---|---|---|
-| J1 | the loss window on kill -9 (fsync interval) | 200 ms; 0 would add an fsync to every answer's end |
-| J2 | retention (O-7) | 30 days, then deleted |
-| J3 | what is recorded besides the body and the answer | client IP and user agent yes (abuse evidence); other headers no |
-| J4 | when the journal cannot keep up | 503 for new requests (proposed), or drop with a counter |
-| J5 | the encryption key | one key from an environment variable; rotation later |
-| Q1 | longest wait in the queue | 10 s, never past the client's own deadline |
-| Q2 | a per-channel concurrency limit now | later: no provider in use states one |
-| Q3 | bounds | 8 waiters per key, 1,000 per model |
+| J1 | sync interval (what kill -9 can lose) | 200 ms, configurable |
+| J2 | retention (O-7) | 30 days, configurable |
+| J3 | what is recorded besides the body and the answer | client IP and user agent; no other headers |
+| J4 | when the journal cannot keep up | drop and count; the gateway is never affected by the disk; the journal is optional |
+| J5 | the encryption key | `key_file` or `key_env` (default name `TRACER_JOURNAL_KEY`); never only an environment variable |
+| Q1 | longest wait in the queue | 10 s, configurable, never past the client's own deadline |
+| Q2 | a per-channel concurrency limit | not now |
+| Q3 | bounds | 8 waiters per key, 1,000 per model, both configurable |
+| Q4 | the order of release | round robin between keys |
