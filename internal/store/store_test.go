@@ -78,6 +78,7 @@ func TestMigrateUpDownUp(t *testing.T) {
 func TestManyProcessesMigrateAtOnce(t *testing.T) {
 	_, url := open(t)
 	ctx := context.Background()
+	ms, _ := migrations()
 	var wg sync.WaitGroup
 	errs := make(chan error, 8)
 	for range 8 {
@@ -90,7 +91,7 @@ func TestManyProcessesMigrateAtOnce(t *testing.T) {
 				return
 			}
 			defer s.Close()
-			if v, err := s.Migrate(ctx); err != nil || v != 4 {
+			if v, err := s.Migrate(ctx); err != nil || v != len(ms) {
 				errs <- fmt.Errorf("version %d, %v", v, err)
 			}
 		}()
