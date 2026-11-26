@@ -43,6 +43,7 @@ else
 fi
 step unit-race   'go test -race -short ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...)'
 step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/tracer"
+step interleave  'go test -count=1 -run EveryInterleavingOfMoney ./internal/budget' # depth 6, 1.5 million histories, about 30 s
 step e2e         'scripts/e2e.sh'
 # The stores: the own container tracer-postgres (make stores), or an explicit TRACER_PG_URL.
 pg_url="${TRACER_PG_URL:-}"

@@ -153,6 +153,9 @@ Channel rests stay per process on purpose: N gateways send at most N probes afte
 | 37 | idle money out of reach | a share of ÷ 4 only makes it rarer; a signal makes it right |
 | 38 | namesake release, revival, deadlock, positive charges, double credits, log claims | a second reviewer with concrete orders of events finds what the author does not; make each fix a static rule where possible |
 | 39–41 | a key's models and channels not enforced; `/v1/models` open; a changed mapping kept old state | a field that is stored but not enforced is a bug; state belongs to a configuration, not to a name |
+| 68 | a grant took effect, its reply was lost, then a graceful shutdown: the lease stayed in PostgreSQL | "the store is the truth" applies to the last step too: shutdown asks the store what it holds. Found only by enumerating every order with lost replies |
+| 69 | an account without money: one grant statement per refused request | a refusal must be cheaper than a success; a stress test that prints time per stage names the place (430 µs → 7–13 µs) |
+| 80–84 | a stray `}` accepted in the config; a clamp raising the cap; a debt booked into a forgotten limiter; `max_tokens` = 2⁶³−1 wrapping the tpm check; a price that overflows the cost | every number from outside needs a bound, and every comment that says "checked elsewhere" needs a test that it is |
 
 Every one followed the seven steps of testing.md §3: a test that failed on the old code, the cause named, the fix, green, then more tests or a static rule.
 
@@ -162,13 +165,13 @@ Recorded in phases/step-4-accounts.md §12. In short: the request path gained **
 
 ## 11. How it is tested
 
-Database tests run on the own container `tracer-postgres` (`make stores`), each test in a schema of its own, in `make check` and `make release` whenever the container runs. Besides unit and end-to-end tests: concurrent grants from five processes, mixed statements from four processes against deadlocks (ten runs), kills without flush, beats after release, bad inputs to every admin call. Three static rules guard the fixes (money under the lock, drivers only in `store`, the key format only in `auth`). Coverage across packages: 93.2%. `make check` and stress (plain and race) passed on the final branch; the release on Linux (Colab) passed 43 of 44 steps, the last being the `failover` pass mark that contradicted the rule and is now derived from it.
+Database tests run on the own container `tracer-postgres` (`make stores`), each test in a schema of its own, in `make check` and `make release` whenever the container runs. Besides unit and end-to-end tests: concurrent grants from five processes, mixed statements from four processes against deadlocks (ten runs), kills without flush, beats after release, bad inputs to every admin call. Three static rules guard the fixes (money under the lock, drivers only in `store`, the key format only in `auth`). Coverage across packages: 93.7% (`-coverpkg`). Since 2026-11-26 also: every order of the money protocol (concurrency.md, "Step 4 v2, as built"), race tests with real goroutines on money and limits, a store race on the real database, and a money stress test with two gateways (testing.md §2). `make check` and stress (plain and race) passed on the final branch; the release on Linux (Colab) passed 43 of 44 steps, the last being the `failover` pass mark that contradicted the rule and is now derived from it.
 
 ## 12. Questions an interviewer will ask
 
 - **Why not keep the balance in Redis?** Because an error in a balance never goes away, and Redis can lose acknowledged writes; and because the measured round trip is 3.6 times the whole budget anyway. Escrow gives memory speed with PostgreSQL's guarantees.
 - **What if a gateway dies holding money?** Its lease is returned within a minute by any other gateway; at most about a second of unflushed charges is lost, and we pay it, not the client.
-- **How do you know it is correct under concurrency?** Equations checked after every step; concurrent processes in tests; a deadlock found by a test and made impossible by a static rule; a second agent reviewing with concrete event orders.
+- **How do you know it is correct under concurrency?** Order can matter only where the loop lets go of locks, around its statements; so every statement is split into "takes effect" and "reply arrives or is lost" and every order of those with requests, other gateways, time and death is enumerated (1.5 million histories at every push), checked against rules from the database's side; old bugs put back are caught. What that model cannot see (inside a request's code) is covered by race tests with real goroutines, and speed by a stress test with two gateways.
 - **Is Redis needed?** Only with two or more gateways. It is one setting; the proof is E8 (two gateways, limit 600: about 1,200 without Redis).
 - **What does the key check cost?** 92 ns, constant for right and wrong keys, and a wrong key's body is never read.
 

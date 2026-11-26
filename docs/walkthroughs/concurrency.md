@@ -130,6 +130,26 @@ a budget passed for an instant, a half reload): only invariants under many users
 
 The five questions for every new shared state and the six rules that replace special cases are in phases/step-4-accounts.md §14.1 and §14.6. In short: one mutex per account wallet and per bucket, held for a few instructions; `lease` written only by the sync loop; availability computed from three facts, never accumulated; slots live only in Redis (atomic Lua) with the request's own deadline as their end; time for shared decisions only from PostgreSQL `now()` and Redis `TIME`.
 
+## Step 4 v2, as built: how the money protocol is proven (2026-11-26)
+
+**Where can order matter?** A wallet changes only under its lock, and only the loop talks to PostgreSQL (R-f), with no lock held during a statement. So another order is possible only (1) between the loop's decision and its statement, (2) between the statement taking effect in the database and its reply reaching the loop, and (3) outside the process: other gateways, the clock, being declared dead. Everything else is a short critical section that commutes with the loop's.
+
+**So the minimal exhaustive test** (`budget/interleave_test.go`) does not run threads against each other. It gives the real `Budget` a Bank whose every statement stops, and makes each statement two moves: *takes effect* (or fails before) and *reply arrives* (or is lost: done, but the loop hears an error). Between any two moves it may run a request's `Take` or `Settle`, another gateway taking or giving back money or finding none, 31 seconds passing, or this process being declared dead (only a minute after its last beat in the database, as the store allows). A waiting request is real too: the fake clock's timer tells the test when `money()` is about to block. The database is ten lines of Go that follow `store/money.go` statement by statement. Four starts (nothing held; a block held; the rest with another process that asked for money; a minute without a beat) spend the depth on what follows instead of on getting a lease.
+
+**What is checked, from the database's side, after every move:**
+
+| Rule | Meaning |
+|---|---|
+| no overspend | open worst cases + charges not yet written ≤ the lease PostgreSQL says this process holds (while alive there) |
+| memory never above the database (R-c) | unless stale, what the wallet believes it holds, minus charges written whose reply was lost, ≤ the database's lease |
+| bounded | after being declared dead, free money is negative by at most what was open then |
+| 402 only without money | "no money" is never said while the database has enough free (a failed statement is 503 retry) |
+| at the end | every settled request charged once with its cost; balance exact; no lease after shutdown; nothing reserved, pending or wanted; a lease no wallet knows is given back by the next beat |
+
+**Is it testing anything?** Old bugs were put back one at a time: BUG-48, BUG-64, a beat or a fresh grant keeping the old lease, a flush dropping or ignoring its reply, a failed grant saying "no money", and the new BUG-68 are caught (11 of 12; the twelfth is equivalent in reachable states). The first version caught none of them: it started from nothing and only checked safety. Depth 6 (1.5 million histories) runs in `check` in about 30 s, depth 8 (59 million) in `release`. It found **BUG-68**: a grant whose reply is lost, then a graceful shutdown, left the lease in PostgreSQL, because shutdown decided from memory.
+
+**What it cannot see**: interleavings inside a request's own code (between looking a wallet up under `wmu` and locking it, BUG-47). Those are the job of `budget/race_test.go`: hundreds of goroutines with the real loop, a bank that fails and loses replies, and a death, under `-race` on 1, 4 and 8 CPUs; and of `store/race_test.go`: two process identities on one account in the real PostgreSQL. And whether the rules are fast enough under load is the money stress test's (BUG-69: a grant per refused request).
+
 ## Step 3.1, designed first (phases/step-3.1-channels.md §5)
 
 | Spot | Tool | Why |

@@ -285,7 +285,17 @@ Each unit is processed once; how long an error lives decides where state lives. 
 | PostgreSQL stopped under load | served from leases at first, 503 after 30 s without a beat, served after the restart; 6,149 answered, 6,149 charged once |
 | reply lost after commit (a TCP proxy cuts it) | grant, flush and give-back repeated: the effect once, equations hold |
 | kill -9 of a gateway | the other serves at once (a block is a quarter of the free money, D-64); the dead one's lease returns in about 60 s |
-| tests that test | 23 of 23 deliberate damages caught; 10 defects found while building (BUG-47..56), each first a failing test |
+| tests that test | 31 of 31 deliberate damages caught; 10 defects found while building (BUG-47..56), each first a failing test |
+
+### 3.11 Every order of the money protocol, then load (2026-11-26)
+
+**First principle**: order can matter only where a lock is let go, and in this design only the loop lets go, around its statements to PostgreSQL. So the exhaustive test does not race threads; it stops every statement and makes it two moves, *takes effect* and *reply arrives or is lost*, then enumerates every order of those moves with requests, other gateways, the clock and being declared dead, against rules written from the database's side. 1.5 million histories in 30 s at every push, 59 million in the release. Its first version caught **none** of the old bugs put back into the code; after starting from four realistic states and adding liveness rules it catches 11 of 12. Lesson: a test that never failed has not been shown to test anything; put old bugs back and see.
+
+| Tool | Sees | Found |
+|---|---|---|
+| exhaustive orders (statement level) | lost replies, orders around the six rules | BUG-68: shutdown gave back what memory held, not what PostgreSQL held, after a grant whose reply was lost |
+| race tests with real goroutines | inside a request's code; data races | a lost flush reply makes available money look smaller until the next flush (safe side) |
+| money stress (two gateways, PostgreSQL, Redis, rolling restart) | load amplification, bottlenecks by name | BUG-69: a grant statement per refused request on an account without money; the budget stage fell from **430 µs to 7–13 µs** |
 
 ### 3.9 Linux release benchmark & stress highlights (Colab 3, 2026-11-26)
 

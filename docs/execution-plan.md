@@ -228,19 +228,19 @@ baseline; every optimization is the owner's decision with numbers before and aft
 
 | Gap | Where it belongs |
 |---|---|
-| no client keys: whoever reaches the address can spend. Since today a channel with a key refuses to start on a non-loopback address | 4.1 |
-| the body is read before anybody is authenticated | 4.1 (P4-3) |
-| thinking is not off by default for APIs, although D-24 says so | P4-8, one profile rule |
-| no output cap when the client sets none | 4.3 (P4-7) |
+| no client keys: whoever reaches the address can spend. Since today a channel with a key refuses to start on a non-loopback address | 4.1 — **done** (step 4) |
+| the body is read before anybody is authenticated | 4.1 (P4-3) — **done** |
+| thinking is not off by default for APIs, although D-24 says so | P4-8 — **done** (BUG-31) |
+| no output cap when the client sets none | 4.3 (P4-7) — **done** (BUG-54, 58, 81) |
 | `capacity` has a spent counter that nothing fills; highlights claimed otherwise (corrected) | 4.3, or delete it |
 | a resting channel is visible in the request log only, not in `/metrics` | small; with 4.5 alerts |
-| no check that a prompt fits a model's context; the provider's 400 is passed on | later; cheap once prices per model exist |
-| answers cut without a word never rest a channel | owner's question, concurrency.md §1 |
+| no check that a prompt fits a model's context; the provider's 400 is passed on | **decided (D-65)**: one limit, 1M tokens, enforced by the body bound without false refusals; a smaller model answers with its own 400 |
+| answers cut without a word never rest a channel | **done** (BUG-28, 29) |
 | attempts that fail are not priced | 4.3, second ledger |
 | with one channel, a rest can outlive a short outage by up to 36 s | measured in `failover`; OPT-6 |
 | `config` constants and `Estimate` for reservations exist and are unused until 4.3 | 4.3 |
-| no dependency or vulnerability scan (`govulncheck`, `staticcheck` not downloaded) | waiting for a yes |
-| no CI server; the hooks and `make release` are the process | after the repository is pushed |
+| no dependency or vulnerability scan (`govulncheck`, `staticcheck` not downloaded) | **done** (both in check/release) |
+| no CI server; the hooks and `make release` are the process | **done**: `make check` on GitHub Actions with PostgreSQL and Redis (`.github/workflows/check.yml`); the release stays on Colab |
 | origin TLS (L11), backups, service file | 4.5 |
 
 Order after step 4: journal (8, D-8) → fairness and abuse (7) → comparison with new-api (10) → open run (12). Admin REST API (6) when something other than the owner's shell needs it.
