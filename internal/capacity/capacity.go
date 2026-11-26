@@ -186,11 +186,13 @@ type Rest struct {
 	// this one (At), and no sign of life in between. A number alone is not enough: failures are known at
 	// once and successes later, and at 200 requests a second, three in a row happen every second to a provider
 	// that answers 80% (BUG-27). How long nothing has worked does not depend on the traffic. A failed probe
-	// rests at once, and so does a request that itself waited at least Over without the place showing any
-	// sign of life to anybody since it was sent: that wait is the time without a sign of life (BUG-29).
-	After int
-	Over  time.Duration
-	At    time.Time
+	// rests at once, and so does a request that itself waited at least Silent without the place showing any
+	// sign of life to anybody since it was sent (BUG-29); Silent is kept separate from Over so a slow but
+	// ordinary wait ending in one failure does not rest at once (R7).
+	After  int
+	Over   time.Duration
+	Silent time.Duration
+	At     time.Time
 	// Broken: the answer broke after it had begun. The place is alive, so a beginning answer proves nothing;
 	// these count in a row until an answer is whole (BUG-28).
 	Broken bool
@@ -275,7 +277,7 @@ func (h *hold) end(ok bool, r Rest, microUSD int64) (rested bool) {
 		}
 		row.add(h.order, p.entered, r.At)
 		inRow := row.n >= r.After && r.At.Sub(row.first) >= r.Over
-		silent := r.Over > 0 && !r.Broken && p.lives == h.lives && r.At.Sub(h.since) >= r.Over
+		silent := r.Silent > 0 && !r.Broken && p.lives == h.lives && r.At.Sub(h.since) >= r.Silent
 		if h.probe || inRow || silent {
 			rested = true
 			if r.Until.After(p.rest) { // a rest is only ever lengthened

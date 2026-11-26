@@ -276,3 +276,19 @@ func TestR11NotGrantedRowIsLoggedInfeasible(t *testing.T) {
 		t.Fatalf("decision rows: %+v", rc.Decision.Rows)
 	}
 }
+
+// R7: with one request at a time, a slow wait (> overloadOver = 5 s) ending in a single 503/529 rested the
+// place at once, bringing back one-failure rests. The silent-wait bound must sit well above normal TTFT,
+// separate from overloadOver.
+func TestR7SlowSingleFailureDoesNotRest(t *testing.T) {
+	clk := clock.NewFake(t0)
+	s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+		clk.Advance(6 * time.Second) // slower than overloadOver (5 s), not a 15 s hang
+		return proxy.Failure{Status: http.StatusServiceUnavailable}, errUp
+	}, clk, "a")
+	runOne(t, s)
+	if r, _ := resting(s, "a", clk.Now()); r {
+		t.Fatal("a single 6 s failure rested the place at once")
+	}
+	idle(t, s)
+}

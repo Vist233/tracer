@@ -527,12 +527,13 @@ func TestBUG28OnlyAWholeAnswerEndsARowOfBrokenOnes(t *testing.T) {
 	idleBook(t, b)
 }
 
-// BUG-29: a request that itself waited Over without any sign of life from the place rests it at once; if the
-// place answered anybody while it waited, it does not, and a quick failure never does.
+// BUG-29 / R7: a request that itself waited Silent without any sign of life from the place rests it at once;
+// if the place answered anybody while it waited, it does not, and a slow failure shorter than Silent (even
+// longer than Over) never rests alone.
 func TestBUG29ALongSilenceIsEnough(t *testing.T) {
 	r := func(at time.Duration) Rest {
 		now := t0.Add(at)
-		return Rest{Until: now.Add(time.Minute), After: 3, Over: 5 * time.Second, At: now}
+		return Rest{Until: now.Add(time.Minute), After: 3, Over: 5 * time.Second, Silent: 12 * time.Second, At: now}
 	}
 	b := &Channel{}
 	if !take(t, b, t0).Fail(r(15 * time.Second)) {
@@ -547,10 +548,10 @@ func TestBUG29ALongSilenceIsEnough(t *testing.T) {
 		t.Fatal("rested although it answered in the meantime")
 	}
 	alive.Success(0)
-	if take(t, b, t0.Add(16*time.Second)).Fail(r(16*time.Second + 4900*time.Millisecond)) {
-		t.Fatal("a failure after less than Over")
+	if take(t, b, t0.Add(16*time.Second)).Fail(r(16*time.Second + 11900*time.Millisecond)) {
+		t.Fatal("a failure after less than Silent (even > Over) rested alone")
 	}
-	if take(t, b, t0.Add(20*time.Second)).Fail(Rest{Until: t0.Add(time.Hour), At: t0.Add(time.Hour)}) == false {
+	if take(t, b, t0.Add(30*time.Second)).Fail(Rest{Until: t0.Add(time.Hour), At: t0.Add(time.Hour)}) == false {
 		t.Fatal("a rest without After rests at once, as before")
 	}
 	idleBook(t, b)

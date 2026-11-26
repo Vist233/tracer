@@ -37,11 +37,12 @@ const maxAttempts = 3
 
 // Overload failures and broken answers with no time named rest a place after overloadStrikes in a row over at
 // least overloadOver without a sign of life: one can be a dead pooled connection (BUG-22), many can be one
-// moment or a provider that fails now and then (BUG-27). One request that itself waited overloadOver without
-// any sign of life is enough (BUG-29).
+// moment or a provider that fails now and then (BUG-27). One request that itself waited overloadSilent without
+// any sign of life is enough (BUG-29), kept well above normal TTFT (R7) and below the 15 s header timeout.
 const (
 	overloadStrikes = 3
 	overloadOver    = 5 * time.Second
+	overloadSilent  = 12 * time.Second
 )
 
 // Spec describes one channel of a configuration.
@@ -306,6 +307,9 @@ func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.R
 		rest := capacity.Rest{Channel: channelWide, Until: until, At: now, Broken: v.Kind == provider.Cut}
 		if (v.Kind == provider.Overload || v.Kind == provider.Cut) && v.RetryAt.IsZero() {
 			rest.After, rest.Over = overloadStrikes, overloadOver
+			if v.Kind == provider.Overload {
+				rest.Silent = overloadSilent
+			}
 		}
 		if !lease.Fail(rest) {
 			until = time.Time{}
