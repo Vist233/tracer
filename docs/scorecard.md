@@ -77,6 +77,8 @@ Colab 1 ran the experiments on 2505b56 (before BUG-28..33); Colab 2 ran the whol
 
 Local runs on the final branch: `make check` all ok (with the database tests), stress plain and race: 0 race reports, 0 panics.
 
+Colab 3 (`lgw-rel`, Go 1.26.11 + native PostgreSQL 16 + `staticcheck` + `govulncheck`) ran `scripts/test.sh release` on `edfd00f` (with R1–R13 and BUG-42): **46 of 48 steps passed** — `format`, `vet`, `linux`, `static`, `staticcheck`, `unit-race`, `user-races`, `e2e`, `stores` (PostgreSQL 16), `races-cpu1/4/8` (15/15), `interleavings` depth 11 (10,697,813 histories), `mutations` (14/14), `users-long`, `large-race`, 8/9 60 s fuzz targets, `corpus`, `stress` plain+race (1,006 s, 0 race reports, 0 panics), `repeatable`, all 5 fault experiments (`flaky`, `limit`, `failover` 100% with 1.101 sends/req, `overload`, `burst`), `bench`, and `govulncheck` (0 vulnerabilities). The 2 failures (`fuzz-FuzzParseChat` and `coverage`, which re-ran the generated fuzz file) shared one test bug: `"streAm":true` matched Go's case-insensitive `encoding/json` struct decode (BUG-43, fixed in `fead6be` and re-fuzzed 20 s / 3.82M execs with 0 failures). Total statement coverage with PostgreSQL store tests: 88.2%. Live provider test (`LIVE=1 make live`, Command Code) passed 100% (BUG-31 verified: 0 reasoning tokens by default on stream and non-stream; BUG-42 fixed nested JSON error unwrapping). Colab session `lgw-rel` stopped.
+
 ## 2. Billing under concurrency (the hot-account problem)
 
 One key, 500 concurrent requests; then 10,000 keys with light load each.

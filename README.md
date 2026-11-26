@@ -67,16 +67,17 @@ timeouts, limits, request ids, forced usage, connection pool (D-39); backups loc
 Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here (2026-11-26, after R1–R13).** Main is the only branch that matters (`fix-open-errors` is merged; delete it when convenient). Nothing is pushed.
+**Resume here (2026-11-26, paused after v1 complete + R1–R13 + live + Colab release).** Main is the only branch that matters (`fix-open-errors` is merged; delete it when convenient). Nothing is running; all Colab sessions are stopped. Nothing is pushed.
 
-Built and tested: phase 1, step 2, step 3.1, step 4 v1 complete (A3 done: keys before the body, admin API, `gatewayctl`, public listener allowed with store) and the store side of v2a (leases, ledger, heartbeat, wanted money), BUG-1..42 and second-review R1–R13 (`docs/bugs.md`, commits `5babe13`..`2fb2c92`). `make check` all ok; `scripts/mutate.sh` 14/14 caught; `LIVE=1 make live` passed on Command Code (BUG-31 verified: 0 reasoning tokens by default on stream and non-stream; BUG-42 fixed nested JSON error unwrapping). Explained for the owner in `docs/walkthroughs/step-4.md`; measured per step in `docs/phases/step-4-accounts.md` §12; plan in §13. Results of 2026-11-26 in scorecard §1.4 (Colab 2: 43/44, the 44th was the `failover` pass mark, fixed). Go is 1.26.11 in every module (govulncheck: no vulnerabilities; 1.26.4 had 18 on our code paths). staticcheck and govulncheck in `bin/tools` (`make tools`): staticcheck clean in `check`, govulncheck in `release`. Decisions D-56..D-60.
+Built and tested: phase 1, step 2, step 3.1, step 4 v1 complete (A3 done: keys before the body, admin API, `gatewayctl`, public listener allowed with store) and the store side of v2a (leases, ledger, heartbeat, wanted money), BUG-1..43 and second-review R1–R13 (`docs/bugs.md`). Go is 1.26.11 in every module (`govulncheck`: 0 vulnerabilities). `staticcheck` and `govulncheck` in `bin/tools` (`make tools`). Decisions D-56..D-60.
+- Local: `make check` all ok (with PostgreSQL `stores`); `scripts/mutate.sh` 14/14 caught; `LIVE=1 make live` passed 100% on Command Code (BUG-31 verified: 0 reasoning tokens by default on stream and non-stream; BUG-42 fixed nested JSON error unwrapping).
+- Cloud (Colab 3 `lgw-rel` on `edfd00f`, Go 1.26.11 + native PostgreSQL 16): 46/48 passed (all 15 races, depth-11 interleavings, 14/14 mutations, `stores`, `stress` plain+race 0 races, all 5 fault experiments including `failover`, `bench`, `govulncheck` clean); the 2 failures (`fuzz-FuzzParseChat` + `coverage` re-running its corpus file) were one test bug (BUG-43: `"streAm":true` vs case-insensitive struct unmarshal), fixed in `fead6be` and verified (3.82M fuzz execs, 0 failures). Results in `docs/scorecard.md` §1.4.
 
 Read first: `docs/walkthroughs/step-4.md`, `docs/bugs.md`, and `docs/phases/step-4-accounts.md` §13.
 
-**Next, in this order (owner, 2026-11-26):**
-1. **Colab full release run** (`lgw-rel`, Go 1.26.11, `scripts/test.sh release` on `edfd00f`) — record results and fix any failures, then stop for now (owner asked to pause after A3 + Colab).
-2. **Plan (§13, later):** E1 deploy for the owner (needs the owner's go-ahead) → B1–B6 `budget` (five files: bucket, wallet, budget, stage, sync; written against R1 and R8) → C1 optional Redis (`store.redis_env` names an environment variable; two files) → D1 scale-out with the budget → F1 cache salt → v3 (D-60: full journal and a simple fair queue).
-3. Optional lower-priority test additions (deferred unless wanted): stress with keys and database, interleavings with "broken answer"/"timeout", mutations for `provider`/`dispatch`/`auth`/`store`; Docker image pull (`golang:1.26.11-bookworm`).
+**Next, when resuming (owner paused here on 2026-11-26):**
+1. **Plan (§13):** E1 deploy for the owner (needs the owner's go-ahead) → B1–B6 `budget` (five files: bucket, wallet, budget, stage, sync; written against R1 and R8) → C1 optional Redis (`store.redis_env` names an environment variable; two files) → D1 scale-out with the budget → F1 cache salt → v3 (D-60: full journal and a simple fair queue).
+2. Optional lower-priority test additions (deferred unless wanted): stress with keys and database, interleavings with "broken answer"/"timeout", mutations for `provider`/`dispatch`/`auth`/`store`; Docker image pull (`golang:1.26.11-bookworm`).
 
 Online: for the owner after A3 + deploy; for invited people after `budget` + cache salt; for strangers after v3.
 

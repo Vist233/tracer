@@ -76,7 +76,7 @@ else
   if [ -x bin/tools/govulncheck ]; then step govulncheck 'bin/tools/govulncheck ./...'; else echo "govulncheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"; fi
   # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
   # stores when available.
-  step coverage    "LLMGW_PG_URL='$pg_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >/dev/null && go tool cover -func=$out/cover.out | tail -1 && LLMGW_PG_URL='$pg_url' go test -short -count=1 -cover ./internal/... ./cmd/... 2>&1 | grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
+  step coverage    "LLMGW_PG_URL='$pg_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1 && grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' $out/cover-test.log | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
   if docker info >/dev/null 2>&1; then
     step docker-tests  'scripts/docker.sh test'
     step docker-stress 'scripts/docker.sh stress'
