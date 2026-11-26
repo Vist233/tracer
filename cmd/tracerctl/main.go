@@ -4,9 +4,11 @@
 //
 //	account add NAME [owner]         key add ACCOUNT_ID [NAME] [-models a,b] [-channels c] [-limits JSON] [-expires RFC3339]
 //	account list                     key list [ACCOUNT_ID]
-//	account credit ID MICRO_USD [-id ID] [NOTE]
+//	account credit ID MICRO_USD [-id ID] [NOTE]    account debit ID MICRO_USD [-id ID] [NOTE]
+//	account entries ID [-limit N] [-before ENTRY_ID]
 //	price add MODEL IN CACHED OUT MAX_OUTPUT    key revoke KEY_ID
-//	audit [N]
+//	price list                       usage [-account ID] [-since RFC3339]
+//	channels                         audit [N]
 //
 // Prices are micro-dollars per million tokens. The answer is printed as JSON; a new key is printed once.
 package main
@@ -21,6 +23,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -93,12 +96,13 @@ func request(a []string) (method, path string, body []byte, note string, err err
 		return "POST", "/admin/accounts", enc(map[string]any{"name": at(2), "owner": at(3) == "owner"}), "", nil
 	case "account list":
 		return "GET", "/admin/accounts", nil, "", nil
-	case "account credit":
+	case "account credit", "account debit":
+		kind := at(1)
 		amount, err := num(at(3))
 		if _, err2 := num(at(2)); err != nil || err2 != nil {
-			return "", "", nil, "", errors.New("account credit ACCOUNT_ID MICRO_USD [-id ID] [NOTE]")
+			return "", "", nil, "", fmt.Errorf("account %s ACCOUNT_ID MICRO_USD [-id ID] [NOTE]", kind)
 		}
-		fs := flag.NewFlagSet("account credit", flag.ContinueOnError)
+		fs := flag.NewFlagSet("account "+kind, flag.ContinueOnError)
 		id := fs.String("id", "", "idempotency id (generated if omitted)")
 		words, err := parse(fs, a[min(4, len(a)):])
 		if err != nil {
@@ -112,9 +116,22 @@ func request(a []string) (method, path string, body []byte, note string, err err
 			}
 			cid = hex.EncodeToString(b[:])
 		}
-		return "POST", "/admin/accounts/" + at(2) + "/credit",
+		return "POST", "/admin/accounts/" + at(2) + "/" + kind,
 			enc(map[string]any{"amount_micro_usd": amount, "id": cid, "note": strings.Join(words, " ")}),
-			"credit id: " + cid, nil
+			kind + " id: " + cid, nil
+	case "account entries":
+		if _, err := num(at(2)); err != nil {
+			return "", "", nil, "", errors.New("account entries ACCOUNT_ID [-limit N] [-before ENTRY_ID]")
+		}
+		fs := flag.NewFlagSet("account entries", flag.ContinueOnError)
+		limit := fs.String("limit", "", "entries per page (default 100, at most 1000)")
+		before := fs.String("before", "", "entries older than this entry id (the next page)")
+		if words, err := parse(fs, a[3:]); err != nil || len(words) > 0 {
+			return "", "", nil, "", errors.New("account entries ACCOUNT_ID [-limit N] [-before ENTRY_ID]")
+		}
+		return "GET", "/admin/accounts/" + at(2) + "/entries" + query("limit", *limit, "before", *before), nil, "", nil
+	case "price list":
+		return "GET", "/admin/prices", nil, "", nil
 	case "key add":
 		id, err := num(at(2))
 		if err != nil {
@@ -170,6 +187,18 @@ func request(a []string) (method, path string, body []byte, note string, err err
 		}
 		return "POST", "/admin/prices", enc(map[string]any{"model": at(2), "input": v[0], "cached": v[1], "output": v[2], "max_output": v[3]}), "", nil
 	}
+	switch at(0) {
+	case "usage":
+		fs := flag.NewFlagSet("usage", flag.ContinueOnError)
+		account := fs.String("account", "", "one account (default every account)")
+		since := fs.String("since", "", "RFC 3339 time (default ever)")
+		if words, err := parse(fs, a[1:]); err != nil || len(words) > 0 {
+			return "", "", nil, "", errors.New("usage [-account ID] [-since RFC3339]")
+		}
+		return "GET", "/admin/usage" + query("account", *account, "since", *since), nil, "", nil
+	case "channels":
+		return "GET", "/admin/channels", nil, "", nil
+	}
 	if at(0) == "audit" {
 		n := "100"
 		if at(1) != "" {
@@ -177,7 +206,7 @@ func request(a []string) (method, path string, body []byte, note string, err err
 		}
 		return "GET", "/admin/audit?limit=" + n, nil, "", nil
 	}
-	return "", "", nil, "", errors.New("commands: account add|list|credit, key add|list|revoke, price add, audit")
+	return "", "", nil, "", errors.New("commands: account add|list|credit|debit|entries, key add|list|revoke, price add|list, usage, channels, audit")
 }
 
 // parse reads flags wherever they are among the words and returns the words: the standard parser stops at
@@ -192,6 +221,20 @@ func parse(fs *flag.FlagSet, args []string) (words []string, err error) {
 		}
 		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
 	}
+}
+
+// query encodes name/value pairs, leaving out empty values ("" when none is left).
+func query(pairs ...string) string {
+	v := url.Values{}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			v.Set(pairs[i], pairs[i+1])
+		}
+	}
+	if len(v) == 0 {
+		return ""
+	}
+	return "?" + v.Encode()
 }
 
 func split(s string) []string {
