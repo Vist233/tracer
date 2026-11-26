@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -92,7 +93,19 @@ func run(args []string) error {
 	timeout := fs.Duration("timeout", 5*time.Minute, "per-request limit from its planned time")
 	check := fs.Bool("check-length", true, "require exactly the planned output length (the mock's behaviour)")
 	out := fs.String("out", "", "raw results (JSON lines)")
+	keyFile := fs.String("keys", "", "file with one client key per line (a gateway with a store); trace keys map onto them")
 	_ = fs.Parse(args)
+	var keys []string
+	if *keyFile != "" {
+		b, err := os.ReadFile(*keyFile)
+		if err != nil {
+			return err
+		}
+		keys = strings.Fields(string(b))
+		if len(keys) == 0 {
+			return errors.New("no key in " + *keyFile)
+		}
+	}
 	f, err := os.Open(*path)
 	if err != nil {
 		return err
@@ -104,7 +117,7 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	rs := load.Run(ctx, t, load.Options{URL: *url, Model: *model, Timeout: *timeout, CheckLength: *check})
+	rs := load.Run(ctx, t, load.Options{URL: *url, Model: *model, Timeout: *timeout, CheckLength: *check, Keys: keys})
 	if *out != "" {
 		if err := create(*out, func(w *bufio.Writer) error { return report.WriteResults(w, rs) }); err != nil {
 			return err

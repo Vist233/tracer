@@ -205,3 +205,16 @@ func BenchmarkDecode(b *testing.B) {
 		}
 	}
 }
+
+func TestKeysMapTraceKeysOntoRealKeys(t *testing.T) {
+	o := Options{}
+	if got := o.bearer(3); got != "load-key-3" {
+		t.Fatalf("without keys: %q", got)
+	}
+	o.Keys = []string{"sk-a", "sk-b"}
+	for i, want := range []string{"sk-a", "sk-b", "sk-a"} {
+		if got := o.bearer(i); got != want {
+			t.Fatalf("trace key %d: %q, want %q", i, got, want)
+		}
+	}
+}

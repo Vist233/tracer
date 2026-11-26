@@ -1,0 +1,35 @@
+# The short process (make check, the same as the pre-push hook) on every push and pull request, on Linux with
+# PostgreSQL and Redis. The long process (make release) runs by hand on a quiet machine (Colab), not here.
+name: check
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: tracer
+        ports: ["15432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+      redis:
+        image: redis:7.4
+        ports: ["16379:6379"]
+    env:
+      TRACER_PG_URL: postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable
+      TRACER_REDIS_URL: redis://127.0.0.1:16379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make check
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-logs
+          path: bin/test/check

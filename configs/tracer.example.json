@@ -5,7 +5,7 @@
     "ops": "127.0.0.1:9090"
   },
   "limits": {
-    "max_context_tokens": 200000,
+    "max_context_tokens": 1000000,
     "max_open_requests": 10000,
     "body_budget_bytes": 268435456
   },

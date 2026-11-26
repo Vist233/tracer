@@ -59,6 +59,17 @@ type Options struct {
 	CheckLength bool
 	// Ahead is how early a request's body is built, so building does not delay the send.
 	Ahead time.Duration
+	// Keys are real client keys (a gateway with a store); trace key i uses Keys[i mod len]. Empty: "load-key-i",
+	// for a gateway without keys.
+	Keys []string
+}
+
+// bearer is the key a trace key index sends.
+func (o Options) bearer(key int) string {
+	if len(o.Keys) > 0 {
+		return o.Keys[key%len(o.Keys)]
+	}
+	return "load-key-" + strconv.Itoa(key)
 }
 
 // Run replays the trace and returns one result per request, in trace order. Cancelling ctx stops
@@ -128,7 +139,7 @@ func one(ctx context.Context, c *http.Client, t *trace.Trace, o Options, start t
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer load-key-"+strconv.Itoa(r.Key))
+	req.Header.Set("Authorization", "Bearer "+o.bearer(r.Key))
 	req.Header.Set("CF-Connecting-IP", fmt.Sprintf("10.%d.%d.%d", r.IP>>16&255, r.IP>>8&255, r.IP&255))
 	if !sleep(ctx, time.Until(plan)) {
 		return
