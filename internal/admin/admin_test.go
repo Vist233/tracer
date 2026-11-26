@@ -215,3 +215,57 @@ func TestBadInputs(t *testing.T) {
 		t.Fatalf("credited twice: %s", b)
 	}
 }
+
+// Refusals in the store's own words: a constraint is the owner's mistake (400), a missing row 404, a name
+// taken 409; nothing reaches the database's error text beyond its message.
+func TestStoreRefusalsReachTheOwner(t *testing.T) {
+	srv, _, _ := setup(t)
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"a"}`)
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"POST", "/admin/accounts", `{"name":"a"}`, 409},
+		{"POST", "/admin/accounts/99/credit", `{"amount_micro_usd":1}`, 404},
+		{"POST", "/admin/accounts/99/credit", `{"amount_micro_usd":1,"id":"x"}`, 404},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":0}`, 400},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":-5}`, 400},
+		{"POST", "/admin/keys", `{"account_id":99}`, 400},
+		{"POST", "/admin/keys", `{"account_id":1,"limits":{"rpm":-1}}`, 400},
+		{"POST", "/admin/keys", `{"account_id":1,"limits":{"models":{"m":{"models":{}}}}}`, 400},
+		{"POST", "/admin/keys", `{"account_id":1,"limits":"60"}`, 400},
+		{"POST", "/admin/keys/99/revoke", ``, 404},
+		{"POST", "/admin/prices", `{"model":"m","input":-1,"cached":0,"output":0,"max_output":1}`, 400},
+		{"POST", "/admin/prices", `{"model":"m","input":1,"cached":0,"output":0,"max_output":0}`, 400},
+	} {
+		if code, body := do(t, srv, c.method, c.path, token, c.body); code != c.want {
+			t.Errorf("%s %s %s: %d, want %d (%.120s)", c.method, c.path, c.body, code, c.want, body)
+		}
+	}
+	// A credit id used again for another amount is a conflict, not a silent success (R4).
+	do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":5,"id":"c1"}`)
+	if code, _ := do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":6,"id":"c1"}`); code != 409 {
+		t.Errorf("reused credit id: %d, want 409", code)
+	}
+}
+
+// With the store unreachable every call answers 500 "store error" and says nothing about the database.
+func TestStoreDownAnswers500(t *testing.T) {
+	srv, st, _ := setup(t)
+	st.Close()
+	for _, c := range []struct{ method, path, body string }{
+		{"POST", "/admin/accounts", `{"name":"a"}`},
+		{"GET", "/admin/accounts", ``},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":1}`},
+		{"POST", "/admin/keys", `{"account_id":1}`},
+		{"GET", "/admin/keys", ``},
+		{"POST", "/admin/keys/1/revoke", ``},
+		{"POST", "/admin/prices", `{"model":"m","input":1,"cached":0,"output":1,"max_output":1}`},
+		{"GET", "/admin/audit", ``},
+	} {
+		code, body := do(t, srv, c.method, c.path, token, c.body)
+		if code != 500 || !strings.Contains(body, "store error") || strings.Contains(body, "pool") {
+			t.Errorf("%s %s: %d %s", c.method, c.path, code, body)
+		}
+	}
+}
