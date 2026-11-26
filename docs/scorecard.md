@@ -169,6 +169,52 @@ Microbenchmarks (same VM shape as §1.5, but a faster draw: compare ratios, not 
 | `Who` / `Decide10` / `ReserveSuccess` / `Run8K` | 0.36 / 0.22 / 0.21 / 2.8 µs | |
 | `Observe` / `CounterInc` | 19.8 / 7.45 ns, 0 allocs | |
 
+### 1.7 Full Linux release run on Tracer (Colab 5 `lgw-rel4`, 2026-11-26, commit `37a9235` + `02a4580` re-check)
+
+Environment: same 8 vCPU Intel Xeon 2.20 GHz, 50 GB RAM, Linux amd64, Go 1.26.11, native PostgreSQL and Redis (`--maxmemory-policy noeviction`), after merging `fix-review4` (`d93ad5d`, BUG-57..64 & BUG-67), renaming the project to Tracer (`883a994`, module `github.com/Vist233/tracer`), and enabling cross-package `-coverpkg` coverage (`37a9235`). Logs: `bin/colab5/` (local, not committed). Colab session `lgw-rel4` stopped after verification.
+
+**46 of 48 steps passed** (`RELEASE-EXIT 1`; Docker steps skipped: no Docker on Colab; `live` not run). Both failures (`stores` and `races-cpu8-3`) were the **same test bug** (`TestMoneySharedByTwoGatewaysWithTheDatabase`: `answered 100, refused 200, other 0, balance 1 (held 1)`, 0 data races, all 3 equations held): `paid()` called `call()`, which closed `resp.Body` immediately after 200 headers; under `-race` load, 1 of 100 streams disconnected after 1 content event and settled from the D-43 low estimate (cost 1 instead of 2). Fixed in `02a4580` (`paid()` uses `callWhole()`, along with BUG-65 and BUG-66) and verified immediately:
+- **Linux (`lgw-rel4`, before shutdown)**: `TestMoneySharedByTwoGatewaysWithTheDatabase -race -count=10 -cpu 8` **10/10 PASS**; full `stores` step (`internal/store`, `internal/admin`, `cmd/tracer` with PG + Redis + `TRACER_SLOW=1`) **100% PASS** (`kill -9` lease returned in `1m0s`, `TestBUG63`/`TestBUG67`/`TestTwoBudgetsShareRedis` ok).
+- **Local macOS Docker (`02a4580`)**: `TestPostgresStoppedUnderLoadWithTheDatabase` PASS (5,979 ok, 3,348 503, 1,644 503 after stale window, 5,980 charged, exact balance 988,040); `TestRedisStoppedUnderLoadWithTheDatabase` PASS (1,790 ok during outage, 24 fallbacks, 20/20 ok after restart + 1.5 s cooldown with 0 additional fallbacks — BUG-66 verified); `make check` 18/18 ok.
+
+| Check | Result | Key numbers |
+|---|---|---|
+| `format`, `vet`, `linux`, `static`, `staticcheck`, `govulncheck` | 6/6 ok | 0 staticcheck warnings; **0 vulnerabilities** |
+| `unit-race`, `user-races`, `e2e` | 3/3 ok | e2e flaky 240/300, heap +64.6 KB/stream |
+| `stores` (PG + Redis) | fail → **ok on `02a4580`** | `paid()` test bug only; re-verified 10/10 (`-race -cpu 8`) + full `stores` on Linux + local Docker outage tests |
+| `races-cpu1/4/8` × 5 | 14/15 ok (**0 data races**) | `races-cpu8-3` hit the same `paid()` test bug; 0 race reports across all 15 runs |
+| `interleavings` (depth 11) | ok | **10,697,813 histories**, 0 violations |
+| `mutations` | ok | **23/23 caught** |
+| `users-long`, `large-race`, `corpus` | 3/3 ok | 0 leaks |
+| 60 s fuzzing (9 targets) | **9/9 ok** | 0 failures |
+| `stress` plain | ok | Hold **5,000 streams**: 0 bad, heap +67.4 KB, **RSS +74.5 KB/stream**, probe TTFT p50 +0.45 ms; Overload 7,500 vs 5,000 cap → 2,500 refused (**p50 320 µs**, p99 14.59 ms); Chaos 2 min: **45,744 reqs**, 0 panics |
+| `stress` race | ok | Hold 1,500, 0 bad; Overload 800 refused (p50 640 µs); Chaos 5 min: **114,216 reqs, 0 race reports, 0 panics** |
+| Statement coverage (`-coverpkg`, PG + Redis) | **92.9% total** | cross-package total across `./internal/...` and `./cmd/...` |
+
+Experiments (3 repeats, median; overload 2):
+
+| Experiment | Result | Note |
+|---|---|---|
+| `repeatable` a / b | 100% / 100%, TTFT p50 165.86 vs 168.21 ms (+1.4%) | within ±5% |
+| `flaky` one / two | **80.0% / 100.0%** (16,885/16,885) | matches 80% ceiling; 100% with failover |
+| `limit` direct / gateway | 83.1% / 80.2%, **19.3% fewer upstream calls** (14,598 vs 18,089) | |
+| `failover` one / two | **80.6% / 100.0%** (35,975/35,975), **1.101** sends/req | mark 1.12 |
+| `overload` cap500 at 200/s | peak open exactly 500, TTFT p99 71.93 ms vs 76.38 ms uncapped (1,030 open) | |
+| `burst` 200 / 500/s | **100% / 100%** (47,779/47,779), overhead mean 0.11–0.12 ms | |
+
+Microbenchmarks (Linux Intel Xeon 2.20 GHz, Go 1.26.11, `bin/colab5/bench/release.txt`):
+
+| Benchmark | Colab 5 (median of 5) | Note |
+|---|---|---|
+| `ParseChat8K` vs `StdlibUnmarshal8K` | **30.1 µs, 688 B** vs 207.3 µs, 33.1 KB | **6.9× faster, 48× less memory** |
+| `Valid32KB` vs stdlib | **29.1 µs (1.09 GB/s)** vs 96.6 µs | 3.3× |
+| `Translate` 2 KB / 31 KB / 800 KB | **0.71 / 0.72 / 0.73 µs, 536 B** | O(1) |
+| `TakeSettleLimits` / `TakeSettleMoney` | **0.98 µs** / **3.55 µs** (1,547 B, 26 allocs) | ≪ 50 µs target |
+| `RedisTake` (local Redis, Lua) | 53.4 µs | once per block |
+| `Flush1000` (PG) | 33.1 µs/entry | background |
+| `Who` / `Decide10` / `ReserveSuccess` / `Run8K` | 0.36 / 0.23 / 0.22 / 2.93 µs | |
+| `Observe` / `CounterInc` | 19.8 / 7.47 ns, 0 allocs | |
+
 ## 2. Billing under concurrency (the hot-account problem)
 
 One key, 500 concurrent requests; then 10,000 keys with light load each.
