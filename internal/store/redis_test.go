@@ -189,3 +189,24 @@ func TestBUG59And62ARedisThatDoesNotAnswer(t *testing.T) {
 		t.Fatalf("a take waited %v, its deadline was 50 ms", d)
 	}
 }
+
+// R-d: with Redis gone every call says so with an error (the caller then counts here); an acquire that failed
+// never reports the slot as held.
+func TestRedisDownEveryCallFails(t *testing.T) {
+	cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	l, warning, err := OpenRedis(cctx, "redis://127.0.0.1:1/0")
+	if err != nil || warning == "" {
+		t.Fatalf("%v %q", err, warning)
+	}
+	defer l.Close()
+	if ok, err := l.Acquire(cctx, "x", "id", 5, time.Minute); err == nil || ok {
+		t.Errorf("acquire: %v %v", ok, err)
+	}
+	if err := l.Release(cctx, "x", "id"); err == nil {
+		t.Error("release reported success")
+	}
+	if got, _, err := l.Take(cctx, "x", 10, time.Minute, 1, 1); err == nil || got != 0 {
+		t.Errorf("take: %d %v", got, err)
+	}
+}
