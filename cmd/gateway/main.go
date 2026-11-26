@@ -19,6 +19,7 @@ import (
 
 	"llmgateway/internal/admin"
 	"llmgateway/internal/auth"
+	"llmgateway/internal/budget"
 	"llmgateway/internal/clock"
 	"llmgateway/internal/config"
 	"llmgateway/internal/dispatch"
@@ -87,24 +88,35 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		return err
 	}
 	defer d.Close()
-	// Keys are checked in the server before the body (auth); budget joins here in v2a-2 (D-58).
-	pl, err := pipeline.New(clk, parse.Stage{Clock: clk}, d)
-	if err != nil {
-		return err
-	}
-	rec := observe.New(reg, reqlog, clk, pl.Names())
-
+	// Keys are checked in the server before the body (auth); with a store, the budget stage admits each request
+	// between parse and dispatch, and its loop talks to PostgreSQL in the background (D-58, D-62).
+	stages := []pipeline.Stage{parse.Stage{Clock: clk}}
 	var who func(http.Header, time.Time) (*reqctx.Principal, *protocol.Error)
 	var adminAPI http.Handler
+	stopBudget := func() {}
 	if cfg.Store.PostgresURL != "" {
-		st, keys, closeStore, err := openKeys(ctx, cfg, logger, reg)
+		bud := budget.New(budget.Options{Clock: clk, Reg: reg, StreamTotal: t.StreamTotal.Std(), NonStreamTotal: t.NonStreamTotal.Std()})
+		st, keys, closeStore, err := openKeys(ctx, cfg, logger, reg, bud.SetPrices)
 		if err != nil {
 			return err
 		}
 		defer closeStore()
+		bud.UseBank(st)
 		who = keys.Who
 		adminAPI = admin.Handler(st, cfg.Store.AdminToken)
+		stages = append(stages, &budget.Stage{B: bud, ReserveBytesPerToken: cfg.Estimate.ReserveBytesPerToken})
+		bctx, cancel := context.WithCancel(context.Background()) // outlives ctx: the loop flushes after the drain
+		done := make(chan struct{})
+		go func() { defer close(done); bud.Run(bctx) }() // stopped by stopBudget, after the server drained
+		reg.GaugeFunc("llmgw_budget_pending_charges", "Charges waiting for the flush.", func() float64 { return float64(bud.Pending()) })
+		stopBudget = func() { cancel(); <-done }
 	}
+	stages = append(stages, d)
+	pl, err := pipeline.New(clk, stages...)
+	if err != nil {
+		return err
+	}
+	rec := observe.New(reg, reqlog, clk, pl.Names())
 
 	start := time.Now().Unix()
 	srv, err := server.New(server.Options{
@@ -132,9 +144,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	for {
 		select {
 		case <-ctx.Done():
-			return srv.Shutdown()
+			err := srv.Shutdown()
+			stopBudget() // after the drain: every request has settled; flush once more and give the leases back
+			return err
 		case err := <-srv.Err():
 			_ = srv.Shutdown()
+			stopBudget()
 			return fmt.Errorf("listener failed: %w", err)
 		case next := <-reload:
 			// Channels and routing only; a bad file changes nothing.
@@ -151,7 +166,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 
 // openKeys connects to PostgreSQL, brings the schema up to date, loads the keys and reloads them every
 // key_reload until ctx ends. Without keys at start the gateway does not start: it cannot tell anybody apart.
-func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *telemetry.Registry) (*store.Store, *auth.Keys, func(), error) {
+func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *telemetry.Registry, setPrices func(map[string]budget.Price)) (*store.Store, *auth.Keys, func(), error) {
 	st, err := store.Open(ctx, cfg.Store.PostgresURL, cfg.Store.Instance)
 	if err != nil {
 		return nil, nil, nil, err
@@ -171,6 +186,11 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 			return err
 		}
 		keys.Load(entries(snap, func(id int64, err error) { logger.Error("key left out: bad limits", "key_id", id, "err", err) }))
+		prices := make(map[string]budget.Price, len(snap.Prices))
+		for _, p := range snap.Prices {
+			prices[p.Model] = budget.Price{Input: p.Input, Cached: p.Cached, Output: p.Output, MaxOutput: int64(p.MaxOutput)}
+		}
+		setPrices(prices)
 		return nil
 	}
 	if err := load(); err != nil {

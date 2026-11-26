@@ -114,6 +114,10 @@ func New(o Options) *Budget {
 	return b
 }
 
+// UseBank sets where money is, before Run and before the first request (the store is opened after the budget,
+// because loading its snapshot sets the prices).
+func (b *Budget) UseBank(k Bank) { b.o.Bank = k }
+
 // SetPrices replaces the price table (from a snapshot). A request keeps the price it was admitted with.
 func (b *Budget) SetPrices(p map[string]Price) { b.prices.Store(&p) }
 
