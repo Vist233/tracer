@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -16,8 +17,46 @@ import (
 //
 // Every statement is one round trip and can be repeated without harm.
 
+// DeadAfter is how long a process may stay silent before any other process gives its leases back. Beat runs every
+// BeatEvery; a process whose last beat succeeded longer than DeadAfter/2 ago must stop charging from its leases
+// (budget does), so a process that is only cut off never spends money that was already given back.
+const (
+	BeatEvery = 10 * time.Second
+	DeadAfter = time.Minute
+)
+
+// Beat says this process is alive.
+func (s *Store) Beat(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO instances (instance, boot) VALUES ($1, $2)
+ON CONFLICT (instance, boot) DO UPDATE SET beat = now()`, s.ID.Instance, s.ID.Boot)
+	if err != nil {
+		return fmt.Errorf("store: beat: %w", err)
+	}
+	return nil
+}
+
+// ReleaseDead gives back the leases of every other process silent for longer than after, and forgets those
+// processes. Charges they had not flushed are lost; we pay them (P4-5). It returns how much money came back.
+func (s *Store) ReleaseDead(ctx context.Context, after time.Duration) (int64, error) {
+	var back int64
+	err := s.pool.QueryRow(ctx, `
+WITH dead AS (
+  DELETE FROM instances WHERE beat < now() - make_interval(secs => $3) AND NOT (instance = $1 AND boot = $2)
+  RETURNING instance, boot),
+l AS (DELETE FROM leases USING dead WHERE leases.instance = dead.instance AND leases.boot = dead.boot
+      RETURNING leases.account_id, leases.amount),
+s AS (SELECT account_id, sum(amount)::bigint AS amount FROM l GROUP BY account_id),
+u AS (UPDATE accounts SET held = held - s.amount FROM s WHERE accounts.id = s.account_id RETURNING s.amount)
+SELECT coalesce(sum(amount), 0)::bigint FROM u`, s.ID.Instance, s.ID.Boot, after.Seconds()).Scan(&back)
+	if err != nil {
+		return 0, fmt.Errorf("store: release dead: %w", err)
+	}
+	return back, nil
+}
+
 // Grant moves up to want of an account's available money (balance − held) into this process's lease, but only
 // if at least min is available. It returns what was granted (0: not enough; the account may also be frozen).
+// It also beats: a lease never exists without a recent beat of its holder.
 func (s *Store) Grant(ctx context.Context, account, want, min int64) (int64, error) {
 	var got int64
 	err := s.pool.QueryRow(ctx, `
@@ -28,8 +67,9 @@ WITH s AS (
 a AS (UPDATE accounts SET held = held + s.g FROM s WHERE accounts.id = s.id RETURNING s.g),
 i AS (INSERT INTO leases (account_id, instance, boot, amount) SELECT $1, $4, $5, g FROM a
       ON CONFLICT (account_id, instance, boot) DO UPDATE SET amount = leases.amount + EXCLUDED.amount, updated_at = now()
-      RETURNING 1)
-SELECT g FROM a, (SELECT count(*) FROM i) AS done`, account, want, min, s.ID.Instance, s.ID.Boot).Scan(&got)
+      RETURNING 1),
+b AS (INSERT INTO instances (instance, boot) VALUES ($4, $5) ON CONFLICT (instance, boot) DO UPDATE SET beat = now() RETURNING 1)
+SELECT g FROM a, (SELECT count(*) FROM i) AS done, (SELECT count(*) FROM b) AS beat`, account, want, min, s.ID.Instance, s.ID.Boot).Scan(&got)
 	if err == pgx.ErrNoRows {
 		return 0, nil
 	}
@@ -120,7 +160,8 @@ UPDATE accounts SET held = held - l.amount FROM l WHERE accounts.id = $1`, accou
 func (s *Store) ReleaseEarlierBoots(ctx context.Context) (int64, error) {
 	var back int64
 	err := s.pool.QueryRow(ctx, `
-WITH l AS (DELETE FROM leases WHERE instance = $1 AND boot <> $2 RETURNING account_id, amount),
+WITH i AS (DELETE FROM instances WHERE instance = $1 AND boot <> $2),
+l AS (DELETE FROM leases WHERE instance = $1 AND boot <> $2 RETURNING account_id, amount),
 s AS (SELECT account_id, sum(amount)::bigint AS amount FROM l GROUP BY account_id),
 u AS (UPDATE accounts SET held = held - s.amount FROM s WHERE accounts.id = s.account_id RETURNING s.amount)
 SELECT coalesce(sum(amount), 0)::bigint FROM u`, s.ID.Instance, s.ID.Boot).Scan(&back)
