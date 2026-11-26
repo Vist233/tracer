@@ -19,6 +19,7 @@ import (
 var goroutineOwners = map[string]string{
 	"internal/server/server.go":        "listeners, stopped by Shutdown",
 	"internal/telemetry/requestlog.go": "log writer and compression, stopped by Close",
+	"internal/journal/journal.go":      "journal writer, stopped by Close",
 }
 
 // timeNowAllowed lists files that may call time.Now directly: real socket deadlines must use real

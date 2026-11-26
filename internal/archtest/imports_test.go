@@ -38,6 +38,7 @@ var allowed = map[string][]string{
 	"dispatch": {"reqctx", "protocol", "telemetry", "clock", "provider", "capacity", "route", "proxy"},
 	// background and side modules (D-58: store implements budget's port; admin writes through store)
 	"observe": {"reqctx", "protocol", "telemetry", "clock"},
+	"journal": {"telemetry"},
 	"store":   {"budget"},
 	"admin":   {"store", "auth", "reqctx"},
 }
