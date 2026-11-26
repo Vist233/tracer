@@ -100,7 +100,8 @@ func request(a []string) (method, path string, body []byte, note string, err err
 		}
 		fs := flag.NewFlagSet("account credit", flag.ContinueOnError)
 		id := fs.String("id", "", "idempotency id (generated if omitted)")
-		if err := fs.Parse(a[min(4, len(a)):]); err != nil {
+		words, err := parse(fs, a[min(4, len(a)):])
+		if err != nil {
 			return "", "", nil, "", err
 		}
 		cid := *id
@@ -112,7 +113,7 @@ func request(a []string) (method, path string, body []byte, note string, err err
 			cid = hex.EncodeToString(b[:])
 		}
 		return "POST", "/admin/accounts/" + at(2) + "/credit",
-			enc(map[string]any{"amount_micro_usd": amount, "id": cid, "note": strings.Join(fs.Args(), " ")}),
+			enc(map[string]any{"amount_micro_usd": amount, "id": cid, "note": strings.Join(words, " ")}),
 			"credit id: " + cid, nil
 	case "key add":
 		id, err := num(at(2))
@@ -124,14 +125,14 @@ func request(a []string) (method, path string, body []byte, note string, err err
 		channels := fs.String("channels", "", "granted plan channels, comma separated")
 		limits := fs.String("limits", "", "JSON object")
 		expires := fs.String("expires", "", "RFC 3339 time")
-		rest := a[3:]
-		name := ""
-		if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
-			name, rest = rest[0], rest[1:]
-		}
-		if err := fs.Parse(rest); err != nil {
+		words, err := parse(fs, a[3:])
+		if err != nil {
 			return "", "", nil, "", err
 		}
+		if len(words) > 1 {
+			return "", "", nil, "", fmt.Errorf("key add takes one NAME, got %q", words)
+		}
+		name := strings.Join(words, "")
 		in := map[string]any{"account_id": id, "name": name, "models": split(*models), "channels": split(*channels)}
 		if *limits != "" {
 			if !json.Valid([]byte(*limits)) {
@@ -177,6 +178,20 @@ func request(a []string) (method, path string, body []byte, note string, err err
 		return "GET", "/admin/audit?limit=" + n, nil, "", nil
 	}
 	return "", "", nil, "", errors.New("commands: account add|list|credit, key add|list|revoke, price add, audit")
+}
+
+// parse reads flags wherever they are among the words and returns the words: the standard parser stops at
+// the first word, so a flag after it was taken as a word (BUG-45).
+func parse(fs *flag.FlagSet, args []string) (words []string, err error) {
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return words, nil
+		}
+		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
+	}
 }
 
 func split(s string) []string {

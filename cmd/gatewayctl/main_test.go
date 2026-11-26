@@ -31,6 +31,9 @@ func TestCommands(t *testing.T) {
 		{"account add alice owner", `POST /admin/accounts {"name":"alice","owner":true}`},
 		{"account list", `GET /admin/accounts `},
 		{"account credit 1 5000000 -id c1 first top up", `POST /admin/accounts/1/credit {"amount_micro_usd":5000000,"id":"c1","note":"first top up"}`},
+		// Flags may come after the words too: a flag after them was read as words, so the id was lost (BUG-45).
+		{"account credit 1 5000000 first top up -id c2", `POST /admin/accounts/1/credit {"amount_micro_usd":5000000,"id":"c2","note":"first top up"}`},
+		{"key add 1 -models qwen3.6 agent", `POST /admin/keys {"account_id":1,"channels":[],"models":["qwen3.6"],"name":"agent"}`},
 		{"key add 1 agent -models qwen3.6 -limits {\"rpm\":60}", `POST /admin/keys {"account_id":1,"channels":[],"limits":{"rpm":60},"models":["qwen3.6"],"name":"agent"}`},
 		{"key list 1", `GET /admin/keys?account_id=1 `},
 		{"key revoke 7", `POST /admin/keys/7/revoke `},
@@ -95,5 +98,12 @@ func TestR3AccountCreditSendsID(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "ord-7") {
 		t.Fatalf("stderr did not print explicit id: %q", errOut.String())
+	}
+}
+
+// BUG-45: key add takes one name; a second word is refused, not dropped.
+func TestBUG45KeyAddRefusesTwoNames(t *testing.T) {
+	if _, _, _, _, err := request(strings.Fields("key add 1 agent -models a extra")); err == nil {
+		t.Fatal("a second name was accepted")
 	}
 }
