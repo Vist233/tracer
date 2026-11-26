@@ -1,0 +1,29 @@
+# Local deployment test (D-61): two gateways sharing PostgreSQL and Redis, in front of mockllm. Only the public
+# ports are published, on 127.0.0.1; admin and ops stay on each container's loopback (the launch gate) and are
+# reached by running gatewayctl inside a gateway's network namespace. Run by scripts/deploy-test.sh.
+name: llmgw-deploy
+services:
+  pg:
+    image: postgres:18
+    environment: {POSTGRES_HOST_AUTH_METHOD: trust, POSTGRES_DB: llmgw}
+    ports: ["127.0.0.1:25432:5432"]
+  redis:
+    image: redis:7.4
+    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+  mock:
+    image: llmgw-deploy-bin
+    command: ["/mockllm", "-addr", "0.0.0.0", "-port", "18101", "-admin-port", "18100", "-backends", "1"]
+  gw1: &gw
+    image: llmgw-deploy-bin
+    command: ["/gateway", "-config", "/cfg/gw1.json"]
+    environment:
+      LLMGW_PG_URL: postgres://postgres@pg:5432/llmgw?sslmode=disable
+      LLMGW_REDIS_URL: redis://redis:6379/0
+      LLMGW_ADMIN: deploy-admin-token-0123456789-0123456789
+    ports: ["127.0.0.1:28080:8080"]
+    depends_on: [pg, redis, mock]
+    restart: on-failure # PostgreSQL may not accept connections yet when the gateway starts
+  gw2:
+    <<: *gw
+    command: ["/gateway", "-config", "/cfg/gw2.json"]
+    ports: ["127.0.0.1:28180:8080"]
