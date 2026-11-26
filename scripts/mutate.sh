@@ -45,6 +45,13 @@ mut 'waiting needs are not added (BUG-49)' 's/w\.need \+= worst/w.need = max(w.n
 f=internal/budget/sync.go
 mut 'a failed flush drops its charges (R-a)' 's/b\.entries, b\.attempts = append\(es, b\.entries\.\.\.\), append\(as, b\.attempts\.\.\.\)/_ = as/'
 mut 'a fresh grant keeps other blocks (R1)' 's/if g\.Fresh \{/if false {/'
+mut 'a wanted give-back leaves the spare in reach (BUG-48)' 's/\t\t\tw\.lease -= spare \/\/ out of reach/\t\t\t_ = spare \/\/ out of reach/'
+mut 'a beat keeps the lease memory had (R-c)' 's/\t\tw\.lease = leases\[w\.account\] .*\n//'
+mut 'a fresh grant adds to the lease memory had (R1)' 's/w\.lease, w\.elsewhere, w\.granted = g\.Lease, g\.Elsewhere, g\.Got/w.lease, w.elsewhere, w.granted = w.lease+g.Got, g.Elsewhere, g.Got/'
+mut 'a lease no wallet knows is kept (BUG-64)' 's/_ = b\.o\.Bank\.GiveBack\(sctx, account\)\n/_ = sctx\n/'
+mut 'shutdown gives back what memory holds (BUG-68)' 's/give\[account\] = lease > 0/give[account] = lease < 0/'
+mut 'a failed grant says "no money" (R-d)' 's/\t\tw\.failed = err != nil\n//'
+mut 'a flush ignores the lease it reports (R-c)' 's/\t\tif l, ok := leases\[account\]; ok \{\n\t\t\tw\.lease = l\n\t\t\}\n/\t\t_ = leases\n/'
 f=internal/budget/bucket.go
 mut 'shared refunds unbounded (BUG-51)' 's/l\.have = min\(l\.have\+n, l\.block\(1\)\)/l.have += n/'
 exit $failed

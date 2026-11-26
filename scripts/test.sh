@@ -74,7 +74,7 @@ else
   for cpu in 1 4 8; do for rep in 1 2 3 4 5; do
     step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/tracer"
   done; done
-  step interleavings "TRACER_DEPTH=11 go test -count=1 -v -timeout 30m -run EveryInterleaving ./internal/capacity"
+  step interleavings "TRACER_DEPTH=11 go test -count=1 -v -timeout 30m -run EveryInterleaving ./internal/capacity && TRACER_DEPTH=8 go test -count=1 -v -timeout 60m -run EveryInterleavingOfMoney ./internal/budget"
   step mutations   'scripts/mutate.sh'
   step users-long  "go test -race -count=5 -v -timeout 30m -run 'Users|Chaos|Probe|Reload' ./internal/dispatch ./internal/capacity"
   step large-race  "go test -race -count=3 -v -timeout 30m -run 'LargeInputs' ./cmd/tracer"

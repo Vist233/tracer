@@ -325,23 +325,40 @@ func (b *Budget) retryReleases(ctx context.Context) {
 	}
 }
 
-// shutdown flushes once more and gives every lease back, with a fresh deadline (ctx is already over).
+// shutdown flushes once more and gives every lease back, with a fresh deadline (ctx is already over). What to
+// give back comes from PostgreSQL (R-c): memory can hold less than the database after a grant whose reply was
+// lost (BUG-68). Without an answer, the wallets with a lease are given back; the rest ends at the minute (R-b).
 func (b *Budget) shutdown() {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*stmtLimit)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*stmtLimit)
 	defer cancel()
 	b.flush(ctx)
+	give := map[int64]bool{}
+	if leases, _, err := b.o.Bank.Beat(ctx); err == nil {
+		for account, lease := range leases {
+			give[account] = lease > 0
+		}
+	}
 	for _, w := range b.list() {
 		w.mu.Lock()
-		lease := w.lease
+		give[w.account] = give[w.account] || w.lease != 0
 		w.mu.Unlock()
-		if lease != 0 {
-			if b.o.Bank.GiveBack(ctx, w.account) == nil {
+	}
+	for account, yes := range give {
+		if yes && b.o.Bank.GiveBack(ctx, account) == nil {
+			if w := b.find(account); w != nil {
 				w.mu.Lock()
 				w.lease = 0
 				w.mu.Unlock()
 			}
 		}
 	}
+}
+
+// find returns the account's wallet if there is one, without creating it.
+func (b *Budget) find(account int64) *wallet {
+	b.wmu.RLock()
+	defer b.wmu.RUnlock()
+	return b.wallets[account]
 }
 
 // Pending reports how many charges wait for the flush, for tests and a gauge.
