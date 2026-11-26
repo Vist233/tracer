@@ -261,7 +261,8 @@ UPDATE accounts SET held = held - l.amount FROM l WHERE accounts.id = $1`, accou
 }
 
 // Credit adds money to an account, with its entry and audit row, in one transaction. id makes a retry harmless:
-// a credit with an id already used changes nothing ("" gives each call a new id).
+// a credit with the same id, account and amount changes nothing; reusing an id for another account or amount
+// returns ErrConflict (R4). "" gives each call a new id.
 func (s *Store) Credit(ctx context.Context, actor string, account, amount int64, note, id string) error {
 	if amount <= 0 {
 		return fmt.Errorf("store: a credit must be positive")
@@ -285,8 +286,19 @@ SELECT $1, id, 'credit', $3, $4 FROM accounts WHERE id = $2 ON CONFLICT (request
 			_, err = tx.Exec(ctx, `UPDATE accounts SET balance = balance + $2 WHERE id = $1`, account, amount)
 		} else {
 			var n int
-			if tx.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE id = $1`, account).Scan(&n); n == 0 {
+			if err = tx.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE id = $1`, account).Scan(&n); err != nil {
+				return "", nil, err
+			}
+			if n == 0 {
 				err = ErrNotFound
+			} else {
+				var prevAccount, prevAmount int64
+				if err = tx.QueryRow(ctx, `SELECT account_id, amount FROM entries WHERE request_id = $1 AND kind = 'credit'`, "credit-"+id).Scan(&prevAccount, &prevAmount); err != nil {
+					return "", nil, err
+				}
+				if prevAccount != account || prevAmount != amount {
+					err = fmt.Errorf("%w: credit id %q already used for account %d amount %d", ErrConflict, id, prevAccount, prevAmount)
+				}
 			}
 		}
 		return fmt.Sprintf("account/%d", account), map[string]any{"amount_micro_usd": amount, "note": note, "id": id, "new": tag.RowsAffected() == 1}, err

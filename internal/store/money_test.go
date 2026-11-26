@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -229,6 +230,35 @@ func TestFrozenAndMissingAccountsGetNothing(t *testing.T) {
 	}
 	if err := s.Credit(ctx, "t", 999, 5, "", ""); err == nil {
 		t.Fatal("credit to a missing account")
+	}
+}
+
+// R4: reusing a credit id for another account or a different amount answered success and changed nothing.
+// An id belongs to one (account, amount): repeating it is harmless, reusing it for something else is ErrConflict.
+func TestR4ReusedCreditIDForAnotherAccountOrAmountConflicts(t *testing.T) {
+	s, _, acct1 := funded(t, 1000)
+	ctx := context.Background()
+	acct2, err := s.CreateAccount(ctx, "t", "b", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Credit(ctx, "t", acct1, 500, "first", "ord-42"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Credit(ctx, "t", acct1, 500, "retry", "ord-42"); err != nil {
+		t.Fatalf("same account and amount should be idempotent: %v", err)
+	}
+	if err := s.Credit(ctx, "t", acct1, 999, "wrong amount", "ord-42"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("same id, different amount: got %v, want ErrConflict", err)
+	}
+	if err := s.Credit(ctx, "t", acct2, 500, "wrong account", "ord-42"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("same id, different account: got %v, want ErrConflict", err)
+	}
+	if tot := equations(t, s, acct1); tot.Balance != 1500 {
+		t.Fatalf("acct1: %+v", tot)
+	}
+	if tot := equations(t, s, acct2); tot.Balance != 0 {
+		t.Fatalf("acct2: %+v", tot)
 	}
 }
 
