@@ -62,6 +62,9 @@ else
   step repeatable  'make load SPEC=repeatability'
   for e in flaky limit failover overload burst; do step "experiment-$e" "make load SPEC=$e"; done
   step bench       'scripts/bench.sh release'
+  # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
+  # stores when their containers run.
+  step coverage    "LLMGW_PG_URL='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >/dev/null && go tool cover -func=$out/cover.out | tail -1 && go test -short -count=1 -cover ./internal/... ./cmd/... 2>&1 | grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
   if docker info >/dev/null 2>&1; then
     step docker-tests  'scripts/docker.sh test'
     step docker-stress 'scripts/docker.sh stress'

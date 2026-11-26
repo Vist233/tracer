@@ -92,6 +92,9 @@ func TestAWholeLife(t *testing.T) {
 	if code, _ := do(t, srv, "POST", "/admin/accounts/9/credit", token, `{"amount_micro_usd":1}`); code != 404 {
 		t.Fatalf("credit to a missing account: %d", code)
 	}
+	if code, b := do(t, srv, "GET", "/admin/accounts", token, ""); code != 200 || !strings.Contains(b, `"balance_micro_usd":5000000`) || !strings.Contains(b, `"name":"alice"`) {
+		t.Fatalf("accounts: %d %s", code, b)
+	}
 	if code, _ := do(t, srv, "POST", "/admin/accounts", token, `{"name":"alice"}`); code != 409 {
 		t.Fatalf("duplicate account: %d", code)
 	}
