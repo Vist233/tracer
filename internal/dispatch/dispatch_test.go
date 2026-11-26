@@ -282,8 +282,8 @@ func TestReloadKeepsWhatDidNotChange(t *testing.T) {
 	if err := s.Load(sp, map[string][]string{"pub": {"a", "b"}}, proxy.UpstreamOptions{MaxIdleConns: 1}); err != nil {
 		t.Fatal(err)
 	}
-	okA, _ := s.tab.Load().channels["a"].cap.Ready("pub", t0)
-	okB, _ := s.tab.Load().channels["b"].cap.Ready("pub", t0)
+	okA, _ := ready(s, "a", "pub", t0)
+	okB, _ := ready(s, "b", "pub", t0)
 	if !okA || okB || s.tab.Load().channels["b"].up != before {
 		t.Fatalf("a ready %v, b ready %v", okA, okB)
 	}
@@ -590,7 +590,7 @@ func TestBUG24AnOldTableSaysNothingAboutTheNewKey(t *testing.T) {
 	if len(rc.Decision.Attempts) != 2 {
 		t.Fatalf("%+v", rc.Decision.Attempts)
 	}
-	if ok, until := s.tab.Load().channels["b"].cap.Ready("pub", t0); !ok {
+	if ok, until := ready(s, "b", "pub", t0); !ok {
 		t.Fatalf("the new key rests until %v", until)
 	}
 	idle(t, s)

@@ -22,7 +22,9 @@ import (
 	"time"
 )
 
-// Channel is the state of one configured channel and the models on it. The zero value is ready.
+// Channel is the state of one configured channel and the models on it, named by the upstream model: a
+// changed mapping is a new place, and a request still on the old mapping can only teach the old one (BUG-46).
+// The zero value is ready.
 type Channel struct {
 	whole  place
 	mu     sync.RWMutex
@@ -79,15 +81,6 @@ func (c *Channel) model(name string) *place {
 		c.models[name] = p
 	}
 	return p
-}
-
-// ResetModel drops the per-model state for name (e.g. its upstream model mapping changed, R6),
-// leaving channel-wide state and other models untouched. Any in-flight lease on the old place
-// finishes against it cleanly without affecting the fresh place.
-func (c *Channel) ResetModel(name string) {
-	c.mu.Lock()
-	delete(c.models, name)
-	c.mu.Unlock()
 }
 
 // Lease is one request's hold on a channel and a model. Its methods belong to the request's goroutine; ending

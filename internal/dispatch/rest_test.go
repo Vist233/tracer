@@ -28,8 +28,14 @@ func runOne(t *testing.T, s *Stage) {
 	rc.Finish()
 }
 
+// ready asks a channel about a public model, through its current mapping.
+func ready(s *Stage, id, model string, now time.Time) (bool, time.Time) {
+	ch := s.tab.Load().channels[id]
+	return ch.cap.Ready(ch.Models[model], now)
+}
+
 func resting(s *Stage, id string, now time.Time) (bool, time.Time) {
-	ok, until := s.tab.Load().channels[id].cap.Ready("pub", now)
+	ok, until := ready(s, id, "pub", now)
 	return !ok, until
 }
 
@@ -246,10 +252,10 @@ func TestR6MappingChangeKeepsChannelAndOtherModels(t *testing.T) {
 		if err := s.Load(sp, routing, opts); err != nil {
 			t.Fatal(err)
 		}
-		if ok, _ := s.tab.Load().channels["a"].cap.Ready("pub", clk.Now()); !ok {
+		if ok, _ := ready(s, "a", "pub", clk.Now()); !ok {
 			t.Fatal("changed model pub still resting")
 		}
-		if ok, _ := s.tab.Load().channels["a"].cap.Ready("other", clk.Now()); ok {
+		if ok, _ := ready(s, "a", "other", clk.Now()); ok {
 			t.Fatal("unchanged model other lost its rest")
 		}
 	})
@@ -291,4 +297,31 @@ func TestR7SlowSingleFailureDoesNotRest(t *testing.T) {
 		t.Fatal("a single 6 s failure rested the place at once")
 	}
 	idle(t, s)
+}
+
+// BUG-46: a request that read the table before a reload still tries the old mapping. Its refusal must rest the
+// old upstream model, not the new one. Places were named by the public model, so the reset of R6 and the
+// switch of tables left a window in which the old mapping's 429 rested the new mapping (failed first).
+func TestBUG46ARefusalOfTheOldMappingDoesNotRestTheNew(t *testing.T) {
+	clk := clock.NewFake(t0)
+	opts := proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}
+	var s *Stage
+	s = stage(t, func(_ context.Context, _ http.ResponseWriter, _ *reqctx.RequestContext, up *proxy.Upstream, _ protocol.Pieces) (proxy.Failure, error) {
+		if up.BaseURL == "http://b.test" { // the first try fails; meanwhile the configuration changes a's mapping
+			sp := specs(t, "b", "a")
+			sp[1].Models = map[string]string{"pub": "a/new"}
+			if err := s.Load(sp, map[string][]string{"pub": {"b", "a"}}, opts); err != nil {
+				t.Error(err)
+			}
+			return proxy.Failure{Status: http.StatusServiceUnavailable}, errUp
+		}
+		return proxy.Failure{Status: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"60"}}}, errUp
+	}, clk, "b", "a")
+	runOne(t, s)
+	if s.tab.Load().channels["a"].Models["pub"] != "a/new" {
+		t.Fatal("the reload did not happen")
+	}
+	if r, _ := resting(s, "a", clk.Now()); r {
+		t.Fatal("the new mapping rests for what the old one did")
+	}
 }

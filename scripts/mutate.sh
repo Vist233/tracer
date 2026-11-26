@@ -1,5 +1,5 @@
 #!/bin/sh
-# Damages internal/capacity on purpose, one rule at a time, and checks that its tests notice. The working tree is
+# Damages internal/capacity (and a rule of internal/dispatch) on purpose, one rule at a time, and checks that its tests notice. The working tree is
 # not touched: the damaged file is an overlay. Exit 1 if a damage survives or no longer applies.
 set -u
 cd "$(dirname "$0")/.."
@@ -11,7 +11,7 @@ mut() { # name perl-expression
   perl -0pe "$2" $f >"$out/m.go"
   if cmp -s $f "$out/m.go"; then echo "NOT APPLIED  $1"; failed=1; return; fi
   printf '{"Replace":{"%s":"%s"}}' "$PWD/$f" "$PWD/$out/m.go" >"$out/o.json"
-  if go test -short -count=1 -overlay "$out/o.json" ./internal/capacity >"$out/m.log" 2>&1; then
+  if go test -short -count=1 -overlay "$out/o.json" "./$(dirname $f)" >"$out/m.log" 2>&1; then
     echo "SURVIVED     $1"; failed=1
   elif grep -q 'build failed' "$out/m.log"; then
     echo "NO BUILD     $1"; failed=1
@@ -33,4 +33,6 @@ mut 'a long silence proves nothing (BUG-29)' 's/silent := r\.Silent > 0/silent :
 mut 'an answer elsewhere does not break a silence (BUG-29)' 's/ && p\.lives == h\.lives//'
 mut 'broken answers end with a beginning one (BUG-28)' 's/row = &p\.cuts/row = &p.strikes/'
 mut 'a whole answer does not end broken ones (BUG-28)' 's/\t\tp\.cuts = streak\{\} \/\/ a whole answer\n//'
+f=internal/dispatch/dispatch.go
+mut 'places named by the public model (BUG-46)' 's/ch\.cap\.(Ready|Reserve)\(ch\.Models\[model\]/ch.cap.$1(model/g'
 exit $failed
