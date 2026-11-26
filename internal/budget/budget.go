@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -183,7 +184,7 @@ func (b *Budget) Take(ctx context.Context, r Request) (*Ticket, *protocol.Error)
 	if t.priced && t.price.MaxOutput > 0 && (out == 0 || out > t.price.MaxOutput) {
 		out = t.price.MaxOutput
 	}
-	t.tokens = r.InTokens + out
+	t.tokens = r.InTokens + min(out, math.MaxInt64-r.InTokens) // saturated: max_tokens may be any int64 (BUG-83)
 	if t.priced && out > 0 && out != r.MaxTokens {
 		t.Cap = out // sent upstream as max_tokens, so the reservation is a bound (BUG-54)
 	}

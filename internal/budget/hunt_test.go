@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -51,6 +52,34 @@ func TestBUG82ASharedDebtSettledAfterThePruneIsTakenFromTheSharedBucket(t *testi
 		bk.refill(clk.Now())
 		if bk.tokens > 400+1e-6 { // full again after 11 min, then the debt (400) and the request (200) taken
 			t.Errorf("%s: %.0f tokens left, want 400: the debt was not taken from the shared bucket", name, bk.tokens)
+		}
+	}
+}
+
+// BUG-83: max_tokens near the int64 maximum (the parser takes any positive integer) on a model without a price
+// overflowed input + max_tokens to a negative need: the "more than the key's tokens per minute" refusal passed,
+// and taking a negative amount filled the bucket instead of emptying it.
+func TestBUG83AHugeMaxTokensDoesNotOverflowTheNeed(t *testing.T) {
+	for _, sh := range []bool{false, true} {
+		clk := clock.NewFake(t0)
+		o := Options{Clock: clk}
+		if sh {
+			o.Shared = newShared(clk)
+		}
+		b := New(o)
+		who := &reqctx.Principal{KeyID: 1, AccountID: 1, Limits: reqctx.Limits{TPM: 1000}}
+		huge := int64(math.MaxInt64)
+		if tk, perr := b.Take(context.Background(), Request{ID: "huge", Who: who, Model: "free", InTokens: 10, MaxTokens: huge}); perr == nil || perr.Status != 400 {
+			if tk != nil {
+				tk.Settle(protocol.Usage{}, "", nil)
+			}
+			t.Fatalf("shared %v: max_tokens %d with a limit of 1000 per minute: %v, want 400", sh, huge, perr)
+		}
+		for i := range 3 { // the bucket is as it was: 1000 tokens, so the third request of 400 is refused
+			_, perr := b.Take(context.Background(), Request{ID: string(rune('a' + i)), Who: who, Model: "free", InTokens: 400})
+			if (perr == nil) != (i < 2) {
+				t.Fatalf("shared %v: request %d of 400 tokens: %v", sh, i+1, perr)
+			}
 		}
 	}
 }
