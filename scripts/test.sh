@@ -38,6 +38,12 @@ step static      'go test -count=1 ./internal/archtest'
 step unit-race   'go test -race -short ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...)'
 step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/gateway"
 step e2e         'scripts/e2e.sh'
+# The stores: the own containers llmgw-postgres (and from v2b llmgw-redis), when they run (make stores).
+if docker inspect -f '{{.State.Running}}' llmgw-postgres 2>/dev/null | grep -q true; then
+  step stores    "LLMGW_PG_URL='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable' go test -race -count=1 -v ./internal/store"
+else
+  echo "llmgw-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
+fi
 
 if [ "$mode" = check ]; then
   fuzz 3

@@ -238,7 +238,7 @@ Every step records four numbers and one judgement before it is committed: **spee
 
 | Step | Speed | On the request path | Memory | Guarantee | Worth it? |
 |---|---|---|---|---|---|
-| v1.1 | | | | | |
+| v1.1 | snapshot of 10,000 keys and 20 prices: 11 ms, 70K allocations, 12.9 MB garbage per reload (every 5 s: 0.2% of one core, 2.6 MB/s); migrations up and down in 60 ms | **0**: not on the request path | 248 bytes held per key (2.5 MB for 10,000) | the schema refuses negative holds, bad hashes, unknown accounts, negative prices; one migration step at a time under an advisory lock, so processes starting together never collide (two bugs found by the tests and fixed before commit); keys and prices read in one repeatable-read transaction | yes: no cost on the request path; an incremental snapshot (only changed rows) would cut the 11 ms but is not needed below about 100,000 keys (recorded, not built) |
 | v1.2 | | | | | |
 | v1.3 | | | | | |
 | v2a | | | | | |

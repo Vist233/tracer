@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress live load
+.PHONY: stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress live load
 
 ## check: the short process, before every push (about 3 minutes): everything once, both kinds of race, short fuzz
 check:
@@ -87,6 +87,11 @@ e2e:
 stress:
 	scripts/stress.sh plain
 	scripts/stress.sh race
+
+## stores: start the own containers for the store tests (127.0.0.1 only; data is thrown away)
+stores:
+	docker start llmgw-postgres 2>/dev/null || docker run -d --name llmgw-postgres -p 127.0.0.1:15432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=llmgw postgres:18
+	docker start llmgw-redis 2>/dev/null || docker run -d --name llmgw-redis -p 127.0.0.1:16379:6379 redis:7.4
 
 ## live: small paid calls to the configured provider (key from the environment)
 live:
