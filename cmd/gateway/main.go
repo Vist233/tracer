@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"llmgateway/internal/admin"
 	"llmgateway/internal/auth"
 	"llmgateway/internal/clock"
 	"llmgateway/internal/config"
@@ -94,18 +95,20 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	rec := observe.New(reg, reqlog, clk, pl.Names())
 
 	var who func(http.Header, time.Time) (*reqctx.Principal, *protocol.Error)
+	var adminAPI http.Handler
 	if cfg.Store.PostgresURL != "" {
-		keys, closeStore, err := openKeys(ctx, cfg, logger, reg)
+		st, keys, closeStore, err := openKeys(ctx, cfg, logger, reg)
 		if err != nil {
 			return err
 		}
 		defer closeStore()
 		who = keys.Who
+		adminAPI = admin.Handler(st, cfg.Store.AdminToken)
 	}
 
 	start := time.Now().Unix()
 	srv, err := server.New(server.Options{
-		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done, Auth: who,
+		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done, Auth: who, Admin: adminAPI,
 		Models: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(protocol.ModelList(d.Models(), start, "llm-gateway"))
@@ -148,14 +151,14 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 
 // openKeys connects to PostgreSQL, brings the schema up to date, loads the keys and reloads them every
 // key_reload until ctx ends. Without keys at start the gateway does not start: it cannot tell anybody apart.
-func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *telemetry.Registry) (*auth.Keys, func(), error) {
+func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *telemetry.Registry) (*store.Store, *auth.Keys, func(), error) {
 	st, err := store.Open(ctx, cfg.Store.PostgresURL, cfg.Store.Instance)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if _, err := st.Migrate(ctx); err != nil {
 		st.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	keys := &auth.Keys{}
 	failed := reg.Counter("llmgw_key_reload_failures_total", "Key reloads that failed; the last good keys stay in use.")
@@ -171,7 +174,7 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 	}
 	if err := load(); err != nil {
 		st.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	reg.GaugeFunc("llmgw_keys", "Usable client keys.", func() float64 { return float64(keys.Len()) })
 	lctx, cancel := context.WithCancel(ctx)
@@ -192,7 +195,7 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 			}
 		}
 	}()
-	return keys, func() { cancel(); <-done; st.Close() }, nil
+	return st, keys, func() { cancel(); <-done; st.Close() }, nil
 }
 
 // entries turns the store's keys into what auth keeps.

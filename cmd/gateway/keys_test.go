@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,10 +57,12 @@ func newKey() string {
 
 func withStore(url string) func(*config.Config) {
 	return func(c *config.Config) {
-		c.Store = config.Store{PostgresEnv: "LLMGW_PG_URL", Instance: "gw-test", PostgresURL: url}
+		c.Store = config.Store{PostgresEnv: "LLMGW_PG_URL", Instance: "gw-test", PostgresURL: url, AdminEnv: "T", AdminToken: adminToken}
 		c.Timeouts.KeyReload = config.D(100 * time.Millisecond)
 	}
 }
+
+const adminToken = "admin-token-0123456789-0123456789-abc"
 
 var lastErr atomic.Value
 
@@ -158,4 +162,54 @@ func TestKeysWithTheDatabase(t *testing.T) {
 		t.Fatalf("refused %d, answered otherwise %d, not sent %d (last error %v); body budget used: %v", refused.Load(), wrong.Load(), unsent.Load(), lastErr.Load(), peak.Load() != 0)
 	}
 	t.Logf("%d wrong keys with 1 MB bodies refused in %v (%v each, 10 clients), %d not sent by the client; body memory used: none", refused.Load(), time.Since(t0).Round(time.Millisecond), (time.Since(t0) / 1000).Round(time.Microsecond), unsent.Load())
+}
+
+// v1.3 end to end: a key made through the admin API works on the public side and stops when revoked there.
+func TestAdminAPIWithTheDatabase(t *testing.T) {
+	url, _ := pgSchema(t)
+	up := fakeUpstream(t, 0, 2)
+	g := start(t, up.URL, withStore(url))
+	adm := func(method, path, body string) (int, map[string]any) {
+		req, _ := http.NewRequest(method, "http://"+g.admin+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var v map[string]any
+		json.NewDecoder(resp.Body).Decode(&v)
+		return resp.StatusCode, v
+	}
+	if code, _ := adm("POST", "/admin/accounts", `{"name":"alice"}`); code != 201 {
+		t.Fatalf("account: %d", code)
+	}
+	code, k := adm("POST", "/admin/keys", `{"account_id":1,"name":"agent"}`)
+	key, _ := k["key"].(string)
+	if code != 201 || len(key) != 46 {
+		t.Fatalf("key: %d %v", code, k)
+	}
+	waitStatus(t, g.public, key, 200, 2*time.Second)
+	if code, _ := adm("POST", "/admin/keys/1/revoke", ""); code != 200 {
+		t.Fatalf("revoke: %d", code)
+	}
+	waitStatus(t, g.public, key, 401, 2*time.Second)
+	// The public listener never serves the admin API.
+	resp, err := http.Get("http://" + g.public + "/admin/accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("admin API on the public listener: %d", resp.StatusCode)
+	}
+	// Nothing written by the gateway contains the key.
+	g.stop()
+	files, _ := filepath.Glob(filepath.Join(g.logDir, "*"))
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		if bytes.Contains(b, []byte(key)) || bytes.Contains(b, []byte(key[8:])) {
+			t.Fatalf("the key is in %s", f)
+		}
+	}
 }

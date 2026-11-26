@@ -115,6 +115,9 @@ func (c *Config) Validate() error {
 		if st.Instance == "" {
 			bad("store.instance", "a name for this process is required with a store")
 		}
+		if st.AdminEnv != "" && len(st.AdminToken) < 32 {
+			bad("store.admin_token_env", "environment variable %s must hold at least 32 characters", st.AdminEnv)
+		}
 	}
 	for i, ch := range c.Channels {
 		f := func(name string) string { return fmt.Sprintf("channels[%d].%s", i, name) }

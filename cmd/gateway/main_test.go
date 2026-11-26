@@ -26,6 +26,7 @@ import (
 
 type gw struct {
 	public, ops string
+	admin       string
 	reload      chan func() (config.Config, error)
 	logDir      string
 	stop        func()
@@ -52,7 +53,7 @@ func start(t *testing.T, upstreamURL string, tweak func(*config.Config)) *gw {
 	ready := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, cfg, slog.New(slog.DiscardHandler), func(p, _, o string) { g.public, g.ops = p, o; close(ready) }, g.reload)
+		done <- run(ctx, cfg, slog.New(slog.DiscardHandler), func(p, a, o string) { g.public, g.admin, g.ops = p, a, o; close(ready) }, g.reload)
 	}()
 	select {
 	case <-ready:

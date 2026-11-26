@@ -1,0 +1,63 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Each command becomes the right call of the admin API.
+func TestCommands(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(401)
+			return
+		}
+		got = append(got, r.Method+" "+r.URL.RequestURI()+" "+string(b))
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	for _, c := range []struct {
+		args string
+		want string
+	}{
+		{"account add alice owner", `POST /admin/accounts {"name":"alice","owner":true}`},
+		{"account list", `GET /admin/accounts `},
+		{"key add 1 agent -models qwen3.6 -limits {\"rpm\":60}", `POST /admin/keys {"account_id":1,"channels":[],"limits":{"rpm":60},"models":["qwen3.6"],"name":"agent"}`},
+		{"key list 1", `GET /admin/keys?account_id=1 `},
+		{"key revoke 7", `POST /admin/keys/7/revoke `},
+		{"price add qwen3.6 300000 30000 1200000 4096", `POST /admin/prices {"cached":30000,"input":300000,"max_output":4096,"model":"qwen3.6","output":1200000}`},
+		{"audit 5", `GET /admin/audit?limit=5 `},
+	} {
+		got = nil
+		var out bytes.Buffer
+		if err := run(append([]string{"-addr", addr}, strings.Fields(c.args)...), "tok", &out); err != nil {
+			t.Fatalf("%s: %v", c.args, err)
+		}
+		if len(got) != 1 || got[0] != c.want {
+			t.Fatalf("%s:\n got %v\nwant %s", c.args, got, c.want)
+		}
+		var v map[string]any
+		if json.Unmarshal(out.Bytes(), &v) != nil {
+			t.Fatalf("%s: output %q", c.args, out.String())
+		}
+	}
+	for _, bad := range []string{"", "account add", "key add x", "key revoke", "price add m 1 2", "frobnicate"} {
+		if err := run(append([]string{"-addr", addr}, strings.Fields(bad)...), "tok", io.Discard); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if err := run([]string{"-addr", addr, "account", "list"}, "", io.Discard); err == nil {
+		t.Error("no token accepted")
+	}
+	if err := run([]string{"-addr", addr, "account", "list"}, "wrong", io.Discard); err == nil {
+		t.Error("a 401 was not an error")
+	}
+}

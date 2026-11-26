@@ -53,9 +53,11 @@ type Channel struct {
 // Store names the persistent state (D-58). Without a PostgreSQL URL there are no client keys: every request is
 // served, which the launch gate allows only on a loopback address.
 type Store struct {
-	PostgresEnv string `json:"postgres_env"` // name of the environment variable holding the PostgreSQL URL
-	Instance    string `json:"instance"`     // this process's name, for leases and logs (scale-out)
-	PostgresURL string `json:"-"`            // filled by Load, never serialized
+	PostgresEnv string `json:"postgres_env"`    // name of the environment variable holding the PostgreSQL URL
+	Instance    string `json:"instance"`        // this process's name, for leases and logs (scale-out)
+	PostgresURL string `json:"-"`               // filled by Load, never serialized
+	AdminEnv    string `json:"admin_token_env"` // name of the environment variable holding the admin API token
+	AdminToken  string `json:"-"`
 }
 
 // Estimate holds the token-estimate divisors (D-42, D-43): reserve high, settle low when unsure.

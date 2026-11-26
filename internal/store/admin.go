@@ -1,0 +1,178 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The writes of the admin API. Each one and its audit row are one transaction: a change nobody can trace does
+// not happen (D-33). The key itself never reaches this package, only its hash and a short prefix.
+
+// ErrNotFound means the named row does not exist.
+var ErrNotFound = errors.New("not found")
+
+// Account as an owner sees it.
+type Account struct {
+	ID      int64     `json:"id"`
+	Name    string    `json:"name"`
+	Balance int64     `json:"balance_micro_usd"`
+	Held    int64     `json:"held_micro_usd"`
+	Frozen  bool      `json:"frozen"`
+	Owner   bool      `json:"owner"`
+	Created time.Time `json:"created_at"`
+}
+
+// KeyInfo is a key as listed: never the key, never its hash.
+type KeyInfo struct {
+	ID        int64           `json:"id"`
+	AccountID int64           `json:"account_id"`
+	Prefix    string          `json:"prefix"`
+	Name      string          `json:"name"`
+	Models    []string        `json:"models"`
+	Channels  []string        `json:"channels"`
+	Limits    json.RawMessage `json:"limits"`
+	Expires   *time.Time      `json:"expires_at,omitempty"`
+	Revoked   *time.Time      `json:"revoked_at,omitempty"`
+	Created   time.Time       `json:"created_at"`
+}
+
+// NewKey is what an owner asks for.
+type NewKey struct {
+	AccountID int64           `json:"account_id"`
+	Name      string          `json:"name"`
+	Models    []string        `json:"models"`
+	Channels  []string        `json:"channels"`
+	Limits    json.RawMessage `json:"limits"`
+	Expires   *time.Time      `json:"expires_at"`
+}
+
+// NewPrice is a price from now on.
+type NewPrice struct {
+	Model     string `json:"model"`
+	Input     int64  `json:"input"`
+	Cached    int64  `json:"cached"`
+	Output    int64  `json:"output"`
+	MaxOutput int    `json:"max_output"`
+}
+
+// AuditRow is one recorded change.
+type AuditRow struct {
+	ID     int64           `json:"id"`
+	At     time.Time       `json:"at"`
+	Actor  string          `json:"actor"`
+	Action string          `json:"action"`
+	Target string          `json:"target"`
+	Detail json.RawMessage `json:"detail"`
+}
+
+// audited runs f and records the change in the same transaction.
+func (s *Store) audited(ctx context.Context, actor, action string, f func(tx pgx.Tx) (target string, detail any, err error)) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		target, detail, err := f(tx)
+		if err != nil {
+			return err
+		}
+		d, err := json.Marshal(detail)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO audit (actor, action, target, detail) VALUES ($1, $2, $3, $4)`, actor, action, target, d)
+		return err
+	})
+}
+
+// CreateAccount adds an account with no money.
+func (s *Store) CreateAccount(ctx context.Context, actor, name string, owner bool) (id int64, err error) {
+	err = s.audited(ctx, actor, "account.create", func(tx pgx.Tx) (string, any, error) {
+		err := tx.QueryRow(ctx, `INSERT INTO accounts (name, owner) VALUES ($1, $2) RETURNING id`, name, owner).Scan(&id)
+		return fmt.Sprintf("account/%d", id), map[string]any{"name": name, "owner": owner}, err
+	})
+	return id, err
+}
+
+// Accounts lists every account.
+func (s *Store) Accounts(ctx context.Context) ([]Account, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, name, balance, held, frozen, owner, created_at FROM accounts ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (a Account, err error) {
+		err = r.Scan(&a.ID, &a.Name, &a.Balance, &a.Held, &a.Frozen, &a.Owner, &a.Created)
+		return a, err
+	})
+}
+
+// CreateKey stores a key by its hash. The caller generated the key and shows it once.
+func (s *Store) CreateKey(ctx context.Context, actor string, hash [32]byte, prefix string, k NewKey) (id int64, err error) {
+	if k.Limits == nil {
+		k.Limits = json.RawMessage(`{}`)
+	}
+	if k.Models == nil {
+		k.Models = []string{}
+	}
+	if k.Channels == nil {
+		k.Channels = []string{}
+	}
+	err = s.audited(ctx, actor, "key.create", func(tx pgx.Tx) (string, any, error) {
+		err := tx.QueryRow(ctx, `INSERT INTO keys (account_id, hash, prefix, name, models, channels, limits, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, k.AccountID, hash[:], prefix, k.Name, k.Models, k.Channels, []byte(k.Limits), k.Expires).Scan(&id)
+		return fmt.Sprintf("key/%d", id), map[string]any{"account_id": k.AccountID, "prefix": prefix, "name": k.Name,
+			"models": k.Models, "channels": k.Channels, "limits": k.Limits, "expires_at": k.Expires}, err
+	})
+	return id, err
+}
+
+// Keys lists the keys of one account (0: all).
+func (s *Store) Keys(ctx context.Context, account int64) ([]KeyInfo, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, account_id, prefix, name, models, channels, limits, expires_at, revoked_at, created_at
+FROM keys WHERE $1 = 0 OR account_id = $1 ORDER BY id`, account)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (k KeyInfo, err error) {
+		var limits []byte
+		err = r.Scan(&k.ID, &k.AccountID, &k.Prefix, &k.Name, &k.Models, &k.Channels, &limits, &k.Expires, &k.Revoked, &k.Created)
+		k.Limits = limits
+		return k, err
+	})
+}
+
+// RevokeKey stops a key at the next reload. Revoking twice is the same as once.
+func (s *Store) RevokeKey(ctx context.Context, actor string, id int64) error {
+	return s.audited(ctx, actor, "key.revoke", func(tx pgx.Tx) (string, any, error) {
+		tag, err := tx.Exec(ctx, `UPDATE keys SET revoked_at = coalesce(revoked_at, now()) WHERE id = $1`, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = ErrNotFound
+		}
+		return fmt.Sprintf("key/%d", id), nil, err
+	})
+}
+
+// AddPrice sets a model's price from now on; earlier prices stay for the requests that started with them.
+func (s *Store) AddPrice(ctx context.Context, actor string, p NewPrice) (id int64, err error) {
+	err = s.audited(ctx, actor, "price.add", func(tx pgx.Tx) (string, any, error) {
+		err := tx.QueryRow(ctx, `INSERT INTO prices (model, input, cached, output, max_output) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+			p.Model, p.Input, p.Cached, p.Output, p.MaxOutput).Scan(&id)
+		return fmt.Sprintf("price/%d", id), p, err
+	})
+	return id, err
+}
+
+// Audit returns the newest changes first.
+func (s *Store) Audit(ctx context.Context, limit int) ([]AuditRow, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, at, actor, action, target, detail FROM audit ORDER BY id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (a AuditRow, err error) {
+		var d []byte
+		err = r.Scan(&a.ID, &a.At, &a.Actor, &a.Action, &a.Target, &d)
+		a.Detail = d
+		return a, err
+	})
+}
