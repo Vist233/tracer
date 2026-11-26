@@ -304,3 +304,11 @@ All 13 findings fixed (one commit each, `5babe13`..`c771cc4`), each with a test 
 | R13 (C) | `telemetry/requestlog.go` | write errors ignored, lines counted when buffered; a crash's claim is never compressed | **Fixed**: count written lines only after `f.Write` succeeds, count write errors in `tracer_request_log_write_errors_total`; reclaim and compress `.jsonl.claim.*` files older than 24 h. Guards: `TestR13StaleClaimIsCompressedAndFreshClaimIsLeftAlone`, `TestR13WriteErrorsAreCountedAndNotMarkedWritten` (failed first) |
 | note | the lease protocol | no production caller until `budget`: its contracts (R1, R8) are promises; `elsewhere` and `wanted_at` could wait | keep, but write `budget` against these findings |
 
+
+## Bug hunt on branch bug-hunt (2026-11-26), BUG-80 upward
+
+Each row followed D-56 (walkthroughs/testing.md §3): the test failed on the old code first.
+
+| # | Found by | Trigger | What happened | Fix | Guard |
+|---|---|---|---|---|---|
+| BUG-80 | bug hunt, reading `config.Decode` | a config file ending in a stray `}` or `]` (`{...}}`) | `Decode` promised to reject trailing data but asked `json.Decoder.More`, which answers "another item in this array or object?" and is false before `}` or `]`: the stray bracket was accepted | after the object only the end of input may follow (`dec.Token()` must return `io.EOF`) | `TestInvalidConfigs/trailing_brace`, `/trailing_bracket` (failed first) |

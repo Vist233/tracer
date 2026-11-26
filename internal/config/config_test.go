@@ -64,6 +64,9 @@ func TestInvalidConfigs(t *testing.T) {
 		{"budget below one body", `{"limits":{"max_context_tokens":1000,"body_budget_bytes":999}}`, "limits.body_budget_bytes"},
 		{"bad cidr", `{"trusted_proxies":["1.2.3.4"]}`, "trusted_proxies[0]"},
 		{"trailing data", `{} {}`, "unexpected data"},
+		{"trailing brace", `{}}`, "unexpected data"},   // BUG-80
+		{"trailing bracket", `{}]`, "unexpected data"}, // BUG-80
+		{"trailing word", `{} x`, "unexpected data"},
 		{"bad url", `{"channels":[{"id":"a","base_url":"ftp://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
 		{"credentials in url", `{"channels":[{"id":"a","base_url":"http://u:p@x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
 		{"missing secret", `{"channels":[{"id":"a","base_url":"http://x","key_env":"NOPE","profile":"openai","models":{"m":"u"}}]}`, "channels[0].key_env"},

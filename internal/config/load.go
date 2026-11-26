@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -49,7 +50,9 @@ func Decode(b []byte, cfg *Config) error {
 	if err := dec.Decode(cfg); err != nil {
 		return err
 	}
-	if dec.More() {
+	// More is false before a stray } or ]: it answers "another item in this array or object?", not
+	// "anything left?" (BUG-80). Only the end of the input may follow.
+	if _, err := dec.Token(); err != io.EOF {
 		return fmt.Errorf("unexpected data after the config object")
 	}
 	return nil
