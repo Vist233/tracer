@@ -111,17 +111,6 @@ func (b *Budget) Run(ctx context.Context) {
 	}
 }
 
-// Step runs one pass of everything the loop does, for tests that drive it without timers.
-func (b *Budget) Step(ctx context.Context) {
-	b.grants(ctx, true)
-	b.flush(ctx)
-	b.retryReleases(ctx)
-	b.giveBackWanted(ctx)
-	b.giveBackIdle(ctx)
-	b.beat(ctx)
-	b.releaseDead(ctx)
-}
-
 func (b *Budget) list() []*wallet {
 	b.wmu.RLock()
 	defer b.wmu.RUnlock()

@@ -117,3 +117,33 @@ func BenchmarkRedisTake(b *testing.B) {
 		}
 	}
 }
+
+func TestRedisTakeUsesRedisTime(t *testing.T) {
+	l, name := openRedis(t)
+	got, wait, err := l.Take(context.Background(), name, 10, time.Minute, 4, 6)
+	if err != nil || got != 6 || wait != 0 {
+		t.Fatalf("first block: %d %v %v", got, wait, err)
+	}
+	got, wait, err = l.Take(context.Background(), name, 10, time.Minute, 5, 5)
+	if err != nil || got != 0 || wait <= 0 {
+		t.Fatalf("4 left, 5 needed: %d %v %v", got, wait, err)
+	}
+}
+
+func TestOpenFailures(t *testing.T) {
+	ctx := context.Background()
+	if _, err := Open(ctx, "postgres://x", ""); err == nil {
+		t.Error("an empty instance name was accepted")
+	}
+	if _, err := Open(ctx, "::not a url", "gw"); err == nil {
+		t.Error("a bad URL was accepted")
+	}
+	if _, _, err := OpenRedis(ctx, "::not a url"); err == nil {
+		t.Error("a bad Redis URL was accepted")
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, _, err := OpenRedis(cctx, "redis://127.0.0.1:1/0"); err == nil {
+		t.Error("an unreachable Redis was accepted")
+	}
+}
