@@ -255,9 +255,9 @@ BUG-28 and BUG-29 are questions 2 and 5 again: a beginning answer is a sign of l
 |---|---|---|---|
 | `dispatch.attempt`, kind `client` | a 400 from a probe ends the rest and resets the ladder | a provider may judge the request before it checks the limit; "it judged the request" is not "it has capacity" (question 4, one value for two questions) | check the order at Command Code from a real limit answer; then decide |
 
-## Open: second independent review of 2505b56..76afb14 (2026-11-26), not fixed yet
+## Fixed: second independent review of 2505b56..76afb14 (2026-11-26), R1–R13
 
-Each needs a test that fails first (D-56). Most severe first; C = confirmed in code, S = suspected.
+All 13 findings fixed (one commit each, `5babe13`..`c771cc4`), each with a test that failed first (D-56). `scripts/mutate.sh` 14/14 caught; `make check` all ok on `c771cc4`. C = confirmed in code, S = suspected.
 
 | # | Where | Defect | Fix |
 |---|---|---|---|
