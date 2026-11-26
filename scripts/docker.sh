@@ -5,7 +5,7 @@
 # No network: the repository is mounted read-only and copied; there are no third-party modules.
 set -eu
 cd "$(dirname "$0")/.."
-image=golang:1.26.4-bookworm
+image=golang:1.26.11-bookworm
 commit=$(git describe --always --dirty --abbrev=12)
 mode=${1:?test, stress or load}; shift
 out="$PWD/bin/docker"; mkdir -p "$out"

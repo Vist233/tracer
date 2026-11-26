@@ -67,17 +67,19 @@ timeouts, limits, request ids, forced usage, connection pool (D-39); backups loc
 Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here (2026-11-26, evening).** Built: phase 1, step 2, step 3.1, and step 4 v1 plus the store side of v2a (D-58): `store` (PostgreSQL: migrations, keys, prices, audit, leases, ledger, heartbeat), `auth` (keys checked before the body), `admin` (REST API) and `cmd/gatewayctl`. BUG-1..38 in `docs/bugs.md`. Each step is measured in `docs/phases/step-4-accounts.md` §12.
-Read in this order: `docs/walkthroughs/step-4.md` (the explanation of step 4 as built), `docs/phases/step-4-accounts.md` §10–§13 (escrow, adopted design, step ledger), `docs/walkthroughs/system-review.md` (principles, process-once, scaling out), `docs/walkthroughs/testing.md` (gates, the seven steps of a fix, D-56), `docs/walkthroughs/concurrency.md` §1, `docs/decisions.md` D-56..D-59.
+**Resume here (2026-11-26, night; written before a context compaction).** Main is the only branch that matters (`fix-open-errors` is merged; delete it when convenient). Nothing is running; both Colab sessions are stopped. Nothing is pushed.
 
-Nothing is running. All runs of 2026-11-26 are recorded in scorecard §1.4; both Colab sessions are stopped.
+Built and tested: phase 1, step 2, step 3.1, step 4 v1 (keys before the body, admin API, `gatewayctl`) and the store side of v2a (leases, ledger, heartbeat, wanted money), BUG-1..41 (`docs/bugs.md`). Explained for the owner in `docs/walkthroughs/step-4.md`; measured per step in `docs/phases/step-4-accounts.md` §12; plan in §13. Results of 2026-11-26 in scorecard §1.4 (Colab 2: 43/44, the 44th was the `failover` pass mark, fixed). Go is 1.26.11 in every module (govulncheck: no vulnerabilities; 1.26.4 had 18 on our code paths). staticcheck and govulncheck in `bin/tools` (`make tools`): staticcheck clean in `check`, govulncheck in `release`. Decisions D-56..D-60.
 
-Local stores for the tests: `make stores` (own containers `llmgw-postgres` 127.0.0.1:15432, `llmgw-redis` 127.0.0.1:16379); `make check` runs the database tests when they run.
+Read first: `docs/walkthroughs/step-4.md`, then `docs/bugs.md` (end: **open review findings R1–R13**), then `docs/phases/step-4-accounts.md` §13.
 
-Next, in this order (the plan with sizes and proofs: `docs/phases/step-4-accounts.md` §13):
-1. A3 (rest of it): the launch gate with keys on. Done on 2026-11-26: the `failover` pass mark, every run recorded, `/v1/models` per key (BUG-40), a key's models and channels enforced (BUG-39).
-2. B1–B6: `budget` in five files (bucket, wallet, budget, stage, sync), measured; E1 on and off, E7.
-3. C1 optional Redis (two files, one setting), D1 scaling out with the budget, E1 deploy for the owner (needs the owner's go-ahead), F1 cache salt for invited people.
+**Next, in this order (owner, 2026-11-26):**
+1. **Fix R1–R13** (bugs.md, end), each with a test that fails first (D-56); R1, R2, R5 first (money and rests). Do not over-design (the owner's rule).
+2. **Finish the free test gaps** started on 2026-11-26: done: database cut in the middle of each money statement (`store/outage_test.go`), staticcheck, govulncheck. Still to do: (a) stress with keys and the database (`scripts/stress.sh` with a store: keys in PostgreSQL, the client sends `Authorization`, reloads during the run); (b) interleavings with "broken answer" and "timeout" moves (`capacity_test.go` `TestEveryInterleaving`); (c) mutations for `provider`, `dispatch`, `auth`, `store` (extend `scripts/mutate.sh`, overlay per package).
+3. **Live test of BUG-31** (thinking off by default) against Command Code: `LIVE=1 make live`, about 25 paid calls; **needs the owner's yes** (not given yet).
+4. Docker image is now `golang:1.26.11-bookworm` (`scripts/docker.sh`): pulling it is a download (Docker tests are skipped until then); the Colab script still downloads Go 1.26.4 (`scripts/colab_run.py`, `c2_run.py` in the scratchpad): change to 1.26.11 before the next cloud run.
+5. Then the plan (§13): A3 launch gate with keys on → E1 deploy for the owner (needs the owner's go-ahead) → B1–B6 `budget` (five files: bucket, wallet, budget, stage, sync; written against R1 and R8) → C1 optional Redis (`store.redis_env` names an environment variable; two files) → D1 scale-out with the budget → F1 cache salt → v3 (D-60: full journal and a simple fair queue).
 
-Open, small: free test additions (testing.md §4); `staticcheck` and `govulncheck` wait for a download yes; a real "limit reached" answer from Command Code; OpenCode needs a subscription.
+Online: for the owner after A3 + deploy; for invited people after `budget` + cache salt; for strangers after v3.
+
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.

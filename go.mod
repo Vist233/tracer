@@ -1,6 +1,6 @@
 module llmgateway
 
-go 1.26.4
+go 1.26.11
 
 require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect

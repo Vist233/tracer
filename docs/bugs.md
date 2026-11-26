@@ -255,3 +255,24 @@ BUG-28 and BUG-29 are questions 2 and 5 again: a beginning answer is a sign of l
 |---|---|---|---|
 | `dispatch.attempt`, kind `client` | a 400 from a probe ends the rest and resets the ladder | a provider may judge the request before it checks the limit; "it judged the request" is not "it has capacity" (question 4, one value for two questions) | check the order at Command Code from a real limit answer; then decide |
 
+## Open: second independent review of 2505b56..76afb14 (2026-11-26), not fixed yet
+
+Each needs a test that fails first (D-56). Most severe first; C = confirmed in code, S = suspected.
+
+| # | Where | Defect | Fix |
+|---|---|---|---|
+| R1 (C) | `store/money.go` Grant, CTE `b` | a grant re-creates a dead process's `instances` row, so its next beat says "alive" and it spends a block already given back (BUG-38's revival, through Grant instead of Beat) | Grant reports whether it inserted the row (`RETURNING (xmax = 0)`); the caller drops all local blocks then |
+| R2 (C) | `ReleaseDead` | the accounts to lock and the instances to delete are chosen in two statements at two times: an instance crossing the threshold in between is released without the ordered lock (deadlock possible) | pass the instances found first (or one cutoff time) into the delete |
+| R3 (C) | `cmd/gatewayctl` `account credit` | never sends an id, so a retry after a client timeout credits twice | generate an id (or `-id`), print it, send it |
+| R4 (C) | `Credit` | an id reused for another account or amount answers success and changes nothing; a Scan error ignored | on conflict compare account and amount, `ErrConflict` if they differ |
+| R5 (C) | `dispatch` `alone` | computed from the table as it was before the attempts: after A fails and rests, B's failure still counts as "not alone", so both rest 30 s (BUG-30 defeated with two failing places) | mark a row infeasible after a failed attempt, a nil Reserve or a Translate error |
+| R6 (C) | `dispatch.Load` (BUG-41) | any mapping change resets the whole channel, losing a money or auth rest and the ladder | reset only the models whose mapping changed |
+| R7 (S) | `capacity` silent rule (BUG-29) | with one request at a time, a slow but legitimate first token (> 5 s) followed by a 529 rests at once: one-failure rests again | the silent wait must exceed a bound well above normal time to first token, not `overloadOver` |
+| R8 (C) | `GiveBackPart`, `Grant` | a negative amount raises the lease and `held` without checking money; `want < min` grants less than min | reject `amount <= 0`, `want < min` in Go |
+| R9 (C) | `Grant` on a frozen account | reports money elsewhere, so the caller waits instead of refusing | `elsewhere = 0` when frozen |
+| R10 (C) | `config/validate.go` | `key_reload` not checked: negative or tiny values fail start-up or make every reload fail | add to the positive timeouts, a minimum of 1 s |
+| R11 (C) | `dispatch` decision record | a not-granted row is logged feasible | log `rows[i].Feasible` |
+| R12 (C) | static rules | slip past with odd whitespace, SQL in package consts, an empty `locked` call before the SQL, raw strings with `sk-` | normalise whitespace, look at consts, require the SQL inside the closure passed to `locked` |
+| R13 (C) | `telemetry/requestlog.go` | write errors ignored, lines counted when buffered; a crash's claim is never compressed | count after the write, count failures; compress claims older than a day |
+| note | the lease protocol | no production caller until `budget`: its contracts (R1, R8) are promises; `elsewhere` and `wanted_at` could wait | keep, but write `budget` against these findings |
+
