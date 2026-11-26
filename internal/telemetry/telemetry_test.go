@@ -129,8 +129,9 @@ func TestRequestLogRotatesGzipsAndPrunes(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "requests-2026-11-20.jsonl.gz")); err != nil {
 		t.Fatal("file inside the window deleted")
 	}
-	if got := readGz(t, filepath.Join(dir, "requests-2026-11-24.jsonl.gz")); got != "{\"id\":\"a\"}\n" {
-		t.Fatalf("day 1: %q", got)
+	// Yesterday stays plain: another process may still write it (BUG-34); it is compressed two days later.
+	if b, _ := os.ReadFile(filepath.Join(dir, "requests-2026-11-24.jsonl")); string(b) != "{\"id\":\"a\"}\n" {
+		t.Fatalf("day 1: %q", b)
 	}
 	// Today's file stays plain across a restart; a second run on the same day appends to it.
 	l2, _ := NewRequestLog(dir, 16, 14, now, NewRegistry())
@@ -139,15 +140,22 @@ func TestRequestLogRotatesGzipsAndPrunes(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "requests-2026-11-25.jsonl")); string(b) != "{\"id\":\"b\"}\n{\"id\":\"c\"}\n" {
 		t.Fatalf("day 2 after restart: %q", b)
 	}
+	day.Add(2 * 86400)
+	l3, _ := NewRequestLog(dir, 16, 14, now, NewRegistry())
+	l3.Write([]byte(`{"id":"d"}`))
+	l3.Close()
+	if got := readGz(t, filepath.Join(dir, "requests-2026-11-24.jsonl.gz")); got != "{\"id\":\"a\"}\n" {
+		t.Fatalf("day 1 two days later: %q", got)
+	}
 }
 
 func TestGzipAppendsInsteadOfOverwriting(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "requests-2026-11-01.jsonl")
 	os.WriteFile(name, []byte("morning\n"), 0o640)
-	gzipFile(name)
+	gzipFile(name, name+".gz")
 	os.WriteFile(name, []byte("evening\n"), 0o640) // e.g. written after a restart
-	gzipFile(name)
+	gzipFile(name, name+".gz")
 	if got := readGz(t, name+".gz"); got != "morning\nevening\n" {
 		t.Fatalf("got %q", got)
 	}

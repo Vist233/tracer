@@ -1,12 +1,12 @@
 package telemetry
 
 import (
-	"bufio"
 	"compress/gzip"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +16,11 @@ import (
 // Write only enqueues: one background goroutine owns the file, batches writes, rotates at the
 // day boundary, gzips finished days and deletes files older than keepDays. The request path never
 // waits for a disk; when the queue is full the line is dropped and counted (D-43).
+//
+// Several processes may share the directory (a rolling restart: the old one drains while the new one
+// serves). So a write never splits a line (an O_APPEND write is placed whole), a day is compressed only
+// when it is two days old (no process can still be writing it), and a file is claimed by renaming it
+// before it is compressed, so two processes never compress it twice (BUG-34).
 type RequestLog struct {
 	dir      string
 	keepDays int
@@ -80,16 +85,22 @@ func (l *RequestLog) run() {
 	defer close(l.done)
 	var (
 		f    *os.File
-		bw   *bufio.Writer
+		buf  []byte // whole lines only
 		day  string
 		tick = time.NewTicker(time.Second)
 	)
 	defer tick.Stop()
+	flush := func() {
+		if f != nil && len(buf) > 0 {
+			f.Write(buf) // one write: another process's lines go before or after, never inside
+		}
+		buf = buf[:0]
+	}
 	// closeFile only closes: today's file stays plain so a restart on the same day keeps appending
-	// to it. Finished days are compressed by compressOld (at the first line of each new day).
+	// to it. Finished days are compressed by compressOld two days later.
 	closeFile := func() {
 		if f != nil {
-			bw.Flush()
+			flush()
 			f.Close()
 			f = nil
 		}
@@ -117,17 +128,16 @@ func (l *RequestLog) run() {
 					day = ""
 					continue
 				}
-				bw = bufio.NewWriterSize(f, 64<<10)
 				l.prune()
 				l.compressOld(day)
 			}
-			bw.Write(line)
-			bw.WriteByte('\n')
+			if len(buf)+len(line)+1 > maxBatch {
+				flush()
+			}
+			buf = append(append(buf, line...), '\n')
 			l.written.Inc()
 		case <-tick.C:
-			if bw != nil {
-				bw.Flush() // at most one second of lines in memory
-			}
+			flush() // at most one second of lines in memory
 		}
 	}
 }
@@ -145,40 +155,59 @@ func (l *RequestLog) prune() {
 		if !strings.HasPrefix(n, "requests-") {
 			continue
 		}
-		d := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(n, "requests-"), ".gz"), ".jsonl")
-		if d < cutoff {
+		if d := dayOf(n); d != "" && d < cutoff {
 			os.Remove(filepath.Join(l.dir, n))
 		}
 	}
 }
 
-// compressOld gzips every plain day file older than today in the background (finished days, and
-// files left behind by a restart or a crash).
+// maxBatch is the most written at once; a longer line is written alone, still whole.
+const maxBatch = 64 << 10
+
+// dayOf is the date in a log file name, "" if it has none.
+func dayOf(name string) string {
+	const p = "requests-"
+	if !strings.HasPrefix(name, p) || len(name) < len(p)+10 {
+		return ""
+	}
+	return name[len(p) : len(p)+10]
+}
+
+// compressOld gzips, in the background, every plain day file at least two days older than today, and
+// claims left behind by a crash. Yesterday is left alone: a process that has not written since midnight
+// still has it open.
 func (l *RequestLog) compressOld(today string) {
+	t, err := time.Parse("2006-01-02", today)
+	if err != nil {
+		return
+	}
+	before := t.AddDate(0, 0, -1).Format("2006-01-02")
 	entries, _ := os.ReadDir(l.dir)
 	for _, e := range entries {
 		n := e.Name()
-		if !strings.HasPrefix(n, "requests-") || !strings.HasSuffix(n, ".jsonl") {
+		if d := dayOf(n); d == "" || d >= before || strings.HasSuffix(n, ".gz") {
 			continue
 		}
-		if strings.TrimSuffix(strings.TrimPrefix(n, "requests-"), ".jsonl") >= today {
+		// Claim it: a rename is atomic, so of two processes exactly one gets the file.
+		claimed := filepath.Join(l.dir, "requests-"+dayOf(n)+".jsonl.claim."+strconv.Itoa(os.Getpid())+"."+strconv.FormatInt(l.now().UnixNano(), 36))
+		if os.Rename(filepath.Join(l.dir, n), claimed) != nil {
 			continue
 		}
-		name := filepath.Join(l.dir, n)
+		gz := filepath.Join(l.dir, "requests-"+dayOf(n)+".jsonl.gz")
 		l.gzipWait.Add(1)
-		go func() { defer l.gzipWait.Done(); gzipFile(name) }()
+		go func() { defer l.gzipWait.Done(); gzipFile(claimed, gz) }()
 	}
 }
 
-// gzipFile compresses a finished day file and removes the original. If the .gz already exists it
-// appends a new gzip member (gzip readers read concatenated members), so nothing is overwritten.
-func gzipFile(name string) {
+// gzipFile compresses a finished day file into dst and removes it. If dst already exists it appends a
+// new gzip member (gzip readers read concatenated members), so nothing is overwritten.
+func gzipFile(name, dst string) {
 	in, err := os.Open(name)
 	if err != nil {
 		return
 	}
 	defer in.Close()
-	out, err := os.OpenFile(name+".gz", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		return
 	}
