@@ -32,6 +32,7 @@ type Principal struct {
 	Models           []string // empty: every model
 	Channels         []string // granted plan channels
 	Limits           Limits   // parsed when the snapshot is loaded
+	Salt             string   // the account's cache salt (auth.Salt); empty for the owner's accounts
 }
 
 // RequestContext is everything known about one request.

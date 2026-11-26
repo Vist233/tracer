@@ -90,6 +90,16 @@ func (e *Editor) Add(key string, json []byte) {
 	e.edits = append(e.edits, edit{e.c.Close, e.c.Close, append(q, json...)})
 }
 
+// PrependMessage puts a message (a JSON object) first in messages, which is never empty after parsing.
+func (e *Editor) PrependMessage(msg []byte) {
+	i, n := e.c.Find("messages")
+	if n != 1 {
+		return
+	}
+	at := int(e.c.members[i].ValStart) + 1 // after '['
+	e.edits = append(e.edits, edit{at, at, append(append([]byte{}, msg...), ',')})
+}
+
 // Build returns the edited body as pieces of the original and the new texts.
 func (e *Editor) Build() Pieces {
 	c := e.c

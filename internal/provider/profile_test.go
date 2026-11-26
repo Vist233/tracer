@@ -161,3 +161,42 @@ func TestTheBudgetsCapReachesTheUpstream(t *testing.T) {
 		}
 	}
 }
+
+// The cache salt (P4-9, D-62): first in the prompt as a message, or as a member, never for an empty salt.
+func TestSalt(t *testing.T) {
+	cc := builtin(t, "commandcode")
+	vllm, err := Parse([]byte(`{"id":"vllm","salt":"member:cache_salt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		p     *Profile
+		extra string
+		salt  string
+		want  string
+	}{
+		{cc, ``, "a3f9c1e2", `"messages":[{"role":"system","content":"[a3f9c1e2]"},{"role":"user"`},
+		{cc, ``, "", `"messages":[{"role":"user"`},
+		{vllm, ``, "a3f9c1e2", `"cache_salt":"a3f9c1e2"`},
+		{vllm, `,"cache_salt":"mine"`, "a3f9c1e2", `"cache_salt":"a3f9c1e2"`}, // the client cannot choose another account's
+		{builtin(t, "openai"), ``, "a3f9c1e2", `"messages":[{"role":"user"`},
+	} {
+		ch := chat(t, c.extra)
+		ch.Salt = c.salt
+		b, perr := c.p.Translate(ch, "up/model")
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		got := string(b.Bytes())
+		if !strings.Contains(got, c.want) || !json.Valid(b.Bytes()) {
+			t.Errorf("%s salt %q: %s", c.p.ID, c.salt, got)
+		}
+	}
+	if _, err := Parse([]byte(`{"id":"x","salt":"front"}`)); err == nil {
+		t.Error("an unknown salt place was accepted")
+	}
+	ext, err := Parse([]byte(`{"id":"cc2","extends":"commandcode"}`))
+	if err != nil || ext.Salt != "message" {
+		t.Errorf("extends did not keep the salt: %v %v", ext, err)
+	}
+}

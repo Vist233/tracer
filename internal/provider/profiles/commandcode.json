@@ -1,5 +1,6 @@
 {
   "id": "commandcode",
+  "salt": "message",
   "request": [
     {"member": "reasoning_effort", "when": "none", "set": "off"},
     {"member": "reasoning_effort", "default": "off"},
