@@ -290,6 +290,8 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 
 ### M9 `limiter`: how much may they take
 
+> **Proposal P4-10 (2026-11-26, phases/step-4-accounts.md §10)**: the request path decides from a local block in memory; the Lua script grants blocks in the background. Below is the earlier per-request design, kept as the block size 1 case.
+
 - **Responsibility**: RPM, TPM and concurrency per key, IP, model; reserve before, correct after.
 - **Hides**: algorithms (sliding window, token bucket, leases) and where counters live.
 - **Interface**:
@@ -311,6 +313,8 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 - **Phase**: 4 (IP and fair limits in 7).
 
 ### M10 `billing`: who pays how much
+
+> **Proposal P4-10**: the local lease is the design, not one strategy of three; row lock and Redis are its comparisons in E7. With it the exception to "no database I/O on the hot path" goes away.
 
 - **Responsibility**: price, estimate, reserve credit, settle exactly once, keep the ledger.
 - **Hides**: price versions, token estimation, reservation strategy, ledger writing.

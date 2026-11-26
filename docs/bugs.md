@@ -179,6 +179,12 @@ know it is correct?").
 | BUG-24 | 3.1 review | same | a request sent with the old key (or holding the old table) rested the channel after a reload had brought a new key: 10 minutes | state belongs to the configuration object, not to the channel's name; `Clear` deleted (a first fix with an epoch counter did not cover requests that reserve after the reload) | `TestBUG24AnOldTableSaysNothingAboutTheNewKey` |
 | BUG-25 | 3.1 review | same | a 402 or 429 that arrived after our keep-alive had begun was classified *cut*: nothing rested, the named reset time was lost | `Started` forbids a retry; the meaning comes from what the provider said | `TestClassify` (three cases) |
 | BUG-26 | 3.1 review | same, then e2e: 503 while the probe streamed | after a rest everybody waited for the *end* of the probe's answer (minutes) | the first content ends the rest (`Lease.Answered`) | `TestE2EBUG26…`, `TestBUG26AnAnsweringProbeOpensThePlace` |
+| BUG-28 | owner's review of open errors | written down as open on 2026-11-25 (concurrency.md §1 audit); test first | answers that broke after they began never rested anything: a provider that cuts every answer stayed open | broken answers count in a row of their own that only a **whole** answer ends; 3 in a row over 5 s rest the model | `TestBUG28AnswersThatBreakRestThePlace` (failed: open after 100), `TestBUG28OnlyAWholeAnswerEndsARowOfBrokenOnes`, two mutations |
+| BUG-29 | same | same | a provider that answers nothing was rested only after three timeouts one after another (45 s) | one request that itself waited 5 s with no sign of life from the place to anybody since it was sent rests it: the wait *is* the time without a sign of life | `TestBUG29OneTimeoutWithoutASignOfLifeRests` (failed), `TestBUG29ALongSilenceIsEnough`, two mutations |
+| BUG-30 | same (OPT-6) | same | with one channel a guessed rest of 30–36 s refused everybody long after the provider was well | when no other place is feasible a guessed rest is 5–6 s | `TestBUG30AloneAPlaceIsTriedSooner` (failed: 30 s), `TestRestUntil` |
+| BUG-31 | same (D-24, P4-8) | same | Command Code thought by default although D-24 says off | profile rule `reasoning_effort` default `off` | `TestCommandCodeRequests` (failed: nothing added) |
+| BUG-32 | `make release` fuzz 60 s | `FuzzKeys` | test bug: `null` decodes into a map without an error; the scanner rightly wants an object | the test skips a nil map; input kept in the corpus | the corpus entry |
+| BUG-33 | known flake | `TestTwoThousandStreamsNoLeaks` on a busy machine | the 2,000 streams did not overlap when the machine was slow (peak 1,542) | the fake upstream holds every stream after its first event until all are open | the same test |
 | BUG-27 | experiment `flaky` | 0 of 16,885 requests answered in front of a provider that answers 80%: it was closed for 30 s again and again | overload rests counted overlapping failures as "in a row"; and a count alone fires in proportion to traffic, with failures known before successes | in a row **and** over at least 5 s without a sign of life | `TestBUG27…` (two), `TestE2EBUG27AFlakyProviderIsNotClosed`, experiment `flaky` with a pass mark |
 | BUG-3 | 1.6 plan | design review | the 15 s response-header timeout would kill every non-stream answer longer than 15 s (vLLM sends non-stream headers only when generation ends) | header timer applies to streams only | `TestHeaderTimeoutOnlyForStreams` |
 | BUG-4 | 1.3 | `TestParseChatRejects` | a truncated body (`{"model":`) was reported as "model must be a string" (a type error) instead of invalid JSON | scanner distinguishes "no value" from "wrong type" (`mismatch`) | same test |
@@ -216,11 +222,11 @@ fake providers answered instantly, so a probe never lasted (26) and failures wer
 a chaos test checked what must not be left over, not what must be believed (23, 24).
 
 Also found by the same experiment: the report read a missing target as zero, so "good" was 0% (`TestOneTargetGivenKeepsTheDefaultOfTheOther`).
-Known flake: `TestTwoThousandStreamsNoLeaks` needs its 2,000 streams to overlap and fails its own precondition (peak 1,542) when everything else is compiled at the same time; alone it passes.
+The flake of `TestTwoThousandStreamsNoLeaks` is fixed (BUG-33).
 
 ## Do the tests catch what they claim? (mutations, 2026-11-25)
 
-Since 2026-11-25 `scripts/mutate.sh` does this for `capacity` in every release: ten damages, all caught.
+Since 2026-11-25 `scripts/mutate.sh` does this for `capacity` in every release: fourteen damages since BUG-28/29 (four new), all caught.
 
 | Deliberate damage | Caught by |
 |---|---|
@@ -228,3 +234,16 @@ Since 2026-11-25 `scripts/mutate.sh` does this for `capacity` in every release: 
 | a plain counter instead of an atomic (a data race) | the race detector, in the same tests |
 | lease not given back on a panic | `TestPanicGivesTheLeaseBack` |
 | keep-alive fixes BUG-17, BUG-18 reverted | their own tests |
+
+## BUG-28 to BUG-33: the open errors, fixed by one process (2026-11-26)
+
+Each followed the seven steps of walkthroughs/testing.md §3: a test written first and seen to fail on the old code, the root cause named with the five questions, the fix, the test green, then more tests and a mutation for the rule.
+BUG-28 and BUG-29 are questions 2 and 5 again: a beginning answer is a sign of life, not of a whole answer; a timeout is itself a measured time without a sign of life, so counting three of them in a row was counting traffic.
+
+## Suspected, not changed (found while reading for BUG-28..33)
+
+| Where | What | Why it may be wrong | Next |
+|---|---|---|---|
+| `dispatch.attempt`, kind `client` | a 400 from a probe ends the rest and resets the ladder | a provider may judge the request before it checks the limit; "it judged the request" is not "it has capacity" (question 4, one value for two questions) | check the order at Command Code from a real limit answer; then decide |
+| `dispatch.Load` | a channel whose model mapping changed keeps its state when address, key and profile did not | a model rest is about the old upstream model (question 3, like BUG-24) | rare; a new state when `Models` differ costs one line |
+

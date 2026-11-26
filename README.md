@@ -67,25 +67,16 @@ timeouts, limits, request ids, forced usage, connection pool (D-39); backups loc
 Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here (2026-11-25).** Built: phase 1 (approved), step 2 (load generator, experiments), step 3.1 (channels, profiles, placement; D-52). GPUs deferred, APIs first (D-53); scope: a small new-api (D-55, execution-plan §8). BUG-1..27 in `docs/bugs.md`.
-Read in this order: `docs/walkthroughs/step-2-and-3.1.md`, `docs/walkthroughs/concurrency.md` §1 (what is correct), `docs/phases/step-4-accounts.md` (plan, owner decides §9), `docs/execution-plan.md` §7 (gaps), `docs/allocation.md`.
+**Resume here (2026-11-26).** Built: phase 1, step 2, step 3.1, BUG-1..33 (bugs.md). GPUs deferred (D-53); scope a small new-api (D-55, execution-plan §8). Branch `fix-open-errors` holds BUG-28..33 (each test failed on the old code first, D-56), the P4-10 proposal and these docs; **not merged into main yet**.
+Read in this order: `docs/walkthroughs/step-2-and-3.1.md`, `docs/walkthroughs/concurrency.md` §1, `docs/walkthroughs/testing.md` (gates, the seven steps of a fix), `docs/phases/step-4-accounts.md` §10 (P4-10: limits and money by escrow, chosen from measured numbers), `docs/execution-plan.md` §8.
 
-Running when this was written (check first): the experiments `limit`, `failover`, `overload`, `burst` (logs `bin/*-final.out`, `bin/flakyv-*.out`) (Colab is stopped; its E1 and E2 are in scorecard §1.2). Then `make release` on the current code (the earlier run was stopped for BUG-23..27).
+Running when this was written (check first): local `make release` on 2505b56 (before the fixes, a comparison); Colab `lgw` (E1, E2, capacity, fault experiments, 2505b56) and Colab `lgw2` (the whole release on Linux, bdbea2c), both download their results into `bin/` and must then be stopped; `tools/storebench` against `llmgw-postgres` and `llmgw-redis` after the local experiments (result `bin/storebench-1.md`).
 
-Next, in this order (owner, 2026-11-25): **errors first, then the versions**.
-1. Go through the errors with the owner: BUG-23..27 (bugs.md; concurrency.md §1; walkthroughs/step-2-and-3.1.md §E4). Decide and fix the open ones:
+Next, in this order:
+1. Record the three runs (scorecard §1.3 for the experiments; bugs.md if anything failed); stop both Colab sessions; merge `fix-open-errors` into main after the Linux release is green.
+2. Put the storebench numbers into P4-10 (they replace the two assumed round trips); the owner decides P4-10.
+3. Owner reads the walk-through and approves step 2 and 3.1 (modules.md).
+4. Build v1 (keys in PostgreSQL, key check before the body, REST admin API and gatewayctl, deploy) → v2 (escrow limits and money, two ledgers, E7, E8, E1 with them on) → v3 → v4.
 
-   | Open | Today | Possible fix |
-   |---|---|---|
-   | answers cut without a word | never rest a channel | count them like overloads (5 s without a sign of life) |
-   | a provider that hangs | noticed after three timeouts that know of each other, about 45 s | let a timeout count from the send time |
-   | one channel, provider healed | rests up to 36 s more (OPT-6) | earlier probes when nothing else is feasible |
-   | thinking not off by default for APIs (D-24) | Command Code thinks by default | one profile rule (P4-8) |
-   | body read before anybody is authenticated | 8 MB per stranger | key check in the server (P4-3, with v1) |
-   | `TestTwoThousandStreamsNoLeaks` needs overlap | fails on a busy machine | hold the streams until all are open |
-2. Record the running experiments (`bin/load/results/*-final`; scorecard §1.3), then `make release` on the fixed code; the cloud run again with the next version.
-3. Owner reads the walk-through and approves step 2 and 3.1 (modules.md); answers phases/step-4-accounts.md §9 (first: download pgx and go-redis).
-4. Build v1 keys → v2 limits and money → v3 journal, abuse, queue → v4 comparison and open run: execution-plan §8.
-
-Waiting for the owner: whether to download `staticcheck` and `govulncheck`; a real "limit reached" answer from Command Code (not provoked); OpenCode needs a subscription to be measured.
+Open, small: two suspected defects (bugs.md, end); free test additions (testing.md §4); `staticcheck` and `govulncheck` wait for a download yes; a real "limit reached" answer from Command Code; OpenCode needs a subscription.
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.

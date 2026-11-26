@@ -127,14 +127,14 @@ Tests join both processes: user races and equations in `check`, kill −9, datab
 
 | # | Question | Recommendation | Why |
 |---|---|---|---|
-| P4-1 | `pgx` (v1) and `go-redis` (v2) must be downloaded | yes to both | dependencies decided in D-32, scope in D-55; the download itself needs a yes. Images `postgres:18`, `redis:7.4` are already here |
+| P4-1 | ~~`pgx` (v1) and `go-redis` (v2) must be downloaded~~ decided: yes (D-57) | yes to both | dependencies decided in D-32, scope in D-55; the download itself needs a yes. Images `postgres:18`, `redis:7.4` are already here |
 | P4-2 | ~~PostgreSQL only, Redis as an experiment~~ | decided (D-55): Redis for limits from v2, local fallback | |
 | P4-3 | authenticate before reading the body | yes | §5; changes the order in controls.md §2 |
 | P4-4 | TPM may go into debt | yes | §4 |
 | P4-5 | crash: release old holds (we pay) or charge the estimate (client pays) | release | a client must not pay for our crash |
 | P4-6 | prices: pass the provider's list price through, or a margin | list price (D-23) | no margin to defend; the second ledger shows the truth |
 | P4-7 | output cap when the client sets none | 4,096, per model | without a cap the worst case is unbounded |
-| P4-8 | thinking off by default also for APIs (D-24)? Today it passes through, so Command Code thinks by default | yes, `default: "off"` in the profile | D-24 says off by default; it is also money |
+| P4-8 | ~~thinking off by default also for APIs (D-24)?~~ decided and built: yes (D-57, BUG-31) | yes, `default: "off"` in the profile | D-24 says off by default; it is also money |
 | P4-9 | the salt for Command Code changes the prompt by a few tokens | yes for public accounts, no for the owner's | without it customers can probe each other's cache |
 | P4-10 | limits and money by **escrow** (§10): decisions in memory, Redis and PostgreSQL only in the background, by blocks | yes, measured before it is final (E7/E8 step 0) | the gateway's own time is 0.12–0.18 ms and the added-latency target is already missed (OPT-5); one round trip per request costs 2–40 times the 0.05 ms left |
 

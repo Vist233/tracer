@@ -266,3 +266,11 @@ Definition from first principles → literature → cheapest test that can kill 
 - **Method**: one lock per place makes every concurrent run some order; so enumerate the orders (1.5 million histories), damage the rules on purpose (ten, all caught), and test the *rule* with an experiment, because enumeration
   only checks that the code does what the rule says. My first fix of the fifth passed every test and still answered 0%.
 - **Payoff**: less code, faster (180 → 47 ns), and a definition that carries over to balances, where "check, then act" is the same bug in SQL.
+
+### 3.8 Why Redis and PostgreSQL, and how each is proven (P4-10, proposal)
+
+- **PostgreSQL is for not losing, not for speed.** Balances, keys, the ledger and the audit must survive a restart. Proof: 500 users on one account with money for 100 give exactly 100 answers and a balance of exactly 0; after kill −9 the three equations hold.
+- **Redis is for several instances, not for many users.** With one gateway a bucket in memory is enough; with two, each would allow the whole limit. Proof: E8, two instances, 600 a minute: about 1,200 without Redis, at most 600 plus two blocks with it.
+- **Neither is on the request path.** Measured first: the gateway's own time is 0.12–0.18 ms, so one round trip per request would multiply the added latency. Escrow decides in memory and talks to the stores by blocks in the background; a block shrinks to one request when little is left, so it is exact at the edge. Proof: E1 with limits and money on and off (< 0.05 ms apart) and E7 (per-request writes, Redis balances, escrow side by side).
+- **The point for an interviewer**: knowing when a store is needed and showing it with a number, not that one was used.
+

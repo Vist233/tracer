@@ -79,6 +79,8 @@ This is the owner's first high-concurrency project, so the important calls are a
 | D-53 | GPUs are deferred: step 3.2 (GPUs as rows, simulator, queue, E3, E5, E6) and 3.3 (cache belief, E4) are not built now, the seams stay. Serving through APIs reaches the goal of the project. Next: accounts, limits, balances (phases/step-4-accounts.md) | owner, 2026-11-25 | |
 | D-54 | Correctness of shared state is defined in walkthroughs/concurrency.md §1 and every new shared spot answers its five questions before it is built; the matching tests are part of `make check` and `make release` | owner, 2026-11-25 | BUG-23..27 |
 | D-55 | Scope: a small new-api. **Kept**: PostgreSQL, Redis, balances, full request journal, abuse detection, queue, REST admin API, the 8-hour open run. **Not**: most of new-api's features (execution-plan.md §8). Purpose: learn, and have evidence of real experience. An AI proposal to drop the kept ones was rejected | owner, 2026-11-25; the detailed cut list is the AI's reading | execution-plan.md §8 |
+| D-56 | A bug is fixed in seven steps (walkthroughs/testing.md §3): find, a test that fails on the old code, root cause with the five questions, fix on a branch or worktree, green, widen (tests, mutation, experiment), record | owner, 2026-11-26 | a test not seen to fail does not test the bug |
+| D-57 | Approved: download `pgx` and `go-redis` (P4-1); thinking off by default also for APIs (P4-8, BUG-31); fix BUG-28..33; Colab for the release on Linux; own containers `llmgw-postgres` (127.0.0.1:15432) and `llmgw-redis` (127.0.0.1:16379) | owner, 2026-11-26 | |
 
 ## AI defaults (overturn any time)
 

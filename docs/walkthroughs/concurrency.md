@@ -41,8 +41,8 @@ realistic rates and delays showed it, and it also showed that my first fix was n
 | keep-alive and phase timers | one writer after `stop()`; a phase label may be the neighbour's at the same nanosecond (accepted, bugs.md) |
 | metrics, request log | sums; losing a line is counted, never silent |
 | key `probing` when the probe's client leaves | given back, the next one probes: correct, tested |
-| provider cuts answers without a word | never rests (question 1 is open: whose fault is a cut?); known, not changed |
-| provider that hangs | three failures that know of each other need three timeouts (45 s); known, accepted while there is one channel |
+| provider cuts answers without a word | fixed (BUG-28): a beginning answer is a sign of life, not of a whole answer (question 2); broken answers have their own row that only a whole answer ends |
+| provider that hangs | fixed (BUG-29): a timeout is itself a measured time without a sign of life (question 5); one is enough when nobody was answered meanwhile |
 | two gateway instances | each learns alone; harmless for rests, **not** for balances (step 4 puts those in PostgreSQL) |
 
 ## 2. Which tool
@@ -114,6 +114,17 @@ none of them per stream event.
 
 **Two kinds of race, two kinds of test.** A *data race* is two goroutines on one variable without order: the race detector sees it, in every test. A *user race* is correct memory and a wrong result (two probes,
 a budget passed for an instant, a half reload): only invariants under many users see it. A mutation showed the difference: replacing the CAS by check-then-act is clean for the race detector and fails the user-race tests.
+
+## Step 4, planned: escrow (P4-10), the five questions first (D-54)
+
+| Spot | Shared between | Tool | 1 how many | 2 known when | 3 about what | 4 one value, two questions? | 5 depends on traffic? |
+|---|---|---|---|---|---|---|---|
+| local block of a budget (limits) | requests of one key | one mutex per key | each request takes once, gives back once (CAS flag, as leases) | at the end the real tokens correct the estimate | the key and model of the snapshot it was taken with | "remaining" and "debt" are one signed number on purpose; "may go now" is `> 0` | no; the block size depends on what is left, not on the rate |
+| money lease | requests of one account | one mutex per account | a request settles against the lease it reserved from (it keeps a pointer) | charges are known at the end; written once a second | a lease is (account, instance, boot): a restart never spends an old one | "held" in PostgreSQL covers the lease; "spent" is the entries | no |
+| top-up in flight | requests, the top-up task | one flag per budget | one top-up at a time | when the store answers | the budget it was asked for | — | no: triggered at half, not per request |
+| entry queue | requests → one writer | bounded channel, single writer (as the request log) | each request id once; `ON CONFLICT DO NOTHING` makes a replay count once | every second | the account and lease of the request | — | no |
+| Redis budget | instances | one Lua script | a grant is all or nothing | Redis `TIME` | key, model, instance; slots void with the instance's heartbeat | — | no |
+| account row | instances, admin | conditional `UPDATE` in one statement | — | at commit | the account id | — | no |
 
 ## Step 3.1, designed first (phases/step-3.1-channels.md §5)
 

@@ -232,6 +232,8 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 | `experiments/*.json` | experiment specs (`make load SPEC=...`) |
 | `scripts/stress.sh`, `cmd/gateway/stress_test.go` | `make stress`: held streams, overload, chaos; plain and race builds |
 | `scripts/docker.sh`, `scripts/colab_run.py` | the same on Linux: container, Colab CPU runtime |
+| `tools/storebench` | own module: one Redis Lua round trip, one PostgreSQL reserve and settle, alone and on one hot account (P4-10's numbers) |
+| `scripts/mutate.sh` | damages `capacity` rule by rule; every damage must be caught (14) |
 | `cmd/sim/main.go` | router policies + mock engine in virtual time (phase 3) |
 
 ## Non-Go files
