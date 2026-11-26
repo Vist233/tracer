@@ -293,7 +293,7 @@ func (r *Rule) applyToCap(c *protocol.Chat, k *tokenCap) *protocol.Error {
 		}
 		k.name = r.Rename
 	case r.Clamp != nil:
-		k.value = min(max(k.value, r.Clamp[0]), r.Clamp[1])
+		k.value = min(k.value, r.Clamp[1]) // never above the cap: the worst case assumed it (BUG-81)
 	case r.Drop:
 		k.drop = true
 	}
