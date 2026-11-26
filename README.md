@@ -67,16 +67,17 @@ timeouts, limits, request ids, forced usage, connection pool (D-39); backups loc
 Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
 O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
 
-**Resume here (2026-11-26).** Built: phase 1, step 2, step 3.1, BUG-1..33 (bugs.md). GPUs deferred (D-53); scope a small new-api (D-55, execution-plan §8). Branch `fix-open-errors` holds BUG-28..33 (each test failed on the old code first, D-56), the P4-10 proposal and these docs; **not merged into main yet**.
-Read in this order: `docs/walkthroughs/step-2-and-3.1.md`, `docs/walkthroughs/concurrency.md` §1, `docs/walkthroughs/testing.md` (gates, the seven steps of a fix), `docs/phases/step-4-accounts.md` §10 (P4-10: limits and money by escrow, chosen from measured numbers), `docs/execution-plan.md` §8.
+**Resume here (2026-11-26, evening).** Built: phase 1, step 2, step 3.1, and step 4 v1 plus the store side of v2a (D-58): `store` (PostgreSQL: migrations, keys, prices, audit, leases, ledger, heartbeat), `auth` (keys checked before the body), `admin` (REST API) and `cmd/gatewayctl`. BUG-1..38 in `docs/bugs.md`. Each step is measured in `docs/phases/step-4-accounts.md` §12.
+Read in this order: `docs/phases/step-4-accounts.md` §10–§12 (escrow, adopted design, step ledger), `docs/walkthroughs/system-review.md` (principles, process-once, scaling out), `docs/walkthroughs/testing.md` (gates, the seven steps of a fix, D-56), `docs/walkthroughs/concurrency.md` §1, `docs/decisions.md` D-56..D-59.
 
-Running when this was written (check first): local `make release` on 2505b56 (before the fixes, a comparison); Colab `lgw` (E1, E2, capacity, fault experiments, 2505b56) and Colab `lgw2` (the whole release on Linux, bdbea2c), both download their results into `bin/` and must then be stopped; `tools/storebench` against `llmgw-postgres` and `llmgw-redis` after the local experiments (result `bin/storebench-1.md`).
+Running when this was written (check first): `make check` and stress plain and race on the last commit's tree (outputs `bin-check.out`, `bin-stress-*.out` in the worktree where they ran, or rerun here); Colab `lgw` (E1, E2, capacity, fault experiments, 2505b56) and `lgw2` (the whole release on Linux, bdbea2c): their results land in `bin/`, then **stop both sessions**. The local `make release` on 2505b56 finished: `limit` invalid (the machine was busy), `failover` 1.101 against 1.1, `docker-tests` failed on BUG-32 (fixed since).
+
+Local stores for the tests: `make stores` (own containers `llmgw-postgres` 127.0.0.1:15432, `llmgw-redis` 127.0.0.1:16379); `make check` runs the database tests when they run.
 
 Next, in this order:
-1. Record the three runs (scorecard §1.3 for the experiments; bugs.md if anything failed); stop both Colab sessions; merge `fix-open-errors` into main after the Linux release is green.
-2. Put the storebench numbers into P4-10 (they replace the two assumed round trips); the owner decides P4-10.
-3. Owner reads the walk-through and approves step 2 and 3.1 (modules.md).
-4. Build v1 (keys in PostgreSQL, key check before the body, REST admin API and gatewayctl, deploy) → v2 (escrow limits and money, two ledgers, E7, E8, E1 with them on) → v3 → v4.
+1. Record the runs above (scorecard; bugs.md if anything failed).
+2. v2a-2: `budget` (escrow in memory: limits per instance, money from leases; one admit stage; limits parsed once at snapshot load; stop charging when the last successful beat is older than 30 s; defaults D-59), then v2b (optional Redis source), then the scale-out tests on one PostgreSQL. Each built, tested and measured (§12).
+3. Deploy (4.5) and the launch gate for v1; then v3, v4 (execution-plan §8).
 
-Open, small: two suspected defects (bugs.md, end); free test additions (testing.md §4); `staticcheck` and `govulncheck` wait for a download yes; a real "limit reached" answer from Command Code; OpenCode needs a subscription.
+Open, small: free test additions (testing.md §4); `staticcheck` and `govulncheck` wait for a download yes; a real "limit reached" answer from Command Code; OpenCode needs a subscription.
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.

@@ -171,6 +171,12 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 | `internal/capacity/capacity.go` | leases, rests, probes, rows of failures, per configured channel |
 | `internal/route/route.go` | rows, policy seam, plain order |
 | `internal/dispatch/dispatch.go` | table, attempts, reload, decision record |
+| `internal/store/store.go`, `migrations/*.sql` | PostgreSQL: identity, migrations under an advisory lock, snapshot of keys and prices |
+| `internal/store/admin.go` | audited writes: accounts, keys, prices; errors in the store's words |
+| `internal/store/money.go` | escrow: grant, flush, give back, heartbeat, release the dead, wanted accounts, credit; every money statement under `locked` |
+| `internal/auth/auth.go` | key format, generation, immutable key table, `Who` before the body |
+| `internal/admin/admin.go` | REST admin API on the loopback listener |
+| `cmd/gatewayctl` | command line over the admin API |
 
 ## Background and side modules
 

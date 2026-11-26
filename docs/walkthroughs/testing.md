@@ -10,7 +10,7 @@ Each gate contains the one before. Every step runs even after a failure; a table
 |---|---|---|---|
 | `make quick` | every commit (pre-commit hook, `make hooks`) | seconds | gofmt, go vet in three modules, architecture tests (import rules, static rules) |
 | `make check` | every push (pre-push hook) | about 3 minutes | vet with the `e2e`, `stress`, `live` tags; Linux amd64/arm64 build; unit tests under the race detector; user races; end to end with the real binaries; every interleaving to depth 7; nine fuzz targets 3 s each |
-| `make release` | before a version | 1 to 2 hours | races 5× on 1, 4 and 8 CPUs (one process each); every interleaving to depth 11 (about 10 million histories); mutations; long user races; large inputs under race; fuzz 60 s each; the ShareGPT corpus; stress plain and race; repeatability; five fault experiments with pass marks; benchmarks; Linux container tests when Docker runs; `LIVE=1` adds the provider |
+| `make release` | before a version | 1 to 2 hours | coverage per package (report only, 93.2% on 2026-11-26); races 5× on 1, 4 and 8 CPUs (one process each); every interleaving to depth 11 (about 10 million histories); mutations; long user races; large inputs under race; fuzz 60 s each; the ShareGPT corpus; stress plain and race; repeatability; five fault experiments with pass marks; benchmarks; Linux container tests when Docker runs; `LIVE=1` adds the provider |
 | Colab and the provider | by hand | hours / 1 minute | **Colab load** (`scripts/colab_run.py`): E1, E2, capacity, fault experiments on a machine without a desktop; **Colab release**: the whole release on Linux (race and stress included) when local Docker is off; `make live`: about 25 paid calls |
 
 Numbers (2026-11-26): 245 test functions, 11 fuzz targets, 18 benchmarks, 27 test functions named after bugs, 14 mutations, 5 fault experiments; 8.3K lines of tests in 18.8K lines of Go.
@@ -19,8 +19,9 @@ Numbers (2026-11-26): 245 test functions, 11 fuzz targets, 18 benchmarks, 27 tes
 
 | Kind | Example | Catches | Found |
 |---|---|---|---|
-| lint | gofmt, go vet, static rules (who may start a goroutine, who may call `time.Now`, one place decides `client_timeout`) | drift from conventions that are easy to break | 14, 16 family |
-| import rules | each internal package's allowed imports; third parties only `pgx`, `go-redis` (D-32) | broken module boundaries, a dependency added in passing | design drift |
+| lint | gofmt, go vet, static rules (who may start a goroutine, who may call `time.Now`, one place decides `client_timeout`; since BUG-38: a statement writing accounts or leases runs under the account lock, database drivers only in `store`, the key format only in `auth`) | drift from conventions that are easy to break | 14, 16, 38 family |
+| import rules | each internal package's allowed imports, following D-58 (`store`→`budget`, `admin`→`store`,`auth`); third parties only `pgx`, `go-redis` (D-32) | broken module boundaries, a dependency added in passing | design drift |
+| database tests | `store`, `admin` and end to end with the gateway, each test in a schema of its own, on the own container `llmgw-postgres` (`make stores`); in `check` and `release` when it runs | SQL, locks, migrations, equations of money, keys before the body | 35, 36, 37, 38 |
 | table tests, fake clock | 25 ways a body can be invalid; timeouts without waiting | logic | most |
 | regression | one test per bug, failing before its fix | the same bug again | BUG-1..33 |
 | interleavings | every order of three requests, a reload and the clock against rules written without the code | order-dependent meaning (not memory) | 23 |
