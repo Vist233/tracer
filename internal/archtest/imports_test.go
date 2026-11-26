@@ -39,7 +39,7 @@ var allowed = map[string][]string{
 	// background and side modules (D-58: store implements budget's port; admin writes through store)
 	"observe": {"reqctx", "protocol", "telemetry", "clock"},
 	"store":   {"budget"},
-	"admin":   {"store", "auth"},
+	"admin":   {"store", "auth", "reqctx"},
 }
 
 var stageDeps = []string{"reqctx", "protocol", "telemetry", "clock"}

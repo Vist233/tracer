@@ -16,7 +16,7 @@ func TestAMoneyStatementCutHalfwayChangesNothing(t *testing.T) {
 	ctx := context.Background()
 	other, _ := Open(ctx, url, "gw-other")
 	defer other.Close()
-	if g, _, _, _ := s.Grant(ctx, acct, 3000, 1); g != 3000 {
+	if gr, _ := s.Grant(ctx, acct, 3000, 1); gr.Got != 3000 {
 		t.Fatal("grant")
 	}
 	other.Grant(ctx, acct, 1000, 1)
@@ -25,12 +25,12 @@ func TestAMoneyStatementCutHalfwayChangesNothing(t *testing.T) {
 		name string
 		run  func() error
 	}{
-		{"grant", func() error { _, _, _, err := s.Grant(ctx, acct, 500, 1); return err }},
+		{"grant", func() error { _, err := s.Grant(ctx, acct, 500, 1); return err }},
 		{"flush", func() error {
-			_, err := s.Flush(ctx, []Entry{{RequestID: "cut-1", AccountID: acct, Amount: -70}}, []Attempt{{RequestID: "cut-1", N: 1, Channel: "c", Cost: 50}})
+			_, err := s.FlushCount(ctx, []Entry{{RequestID: "cut-1", AccountID: acct, Amount: -70}}, []Attempt{{RequestID: "cut-1", N: 1, Channel: "c", Cost: 50}})
 			return err
 		}},
-		{"give back part", func() error { return s.GiveBackPart(ctx, acct, 200) }},
+		{"give back part", func() error { _, err := s.GiveBackPart(ctx, acct, 200); return err }},
 		{"release dead", func() error { _, err := s.ReleaseDead(ctx, DeadAfter); return err }},
 		{"credit", func() error { return s.Credit(ctx, "t", acct, 900, "cut", "cut-credit") }},
 	}

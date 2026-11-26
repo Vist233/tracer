@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"llmgateway/internal/auth"
+	"llmgateway/internal/reqctx"
 	"llmgateway/internal/store"
 )
 
@@ -141,6 +142,10 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 	var obj map[string]any
 	if in.Limits != nil && json.Unmarshal(in.Limits, &obj) != nil {
 		fail(w, http.StatusBadRequest, "limits must be a JSON object")
+		return
+	}
+	if _, err := reqctx.ParseLimits(in.Limits); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	key, hash, prefix := auth.Generate()

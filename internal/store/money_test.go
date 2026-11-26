@@ -55,7 +55,8 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				g, _, _, err := st.Grant(ctx, acct, 100, 10)
+				gr, err := st.Grant(ctx, acct, 100, 10)
+				g := gr.Got
 				if err != nil {
 					t.Error(err)
 				}
@@ -68,33 +69,33 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 	if got.Load() != 1000 || tot.Held != 1000 {
 		t.Fatalf("granted %d, %+v", got.Load(), tot)
 	}
-	if g, _, _, _ := s.Grant(ctx, acct, 100, 1); g != 0 {
-		t.Fatalf("granted %d from nothing", g)
+	if gr, _ := s.Grant(ctx, acct, 100, 1); gr.Got != 0 {
+		t.Fatalf("granted %d from nothing", gr.Got)
 	}
 }
 
 func TestFlushTwiceIsOnceAndOverspendIsBookedExactly(t *testing.T) {
 	s, _, acct := funded(t, 1000)
 	ctx := context.Background()
-	if g, _, _, _ := s.Grant(ctx, acct, 500, 1); g != 500 {
-		t.Fatalf("granted %d", g)
+	if gr, _ := s.Grant(ctx, acct, 500, 1); gr.Got != 500 {
+		t.Fatalf("granted %d", gr.Got)
 	}
 	batch := []Entry{{RequestID: "r1", AccountID: acct, Amount: -100}, {RequestID: "r2", AccountID: acct, Amount: -100}, {RequestID: "r3", AccountID: acct, Amount: -100}}
 	atts := []Attempt{{RequestID: "r1", N: 1, Channel: "cc", Input: 10, Output: 5, Cost: 90}, {RequestID: "r1", N: 2, Channel: "ds", Input: 10, Output: 5, Cost: 40}}
-	if n, err := s.Flush(ctx, batch, atts); err != nil || n != 3 {
+	if n, err := s.FlushCount(ctx, batch, atts); err != nil || n != 3 {
 		t.Fatalf("%d %v", n, err)
 	}
 	if tot := equations(t, s, acct); tot.Balance != 700 || tot.Held != 200 {
 		t.Fatalf("%+v", tot)
 	}
-	if n, err := s.Flush(ctx, batch, atts); err != nil || n != 0 { // a retry after a lost answer
+	if n, err := s.FlushCount(ctx, batch, atts); err != nil || n != 0 { // a retry after a lost answer
 		t.Fatalf("again: %d %v", n, err)
 	}
 	if tot := equations(t, s, acct); tot.Balance != 700 || tot.Held != 200 {
 		t.Fatalf("flushed twice: %+v", tot)
 	}
 	// The provider produced more than was reserved: the balance pays all of it, the lease and held only what it covered.
-	if n, _ := s.Flush(ctx, []Entry{{RequestID: "r4", AccountID: acct, Amount: -350}}, nil); n != 1 {
+	if n, _ := s.FlushCount(ctx, []Entry{{RequestID: "r4", AccountID: acct, Amount: -350}}, nil); n != 1 {
 		t.Fatal("r4")
 	}
 	if tot := equations(t, s, acct); tot.Balance != 350 || tot.Held != 0 {
@@ -145,16 +146,16 @@ func TestABeatDoesNotReviveADeadProcess(t *testing.T) {
 	ctx := context.Background()
 	p, _ := Open(ctx, url, "gw-p")
 	defer p.Close()
-	if alive, _ := p.Beat(ctx); alive {
+	if _, alive, _ := p.Beat(ctx); alive {
 		t.Fatal("alive before it holds anything")
 	}
 	p.Grant(ctx, acct, 100, 1)
-	if alive, _ := p.Beat(ctx); !alive {
+	if _, alive, _ := p.Beat(ctx); !alive {
 		t.Fatal("not alive with a lease")
 	}
 	exec(t, s, `UPDATE instances SET beat = now() - interval '2 minutes'`)
 	s.ReleaseDead(ctx, DeadAfter)
-	if alive, _ := p.Beat(ctx); alive {
+	if _, alive, _ := p.Beat(ctx); alive {
 		t.Fatal("a beat revived a process whose lease was given back")
 	}
 	equations(t, s, acct)
@@ -172,7 +173,7 @@ func TestACreditRetriedCountsOnceAndAChargeNeverAddsMoney(t *testing.T) {
 	if tot := equations(t, s, acct); tot.Balance != 1500 {
 		t.Fatalf("%+v", tot)
 	}
-	if _, err := s.Flush(ctx, []Entry{{RequestID: "x", AccountID: acct, Amount: 5}}, nil); err == nil {
+	if _, err := s.FlushCount(ctx, []Entry{{RequestID: "x", AccountID: acct, Amount: 5}}, nil); err == nil {
 		t.Fatal("a positive charge was accepted")
 	}
 	equations(t, s, acct)
@@ -195,11 +196,11 @@ func TestMixedMoneyStatementsNeverDeadlock(t *testing.T) {
 				var err error
 				switch i % 4 {
 				case 0:
-					_, _, _, err = st.Grant(ctx, acct, 1000, 1)
+					_, err = st.Grant(ctx, acct, 1000, 1)
 				case 1:
-					_, err = st.Flush(ctx, []Entry{{RequestID: fmt.Sprintf("p%d-%d", p, i), AccountID: acct, Amount: -10}}, nil)
+					_, err = st.FlushCount(ctx, []Entry{{RequestID: fmt.Sprintf("p%d-%d", p, i), AccountID: acct, Amount: -10}}, nil)
 				case 2:
-					err = st.GiveBackPart(ctx, acct, 100)
+					_, err = st.GiveBackPart(ctx, acct, 100)
 				case 3:
 					_, err = st.ReleaseDead(ctx, DeadAfter)
 				}
@@ -222,11 +223,11 @@ func TestFrozenAndMissingAccountsGetNothing(t *testing.T) {
 	s, _, acct := funded(t, 1000)
 	ctx := context.Background()
 	exec(t, s, `UPDATE accounts SET frozen = true WHERE id = $1`, acct)
-	if g, _, _, err := s.Grant(ctx, acct, 100, 1); g != 0 || err != nil {
-		t.Fatalf("frozen: %d %v", g, err)
+	if gr, err := s.Grant(ctx, acct, 100, 1); gr.Got != 0 || err != nil {
+		t.Fatalf("frozen: %d %v", gr.Got, err)
 	}
-	if g, _, _, err := s.Grant(ctx, 999, 100, 1); g != 0 || err != nil {
-		t.Fatalf("missing: %d %v", g, err)
+	if gr, err := s.Grant(ctx, 999, 100, 1); gr.Got != 0 || err != nil {
+		t.Fatalf("missing: %d %v", gr.Got, err)
 	}
 	if err := s.Credit(ctx, "t", 999, 5, "", ""); err == nil {
 		t.Fatal("credit to a missing account")
@@ -267,17 +268,17 @@ func TestR4ReusedCreditIDForAnotherAccountOrAmountConflicts(t *testing.T) {
 func TestR8RejectsBadGrantAndGiveBackAmounts(t *testing.T) {
 	s, _, acct := funded(t, 1000)
 	ctx := context.Background()
-	if g, _, _, err := s.Grant(ctx, acct, 300, 1); err != nil || g != 300 {
-		t.Fatalf("seed grant: %d %v", g, err)
+	if gr, err := s.Grant(ctx, acct, 300, 1); err != nil || gr.Got != 300 {
+		t.Fatalf("seed grant: %d %v", gr.Got, err)
 	}
 	for _, amt := range []int64{0, -1, -5000} {
-		if err := s.GiveBackPart(ctx, acct, amt); err == nil {
+		if _, err := s.GiveBackPart(ctx, acct, amt); err == nil {
 			t.Fatalf("GiveBackPart(%d) accepted", amt)
 		}
 	}
 	for _, tc := range []struct{ want, min int64 }{{50, 100}, {0, 0}, {-10, -20}, {100, 0}, {100, -1}} {
-		if g, _, _, err := s.Grant(ctx, acct, tc.want, tc.min); err == nil {
-			t.Fatalf("Grant(want=%d, min=%d) accepted (got %d)", tc.want, tc.min, g)
+		if gr, err := s.Grant(ctx, acct, tc.want, tc.min); err == nil {
+			t.Fatalf("Grant(want=%d, min=%d) accepted (got %d)", tc.want, tc.min, gr.Got)
 		}
 	}
 	if tot := equations(t, s, acct); tot.Held != 300 {
@@ -292,11 +293,12 @@ func TestR9FrozenAccountReportsNoMoneyElsewhere(t *testing.T) {
 	ctx := context.Background()
 	other, _ := Open(ctx, url, "gw-other")
 	defer other.Close()
-	if g, _, _, err := other.Grant(ctx, acct, 500, 1); err != nil || g != 500 {
-		t.Fatalf("other grant: %d %v", g, err)
+	if gr, err := other.Grant(ctx, acct, 500, 1); err != nil || gr.Got != 500 {
+		t.Fatalf("other grant: %d %v", gr.Got, err)
 	}
 	exec(t, s, `UPDATE accounts SET frozen = true WHERE id = $1`, acct)
-	g, elsewhere, _, err := s.Grant(ctx, acct, 100, 1)
+	gr, err := s.Grant(ctx, acct, 100, 1)
+	g, elsewhere := gr.Got, gr.Elsewhere
 	if err != nil || g != 0 || elsewhere != 0 {
 		t.Fatalf("frozen grant: got=%d elsewhere=%d err=%v, want 0, 0, nil", g, elsewhere, err)
 	}
@@ -307,8 +309,8 @@ func BenchmarkGrant(b *testing.B) {
 	s, _, acct := funded(b, 1<<60)
 	ctx := context.Background()
 	for b.Loop() {
-		if g, _, _, err := s.Grant(ctx, acct, 1000, 1); err != nil || g != 1000 {
-			b.Fatal(g, err)
+		if gr, err := s.Grant(ctx, acct, 1000, 1); err != nil || gr.Got != 1000 {
+			b.Fatal(gr.Got, err)
 		}
 	}
 }
@@ -327,9 +329,57 @@ func BenchmarkFlush1000(b *testing.B) {
 			es[i] = Entry{RequestID: id, AccountID: acct, Amount: -3}
 			as[i] = Attempt{RequestID: id, N: 1, Channel: "cc", Input: 100, Output: 10, Cost: 2}
 		}
-		if got, err := s.Flush(ctx, es, as); err != nil || got != 1000 {
+		if got, err := s.FlushCount(ctx, es, as); err != nil || got != 1000 {
 			b.Fatal(got, err)
 		}
 	}
 	b.ReportMetric(float64(b.Elapsed().Microseconds())/float64(b.N)/1000, "µs/entry")
+}
+
+// R-c: every money statement returns the lease it leaves, and it is the database's.
+func TestStatementsReturnTheLease(t *testing.T) {
+	s, _, acct := funded(t, 1000)
+	ctx := context.Background()
+	check := func(what string, reported int64) {
+		t.Helper()
+		leases, alive, err := s.Beat(ctx)
+		if err != nil || !alive {
+			t.Fatalf("%s: beat %v alive=%v", what, err, alive)
+		}
+		if leases[acct] != reported {
+			t.Fatalf("%s reported lease %d, the database holds %d", what, reported, leases[acct])
+		}
+		equations(t, s, acct)
+	}
+	g, err := s.Grant(ctx, acct, 400, 1)
+	if err != nil || g.Got != 400 || !g.Fresh {
+		t.Fatalf("%+v %v", g, err)
+	}
+	check("grant", g.Lease)
+	if g, _ = s.Grant(ctx, acct, 100, 1); g.Lease != 500 || g.Fresh {
+		t.Fatalf("second grant %+v", g)
+	}
+	l, err := s.Flush(ctx, []Entry{{RequestID: "a", AccountID: acct, Amount: -150}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("flush", l[acct])
+	if l[acct] != 350 {
+		t.Fatalf("lease after a charge of 150: %d", l[acct])
+	}
+	if l, _ = s.Flush(ctx, []Entry{{RequestID: "a", AccountID: acct, Amount: -150}}, nil); l[acct] != 350 {
+		t.Fatalf("a repeated flush reports %d", l[acct])
+	}
+	left, err := s.GiveBackPart(ctx, acct, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("give back part", left)
+	if left != 300 {
+		t.Fatalf("left %d", left)
+	}
+	if err := s.GiveBack(ctx, acct); err != nil {
+		t.Fatal(err)
+	}
+	check("give back", 0)
 }

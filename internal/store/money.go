@@ -6,10 +6,40 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"llmgateway/internal/budget"
 )
+
+// The money types are budget's (D-58: store implements budget's Bank port).
+type (
+	Entry   = budget.Entry
+	Attempt = budget.Attempt
+	Want    = budget.Want
+	Granted = budget.Granted
+)
+
+var _ budget.Bank = (*Store)(nil)
+
+// leasesOf reads a JSON object of account id → lease into a map.
+func leasesOf(js []byte) (map[int64]int64, error) {
+	var m map[string]int64
+	if err := json.Unmarshal(js, &m); err != nil {
+		return nil, err
+	}
+	out := make(map[int64]int64, len(m))
+	for k, v := range m {
+		id, err := strconv.ParseInt(k, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = v
+	}
+	return out, nil
+}
 
 // Money in PostgreSQL, by blocks (escrow). Three equations hold after every statement and after any crash:
 //
@@ -36,15 +66,28 @@ const (
 	DeadAfter = time.Minute
 )
 
-// Beat says this process is alive. It reports false when the process holds nothing in the database: it never
-// took a lease, or it was declared dead and its leases were given back. Then its local blocks are not backed by
-// money any more and must be dropped (budget does); a beat never brings a dead process back.
-func (s *Store) Beat(ctx context.Context) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE instances SET beat = now() WHERE instance = $1 AND boot = $2`, s.ID.Instance, s.ID.Boot)
+// Beat says this process is alive and returns every lease it holds, the truth its memory takes (R-c). alive is
+// false when the process holds nothing in the database: it never took a lease, or it was declared dead and its
+// leases were given back. Then its local blocks are not backed by money any more and are dropped (budget does);
+// a beat never brings a dead process back.
+func (s *Store) Beat(ctx context.Context) (map[int64]int64, bool, error) {
+	var alive bool
+	var js []byte
+	err := s.locked(ctx, nil, func(tx pgx.Tx) error { // no account to lock; the static rule keeps one way in
+		return tx.QueryRow(ctx, `
+WITH b AS (UPDATE instances SET beat = now() WHERE instance = $1 AND boot = $2 RETURNING 1)
+SELECT EXISTS (SELECT 1 FROM b),
+       coalesce((SELECT jsonb_object_agg(account_id, amount) FROM leases WHERE instance = $1 AND boot = $2), '{}')`,
+			s.ID.Instance, s.ID.Boot).Scan(&alive, &js)
+	})
 	if err != nil {
-		return false, fmt.Errorf("store: beat: %w", err)
+		return nil, false, fmt.Errorf("store: beat: %w", err)
 	}
-	return tag.RowsAffected() == 1, nil
+	leases, err := leasesOf(js)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: beat: %w", err)
+	}
+	return leases, alive, nil
 }
 
 // ReleaseDead gives back the leases of every other process silent for longer than after, and forgets those
@@ -111,11 +154,12 @@ SELECT coalesce(sum(amount), 0)::bigint FROM u`, d.instances, d.boots, after.Sec
 // beats: a lease never exists without a recent beat of its holder. fresh says the grant registered this process
 // anew (its first grant, or it had been declared dead and its leases given back, R1): every local block taken
 // before is then not backed by money and must be dropped (budget does), keeping only this grant.
-func (s *Store) Grant(ctx context.Context, account, want, min int64) (got, elsewhere int64, fresh bool, err error) {
+func (s *Store) Grant(ctx context.Context, account, want, min int64) (Granted, error) {
+	var g Granted
 	if min <= 0 || want < min {
-		return 0, 0, false, fmt.Errorf("store: grant: want (%d) must be >= min (%d) > 0", want, min)
+		return g, fmt.Errorf("store: grant: want (%d) must be >= min (%d) > 0", want, min)
 	}
-	err = s.locked(ctx, []int64{account}, func(tx pgx.Tx) error {
+	err := s.locked(ctx, []int64{account}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 WITH s AS (
   SELECT id, LEAST($2::bigint, balance - held) AS g FROM accounts
@@ -131,17 +175,15 @@ SELECT coalesce((SELECT g FROM a), 0)::bigint,
        CASE WHEN EXISTS (SELECT 1 FROM s) OR NOT EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND NOT frozen) THEN 0
             ELSE (SELECT coalesce(sum(amount), 0) FROM leases WHERE account_id = $1 AND NOT (instance = $4 AND boot = $5)) END::bigint,
        (SELECT fresh FROM b),
+       coalesce((SELECT amount FROM leases WHERE account_id = $1 AND instance = $4 AND boot = $5), 0)::bigint + coalesce((SELECT g FROM a), 0)::bigint,
        (SELECT count(*) FROM i) + (SELECT count(*) FROM w)`,
-			account, want, min, s.ID.Instance, s.ID.Boot).Scan(&got, &elsewhere, &fresh, new(int64))
+			account, want, min, s.ID.Instance, s.ID.Boot).Scan(&g.Got, &g.Elsewhere, &g.Fresh, &g.Lease, new(int64))
 	})
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("store: grant: %w", err)
+		return Granted{}, fmt.Errorf("store: grant: %w", err)
 	}
-	return got, elsewhere, fresh, nil
+	return g, nil
 }
-
-// Want is an account another process needs money from, and how much of it this process holds.
-type Want struct{ Account, Lease int64 }
 
 // Wanted lists the accounts this process holds a lease of that some process could not get money from since this
 // lease last changed. The holder gives back what it does not need now (GiveBackPart); it can take a block again
@@ -159,48 +201,46 @@ WHERE l.instance = $1 AND l.boot = $2 AND l.amount > 0 AND a.wanted_at > l.updat
 }
 
 // GiveBackPart returns up to amount of this process's lease of an account to the account.
-func (s *Store) GiveBackPart(ctx context.Context, account, amount int64) error {
+// It returns the lease left (R-c).
+func (s *Store) GiveBackPart(ctx context.Context, account, amount int64) (int64, error) {
 	if amount <= 0 {
-		return fmt.Errorf("store: give back part: amount must be positive, got %d", amount)
+		return 0, fmt.Errorf("store: give back part: amount must be positive, got %d", amount)
 	}
+	var left int64
 	err := s.locked(ctx, []int64{account}, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
+		return tx.QueryRow(ctx, `
 WITH o AS (SELECT amount FROM leases WHERE account_id = $1 AND instance = $2 AND boot = $3),
 d AS (SELECT LEAST($4::bigint, o.amount) AS back FROM o),
 l AS (UPDATE leases SET amount = leases.amount - d.back, updated_at = now() FROM d
-       WHERE account_id = $1 AND instance = $2 AND boot = $3 RETURNING 1)
-UPDATE accounts SET held = held - d.back FROM d WHERE accounts.id = $1`, account, s.ID.Instance, s.ID.Boot, amount)
-		return err
+       WHERE account_id = $1 AND instance = $2 AND boot = $3 RETURNING 1),
+u AS (UPDATE accounts SET held = held - d.back FROM d WHERE accounts.id = $1 RETURNING 1)
+SELECT coalesce((SELECT o.amount - d.back FROM o, d), 0)::bigint + 0 * ((SELECT count(*) FROM l) + (SELECT count(*) FROM u))`,
+			account, s.ID.Instance, s.ID.Boot, amount).Scan(&left)
 	})
 	if err != nil {
-		return fmt.Errorf("store: give back part: %w", err)
+		return 0, fmt.Errorf("store: give back part: %w", err)
 	}
-	return nil
-}
-
-// Entry is one charge (amount < 0) against a lease of this process.
-type Entry struct {
-	RequestID string
-	AccountID int64
-	Amount    int64
-	Detail    json.RawMessage
-}
-
-// Attempt is one try at a channel: what it cost us.
-type Attempt struct {
-	RequestID             string
-	N                     int
-	Channel               string
-	Input, Cached, Output int64
-	Cost                  int64
+	return left, nil
 }
 
 // Flush writes charges and attempts in one statement: each charge lowers the balance by its amount, and the lease
 // and held by the part the lease covered (all of it, unless the provider produced more than was reserved), once. A charge already written (a retry after a timeout) is skipped by its request id and counts
-// nothing, so flushing the same batch twice is the same as once. It returns how many charges were new.
-func (s *Store) Flush(ctx context.Context, es []Entry, as []Attempt) (int, error) {
+// nothing, so flushing the same batch twice is the same as once. It returns this process's lease of every
+// account of the batch after it (R-c); a test reads how many charges were new with FlushCount.
+func (s *Store) Flush(ctx context.Context, es []Entry, as []Attempt) (map[int64]int64, error) {
+	_, leases, err := s.flush(ctx, es, as)
+	return leases, err
+}
+
+// FlushCount is Flush that also says how many charges were new (tests).
+func (s *Store) FlushCount(ctx context.Context, es []Entry, as []Attempt) (int, error) {
+	n, _, err := s.flush(ctx, es, as)
+	return n, err
+}
+
+func (s *Store) flush(ctx context.Context, es []Entry, as []Attempt) (int, map[int64]int64, error) {
 	if len(es) == 0 && len(as) == 0 {
-		return 0, nil
+		return 0, map[int64]int64{}, nil
 	}
 	ids, accts, amounts, details := make([]string, len(es)), make([]int64, len(es)), make([]int64, len(es)), make([]string, len(es))
 	for i, e := range es {
@@ -224,6 +264,7 @@ func (s *Store) Flush(ctx context.Context, es []Entry, as []Attempt) (int, error
 		}
 	}
 	var n int
+	var js []byte
 	err := s.locked(ctx, locks, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 WITH e AS (
@@ -242,14 +283,23 @@ u AS (UPDATE accounts SET balance = balance - d.spent, held = held - d.covered F
        WHERE accounts.id = d.account_id RETURNING 1),
 x AS (INSERT INTO attempts (request_id, n, channel, input, cached, output, cost)
       SELECT * FROM unnest($7::text[], $8::int[], $9::text[], $10::bigint[], $11::bigint[], $12::bigint[], $13::bigint[])
-      ON CONFLICT (request_id, n) DO NOTHING RETURNING 1)
-SELECT (SELECT count(*) FROM e)::int + 0 * ((SELECT count(*) FROM l) + (SELECT count(*) FROM u) + (SELECT count(*) FROM x))`,
-			ids, accts, amounts, details, s.ID.Instance, s.ID.Boot, aIDs, aN, aCh, aIn, aCa, aOut, aCost).Scan(&n)
+      ON CONFLICT (request_id, n) DO NOTHING RETURNING 1),
+r AS (SELECT a.id, coalesce(o2.amount, 0) - coalesce(d.covered, 0) AS lease
+        FROM unnest($14::bigint[]) AS a(id)
+        LEFT JOIN leases o2 ON o2.account_id = a.id AND o2.instance = $5 AND o2.boot = $6
+        LEFT JOIN d ON d.account_id = a.id)
+SELECT (SELECT count(*) FROM e)::int + 0 * ((SELECT count(*) FROM l) + (SELECT count(*) FROM u) + (SELECT count(*) FROM x)),
+       coalesce((SELECT jsonb_object_agg(id, lease) FROM r), '{}')`,
+			ids, accts, amounts, details, s.ID.Instance, s.ID.Boot, aIDs, aN, aCh, aIn, aCa, aOut, aCost, locks).Scan(&n, &js)
 	})
 	if err != nil {
-		return 0, fmt.Errorf("store: flush: %w", err)
+		return 0, nil, fmt.Errorf("store: flush: %w", err)
 	}
-	return n, nil
+	leases, err := leasesOf(js)
+	if err != nil {
+		return 0, nil, fmt.Errorf("store: flush: %w", err)
+	}
+	return n, leases, nil
 }
 
 // GiveBack returns what is left of this process's lease of an account to the account (after its last flush).

@@ -170,7 +170,7 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 		if err != nil {
 			return err
 		}
-		keys.Load(entries(snap))
+		keys.Load(entries(snap, func(id int64, err error) { logger.Error("key left out: bad limits", "key_id", id, "err", err) }))
 		return nil
 	}
 	if err := load(); err != nil {
@@ -199,13 +199,19 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 	return st, keys, func() { cancel(); <-done; st.Close() }, nil
 }
 
-// entries turns the store's keys into what auth keeps.
-func entries(snap *store.Snapshot) []auth.Entry {
-	out := make([]auth.Entry, len(snap.Keys))
-	for i, k := range snap.Keys {
-		out[i] = auth.Entry{Hash: k.Hash, Expires: k.Expires, Who: reqctx.Principal{
-			KeyID: k.ID, AccountID: k.AccountID, Owner: k.Owner, Models: k.Models, Channels: k.Channels, Limits: k.Limits,
-		}}
+// entries turns the store's keys into what auth keeps. Limits are parsed here, once per snapshot; a key whose
+// limits cannot be read is left out (R-d: unknown limits are not "no limits"), and counted.
+func entries(snap *store.Snapshot, bad func(keyID int64, err error)) []auth.Entry {
+	out := make([]auth.Entry, 0, len(snap.Keys))
+	for _, k := range snap.Keys {
+		lim, err := reqctx.ParseLimits(k.Limits)
+		if err != nil {
+			bad(k.ID, err)
+			continue
+		}
+		out = append(out, auth.Entry{Hash: k.Hash, Expires: k.Expires, Who: reqctx.Principal{
+			KeyID: k.ID, AccountID: k.AccountID, Owner: k.Owner, Models: k.Models, Channels: k.Channels, Limits: lim,
+		}})
 	}
 	return out
 }

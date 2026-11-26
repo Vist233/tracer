@@ -31,7 +31,7 @@ type Principal struct {
 	Owner            bool     // the owner's account: no cache salt
 	Models           []string // empty: every model
 	Channels         []string // granted plan channels
-	Limits           []byte   // JSON, read by budget
+	Limits           Limits   // parsed when the snapshot is loaded
 }
 
 // RequestContext is everything known about one request.

@@ -11,7 +11,7 @@ func TestBUG36ADeadMachinesLeaseComesBack(t *testing.T) {
 	s, url, acct := funded(t, 1000)
 	ctx := context.Background()
 	gone, _ := Open(ctx, url, "gw-gone")
-	if g, _, _, _ := gone.Grant(ctx, acct, 300, 1); g != 300 {
+	if gr, _ := gone.Grant(ctx, acct, 300, 1); gr.Got != 300 {
 		t.Fatal("grant")
 	}
 	gone.Close() // the machine is gone for good: no flush, no give back, never starts again
@@ -52,7 +52,7 @@ func TestBUG36LiveProcessesKeepTheirLeases(t *testing.T) {
 		t.Fatalf("%+v", tot)
 	}
 	// The cut-off process comes back and flushes a charge it made from its lost lease.
-	if n, err := cut.Flush(ctx, []Entry{{RequestID: "late", AccountID: acct, Amount: -50}}, nil); err != nil || n != 1 {
+	if n, err := cut.FlushCount(ctx, []Entry{{RequestID: "late", AccountID: acct, Amount: -50}}, nil); err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
 	if tot := equations(t, s, acct); tot.Balance != 950 || tot.Held != 200 {
@@ -70,18 +70,19 @@ func TestR1AGrantAfterDeathSaysFresh(t *testing.T) {
 	defer cut.Close()
 	other, _ := Open(ctx, url, "gw-other")
 	defer other.Close()
-	if g, _, fresh, err := cut.Grant(ctx, acct, 300, 1); err != nil || g != 300 || !fresh {
-		t.Fatalf("first grant: %d fresh=%v %v", g, fresh, err)
+	if gr, err := cut.Grant(ctx, acct, 300, 1); err != nil || gr.Got != 300 || !gr.Fresh {
+		t.Fatalf("first grant: %d fresh=%v %v", gr.Got, gr.Fresh, err)
 	}
-	if g, _, fresh, err := cut.Grant(ctx, acct, 100, 1); err != nil || g != 100 || fresh {
-		t.Fatalf("second grant of a live process: %d fresh=%v %v", g, fresh, err)
+	if gr, err := cut.Grant(ctx, acct, 100, 1); err != nil || gr.Got != 100 || gr.Fresh {
+		t.Fatalf("second grant of a live process: %d fresh=%v %v", gr.Got, gr.Fresh, err)
 	}
 	exec(t, s, `UPDATE instances SET beat = now() - interval '61 seconds' WHERE instance = 'gw-cut'`)
 	if back, err := other.ReleaseDead(ctx, DeadAfter); err != nil || back != 400 {
 		t.Fatalf("back %d, %v", back, err)
 	}
 	// The cut-off process reconnects and asks for more before its next beat.
-	g, _, fresh, err := cut.Grant(ctx, acct, 100, 1)
+	gr, err := cut.Grant(ctx, acct, 100, 1)
+	g, fresh := gr.Got, gr.Fresh
 	if err != nil || g != 100 {
 		t.Fatalf("grant after death: %d %v", g, err)
 	}

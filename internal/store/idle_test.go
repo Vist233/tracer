@@ -14,15 +14,15 @@ func TestBUG37MoneyInAnIdleLeaseReachesTheProcessThatNeedsIt(t *testing.T) {
 	defer idle.Close()
 	busy, _ := Open(ctx, url, "gw-busy")
 	defer busy.Close()
-	if g, _, _, _ := idle.Grant(ctx, acct, 900, 1); g != 900 { // it took a block, then its traffic stopped
+	if gr, _ := idle.Grant(ctx, acct, 900, 1); gr.Got != 900 { // it took a block, then its traffic stopped
 		t.Fatal("grant")
 	}
-	if g, elsewhere, _, _ := busy.Grant(ctx, acct, 200, 200); g != 0 || elsewhere != 900 {
-		t.Fatalf("100 available, 200 wanted: got %d, elsewhere %d", g, elsewhere)
+	if gr, _ := busy.Grant(ctx, acct, 200, 200); gr.Got != 0 || gr.Elsewhere != 900 {
+		t.Fatalf("100 available, 200 wanted: got %d, elsewhere %d", gr.Got, gr.Elsewhere)
 	}
 	idleDuty(t, idle) // what the idle process does every second anyway
-	if g, _, _, _ := busy.Grant(ctx, acct, 200, 200); g != 200 {
-		t.Fatalf("after one second the busy process still gets %d", g)
+	if gr, _ := busy.Grant(ctx, acct, 200, 200); gr.Got != 200 {
+		t.Fatalf("after one second the busy process still gets %d", gr.Got)
 	}
 	equations(t, s, acct)
 }
@@ -32,13 +32,13 @@ func idleDuty(t *testing.T, st *Store) {
 	t.Helper()
 	ctx := context.Background()
 	st.Beat(ctx)
-	st.Flush(ctx, nil, nil)
+	st.FlushCount(ctx, nil, nil)
 	ws, err := st.Wanted(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range ws {
-		if err := st.GiveBackPart(ctx, w.Account, w.Lease); err != nil { // nothing in flight: all of it is unused
+		if _, err := st.GiveBackPart(ctx, w.Account, w.Lease); err != nil { // nothing in flight: all of it is unused
 			t.Fatal(err)
 		}
 	}
@@ -54,14 +54,14 @@ func TestBUG37NothingWantedNothingGivenBack(t *testing.T) {
 	if ws, _ := a.Wanted(ctx); len(ws) != 0 {
 		t.Fatalf("wanted %v", ws)
 	}
-	if g, elsewhere, _, _ := s.Grant(ctx, acct, 10, 10); g != 0 || elsewhere != 1000 {
-		t.Fatal(g, elsewhere)
+	if gr, _ := s.Grant(ctx, acct, 10, 10); gr.Got != 0 || gr.Elsewhere != 1000 {
+		t.Fatal(gr.Got, gr.Elsewhere)
 	}
 	a.GiveBackPart(ctx, acct, 1000)
 	exec(t, s, `UPDATE accounts SET balance = 0 WHERE id = $1`, acct)
 	exec(t, s, `DELETE FROM entries`) // keep balance = entries for the check below
-	if g, elsewhere, _, _ := s.Grant(ctx, acct, 10, 10); g != 0 || elsewhere != 0 {
-		t.Fatalf("no money anywhere: %d %d", g, elsewhere)
+	if gr, _ := s.Grant(ctx, acct, 10, 10); gr.Got != 0 || gr.Elsewhere != 0 {
+		t.Fatalf("no money anywhere: %d %d", gr.Got, gr.Elsewhere)
 	}
 	equations(t, s, acct)
 }
