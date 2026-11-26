@@ -1,4 +1,6 @@
-# Step 4: accounts, limits, balances (plan, 2026-11-25)
+# Step 4: accounts, limits, balances (plan, 2026-11-25; design adopted 2026-11-26, §11)
+
+**§11 is the design (D-58). §2–§8 are the earlier per-request plan, kept for the reasoning; where they differ, §11 wins.**
 
 **D-55: this is v1 and v2 of execution-plan.md §8. Redis stays (limits), PostgreSQL holds the money, the REST admin API is in v1, the salt stays. Where §1, §4 and §7 below say "limits in memory" or "no admin API", the memory version is the fallback when Redis is down, and the command line is a client of the API.**
 
@@ -170,3 +172,76 @@ A request waits on the network only when its block is empty and the top-up is st
 
 **Proofs**: E7/E8 step 0 measure the two round trips; E7 runs A, B and C (500 users, money for 100: C exactly 100 and balance 0; added latency < 0.05 ms; kill −9, then the equations hold; how much B lost); E8 runs two instances (local only about 1,200 of 600, Redis by blocks ≤ 600 + 2 blocks); E1 again with limits and money on (< 0.05 ms more).
 If step 0 shows a Redis round trip far below 0.05 ms, limits may use blocks of 1 (per request) without a code change. Money uses leases in any case: a commit waits for an fsync.
+
+## 11. The adopted design (D-58, 2026-11-26)
+
+Derived from the flow of one request, each unit processed once, and from P4-10 (escrow). Redis is optional.
+
+```
+header → auth (memory, once) → body, parse (once) → admit: one call takes every budget (memory)
+       → dispatch, relay → end: one call settles every budget (memory) → entry queued (once) → flushed each second (once)
+```
+
+### Modules: one reason to change each
+
+| Module | Interface | Hides | Imports |
+|---|---|---|---|
+| `store` | named operations: snapshot, lease top-up, flush, give back, start-up release, admin writes; a limits source when Redis is configured | pgx, go-redis, SQL, Lua, migrations, retries. **Redis appears only here** | `budget` (implements its `Source`) |
+| `auth` | `Who(header) → principal or refusal` | key format, SHA-256, snapshot, reload every 5 s | – (a snapshot is handed to it) |
+| `budget` | `Take(principal, model, estimate) → ticket or refusal`; `ticket.Settle(usage)`; the admit stage | escrow blocks, block size, debt, worst case, prices, entries | `reqctx`, `clock`; defines `Source` |
+| `admin` | REST API; `cmd/gatewayctl` is its client | authentication, audit | `store` |
+
+`limit` and `money` of §7 are **one** module: both reserve the worst case and settle the actual, so the mechanism is written and enumerated once, the request path has one admit stage and one give-back, and "limits taken, money not" cannot happen.
+
+### One mechanism, three sources
+
+| Budget | Global source | Without Redis |
+|---|---|---|
+| balance | PostgreSQL lease (always) | the same |
+| requests/min, tokens/min, open requests | Redis (optional) | a memory source: limits per instance |
+
+So: **without Redis limits count per gateway instance; with Redis they are global. Money is global either way.**
+
+### Scaling out
+
+An identity per process (instance name from the configuration, a random boot id per start; leases belong to it); shared files that processes do not break (BUG-34); money in PostgreSQL, limits optionally in Redis; channel rests stay per instance (N instances send at most N probes); a balancer in front (deployment, not code).
+
+### Removed from the earlier plan
+
+| Removed | Why |
+|---|---|
+| three billing strategies and a `Strategy` interface | escrow is the design; per-request writes are block size 1 of the same code; money in Redis exists only in `tools/storebench` as a comparison |
+| a local outbox file for failed settles | the lease already holds the money in PostgreSQL; PostgreSQL down at shutdown loses at most the unflushed charges (we pay, reported) |
+| separate `limit` and `money` stages | one admit stage |
+| the exception "database I/O on the hot path for billing" (module-design M10) | there is none now |
+
+New settings: three (PostgreSQL URL, Redis URL optional, instance name).
+
+### Changes to what exists
+
+`server` calls `auth` before reading the body (P4-3); `reqctx` gets a principal; `dispatch` gets one more infeasible reason, `not granted`; a missing `max_tokens` is set to the model's output cap by the profile's existing default rule, because the worst case needs it.
+
+### Steps, each built then tested, each measured (§12)
+
+| Step | Build | Proof |
+|---|---|---|
+| v1.1 | `store` with PostgreSQL only: migrations, accounts, keys, prices, audit; instance identity | migrations up and down on `llmgw-postgres`; snapshot query; statements idempotent |
+| v1.2 | `auth` before the body | revoke within 5 s; 10,000 wrong keys read no body; lookup cost |
+| v1.3 | `admin` and `gatewayctl` | every write audited in its transaction; no key in any output |
+| v2a | `budget` with the PostgreSQL lease and the memory source | every interleaving; 500 users, money for 100: exactly 100, balance 0; kill −9, then the three equations; E1 with it on and off |
+| v2b | optional Redis source | Lua and Go on the same random sequence; E8 with and without Redis |
+| scale | two gateways on one PostgreSQL | money for 100 shared by two: exactly 100 in total; N instances send at most N probes |
+
+## 12. Step ledger: what each step costs and what it buys (rule: measured, then judged)
+
+Every step records four numbers and one judgement before it is committed: **speed** (ns per operation, allocations, from benchmarks), **time on the request path** (added per request, p50/p99), **memory** (per request and fixed), **the guarantee bought**, and **worth it?** (the guarantee against the cost; a step that costs more than the 0.05 ms budget of §10 on the request path must say why).
+
+| Step | Speed | On the request path | Memory | Guarantee | Worth it? |
+|---|---|---|---|---|---|
+| v1.1 | | | | | |
+| v1.2 | | | | | |
+| v1.3 | | | | | |
+| v2a | | | | | |
+| v2b | | | | | |
+| scale | | | | | |
+

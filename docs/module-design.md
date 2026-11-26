@@ -290,7 +290,7 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 
 ### M9 `limiter`: how much may they take
 
-> **Proposal P4-10 (2026-11-26, phases/step-4-accounts.md §10)**: the request path decides from a local block in memory; the Lua script grants blocks in the background. Below is the earlier per-request design, kept as the block size 1 case.
+> **Adopted (D-58, phases/step-4-accounts.md §11)**: M9 and M10 are one module, `budget` (escrow: decisions from local blocks in memory, blocks from PostgreSQL leases and, optionally, Redis). `store` holds every adapter. Below is the earlier design, kept for the reasoning.
 
 - **Responsibility**: RPM, TPM and concurrency per key, IP, model; reserve before, correct after.
 - **Hides**: algorithms (sliding window, token bucket, leases) and where counters live.
@@ -314,7 +314,7 @@ Failure · Tests and numbers · Phase**. Phase-1 cards describe the built code; 
 
 ### M10 `billing`: who pays how much
 
-> **Proposal P4-10**: the local lease is the design, not one strategy of three; row lock and Redis are its comparisons in E7. With it the exception to "no database I/O on the hot path" goes away.
+> **Adopted (D-58)**: merged into `budget` with M9; the lease is the design, row lock and Redis balances are only comparisons in `tools/storebench` and E7; no database I/O on the hot path, no exception.
 
 - **Responsibility**: price, estimate, reserve credit, settle exactly once, keep the ledger.
 - **Hides**: price versions, token estimation, reservation strategy, ledger writing.

@@ -81,6 +81,7 @@ This is the owner's first high-concurrency project, so the important calls are a
 | D-55 | Scope: a small new-api. **Kept**: PostgreSQL, Redis, balances, full request journal, abuse detection, queue, REST admin API, the 8-hour open run. **Not**: most of new-api's features (execution-plan.md §8). Purpose: learn, and have evidence of real experience. An AI proposal to drop the kept ones was rejected | owner, 2026-11-25; the detailed cut list is the AI's reading | execution-plan.md §8 |
 | D-56 | A bug is fixed in seven steps (walkthroughs/testing.md §3): find, a test that fails on the old code, root cause with the five questions, fix on a branch or worktree, green, widen (tests, mutation, experiment), record | owner, 2026-11-26 | a test not seen to fail does not test the bug |
 | D-57 | Approved: download `pgx` and `go-redis` (P4-1); thinking off by default also for APIs (P4-8, BUG-31); fix BUG-28..33; Colab for the release on Linux; own containers `llmgw-postgres` (127.0.0.1:15432) and `llmgw-redis` (127.0.0.1:16379) | owner, 2026-11-26 | |
+| D-58 | Step 4 design adopted (phases/step-4-accounts.md §11): four modules `store`, `auth`, `budget`, `admin`; limits and money are one escrow mechanism; Redis optional (limits per instance without it); scale-out by an identity per process; each step built, tested and measured for speed, time on the request path, memory and the guarantee bought (§12) | owner, 2026-11-26 | simplest and most cohesive from the flow of one request |
 
 ## AI defaults (overturn any time)
 

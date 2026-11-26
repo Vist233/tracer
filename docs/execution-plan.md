@@ -257,7 +257,7 @@ Order after step 4: journal (8, D-8) → fairness and abuse (7) → comparison w
 **The queue without GPUs**: what is scarce is a channel's concurrency and the seconds until a rest ends. A request that no place can take now waits, if the earliest time is within its deadline, in a queue that is fair between keys; otherwise 429/503 with the time.
 The channel's concurrency is a fact of its contract (one optional setting per channel). Built in v3, because fairness needs keys.
 
-**Where Redis and PostgreSQL stand**: limits are shared, short-lived and may be approximate → Redis. Money must be exact and durable → PostgreSQL. E7 also runs money in Redis, to show why not.
+**Where Redis and PostgreSQL stand** (D-58, phases/step-4-accounts.md §11): money must be exact and durable → PostgreSQL, always. Limits are shared, short-lived and may be approximate → Redis, **optional**: without it limits count per instance. Neither is on the request path (escrow). E7 also runs money in Redis, to show why not. Each step is built, tested and measured (step ledger, §12 there).
 
 | Like new-api, kept | Left out |
 |---|---|
