@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,7 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 	var out []finding
 	add := func(n ast.Node, rule string) { out = append(out, finding{fset.Position(n.Pos()).String(), rule}) }
 	internal := strings.HasPrefix(rel, "internal/")
+	moneyIdents := moneyConstNames(f)
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.GoStmt:
@@ -73,14 +75,15 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 				}
 			}
 		case *ast.BasicLit:
-			// The key format has one owner (auth.Generate, auth.Who): a second copy drifts (BUG-38).
-			if v.Kind == token.STRING && strings.Contains(v.Value, `"sk-`) && !strings.HasPrefix(rel, "internal/auth/") {
+			// The key format has one owner (auth.Generate, auth.Who): a second copy drifts (BUG-38, R12).
+			if s, ok := unquote(v); ok && !strings.HasPrefix(rel, "internal/auth/") &&
+				(strings.HasPrefix(s, "sk-") || strings.Contains(s, `"sk-`) || strings.Contains(s, "`sk-")) {
 				add(v, "the key format outside internal/auth")
 			}
 		case *ast.FuncDecl:
-			// A statement that changes money or leases must run under the account lock (s.locked) or in an audited
-			// transaction: two statements locking in different orders deadlock (BUG-38).
-			if strings.HasPrefix(rel, "internal/store/") && v.Body != nil && changesMoney(v.Body) && !callsAny(v.Body, "locked", "audited") {
+			// A statement that changes money or leases must run inside the closure passed to s.locked or
+			// s.audited: two statements locking in different orders deadlock (BUG-38, R12).
+			if strings.HasPrefix(rel, "internal/store/") && v.Body != nil && hasUnlockedMoneySQL(v.Body, moneyIdents) {
 				add(v, "a money statement outside s.locked or s.audited")
 			}
 		case *ast.ImportSpec:
@@ -102,38 +105,93 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 	return out
 }
 
-// changesMoney reports whether a function body holds SQL that writes accounts or leases.
-func changesMoney(body *ast.BlockStmt) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if b, ok := n.(*ast.BasicLit); ok && b.Kind == token.STRING {
-			q := strings.ToUpper(b.Value)
-			for _, w := range []string{"UPDATE ACCOUNTS", "UPDATE LEASES", "INTO LEASES", "FROM LEASES WHERE", "DELETE FROM LEASES"} {
-				if strings.Contains(q, w) && (strings.Contains(q, "UPDATE") || strings.Contains(q, "INSERT") || strings.Contains(q, "DELETE")) {
-					found = true
-				}
-			}
-		}
-		return !found
-	})
-	return found
+func unquote(v *ast.BasicLit) (string, bool) {
+	if v.Kind != token.STRING {
+		return "", false
+	}
+	s, err := strconv.Unquote(v.Value)
+	return s, err == nil
 }
 
-// callsAny reports whether a body calls a method with one of the names.
-func callsAny(body *ast.BlockStmt, names ...string) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if c, ok := n.(*ast.CallExpr); ok {
-			if s, ok := c.Fun.(*ast.SelectorExpr); ok {
-				for _, name := range names {
-					if s.Sel.Name == name {
-						found = true
-					}
+// isMoneySQL reports whether a string literal holds SQL that writes accounts or leases (whitespace normalised, R12).
+func isMoneySQL(s string) bool {
+	q := strings.Join(strings.Fields(strings.ToUpper(s)), " ")
+	if !strings.Contains(q, "UPDATE") && !strings.Contains(q, "INSERT") && !strings.Contains(q, "DELETE") {
+		return false
+	}
+	for _, w := range []string{"UPDATE ACCOUNTS", "UPDATE LEASES", "INTO LEASES", "FROM LEASES WHERE", "DELETE FROM LEASES"} {
+		if strings.Contains(q, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// moneyConstNames collects const/var identifiers in f initialised to a money-writing SQL literal (R12).
+func moneyConstNames(f *ast.File) map[string]bool {
+	out := map[string]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		vs, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, name := range vs.Names {
+			if i >= len(vs.Values) {
+				break
+			}
+			if b, ok := vs.Values[i].(*ast.BasicLit); ok {
+				if s, ok := unquote(b); ok && isMoneySQL(s) {
+					out[name.Name] = true
 				}
 			}
 		}
-		return !found
+		return true
 	})
+	return out
+}
+
+// hasUnlockedMoneySQL reports whether body contains a money-writing SQL literal (or reference to a money SQL
+// const/var) outside the closure passed to s.locked or s.audited (R12).
+func hasUnlockedMoneySQL(body *ast.BlockStmt, moneyIdents map[string]bool) bool {
+	found := false
+	var walk func(n ast.Node)
+	walk = func(n ast.Node) {
+		if n == nil || found {
+			return
+		}
+		ast.Inspect(n, func(x ast.Node) bool {
+			if found {
+				return false
+			}
+			switch v := x.(type) {
+			case *ast.ValueSpec:
+				// Declarations are checked at their use site via moneyIdents.
+				return false
+			case *ast.CallExpr:
+				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "locked" || sel.Sel.Name == "audited") {
+					// Check non-closure arguments; the closure runs under the lock.
+					for _, arg := range v.Args {
+						if _, isFunc := arg.(*ast.FuncLit); !isFunc {
+							walk(arg)
+						}
+					}
+					return false
+				}
+			case *ast.BasicLit:
+				if s, ok := unquote(v); ok && isMoneySQL(s) {
+					found = true
+					return false
+				}
+			case *ast.Ident:
+				if moneyIdents[v.Name] {
+					found = true
+					return false
+				}
+			}
+			return true
+		})
+	}
+	walk(body)
 	return found
 }
 
@@ -223,5 +281,45 @@ func (s *Store) good() { s.locked(ctx, nil, func(tx pgx.Tx) error { _, err := tx
 import "github.com/jackc/pgx/v5/pgconn"`, 0)
 	if got := check(fset, "internal/admin/z.go", f); len(got) != 1 || !strings.Contains(got[0].rule, "driver") {
 		t.Fatalf("import rule: %v", got)
+	}
+}
+
+// R12: static rules slipped past raw strings with sk-, odd whitespace in SQL, SQL in package consts, and an
+// empty locked call before unlocked SQL. Each evasion must be caught.
+func TestR12StaticRulesCatchEvasions(t *testing.T) {
+	fset := token.NewFileSet()
+
+	// 1. Raw string literal with sk-
+	raw := "package p\nfunc f() { _ = `sk-raw` }\n"
+	f, err := parser.ParseFile(fset, "raw.go", raw, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := check(fset, "internal/proxy/raw.go", f); len(got) != 1 || !strings.Contains(got[0].rule, "key format") {
+		t.Fatalf("raw sk- string: %v", got)
+	}
+
+	// 2. Odd whitespace, 3. package const, 4. empty locked call before SQL; plus a valid const used inside locked.
+	storeSrc := `package store
+import "github.com/jackc/pgx/v5"
+const qMoney = "UPDATE\n\taccounts SET held = 0"
+const qOK = "UPDATE   accounts SET held = 0"
+func (s *Store) badSpace() { s.pool.Exec(ctx, "UPDATE\n  accounts SET held = 0") }
+func (s *Store) badConst() { s.pool.Exec(ctx, qMoney) }
+func (s *Store) badAfterEmptyLock() {
+	_ = s.locked(ctx, nil, func(tx pgx.Tx) error { return nil })
+	s.pool.Exec(ctx, "UPDATE accounts SET held = 0")
+}
+func (s *Store) goodConstInsideLock() {
+	_ = s.locked(ctx, nil, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, qOK); return err })
+}
+`
+	f, err = parser.ParseFile(fset, "s.go", storeSrc, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := check(fset, "internal/store/s.go", f)
+	if len(got) != 3 {
+		t.Fatalf("want 3 money-statement violations, got %d: %v", len(got), got)
 	}
 }
