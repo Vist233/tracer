@@ -251,7 +251,7 @@ Order after step 4: journal (8, D-8) → fairness and abuse (7) → comparison w
 |---|---|---|---|
 | **v1 keys** | PostgreSQL schema and migrations; keys (4.1); REST admin API for accounts, keys, channels (read), with an audit log and `gatewayctl` over it (D-33); deploy (4.5) | transactions, schema, snapshot and revocation, separate private listener | the owner and the owner's agents |
 | **v2 limits and money** | Redis limits by one Lua script with a local fallback (4.2); reserve and settle in PostgreSQL, two ledgers, output cap (4.3); prices and credit in the admin API; cache salt (4.4) | atomic scripts, conditional update, idempotency, what happens when a store dies; E7 (row lock against Redis script), E8 | invited people |
-| **v3 strangers** | full journal, encrypted, never blocks, never loses (8; E11); abuse signals, observe first (7); queue with deadline, fair between keys (E9) | async durable writes, kill −9, fairness, scoring | ready for the open run |
+| **v3 journal and queue** (D-60) | full journal: every request and answer, encrypted, one writer, never blocks the request, never loses a line (8; E11); a simple fair queue: while no channel can take a request it waits, round robin between keys, up to a deadline (E9). Abuse detection and leak prevention later | async durable writes, kill −9, fairness | readers of the journal |
 | **v4 proof** | comparison with new-api (E12); soak; 8-hour open run; report | one honest table, real traffic | the open run |
 
 **The queue without GPUs**: what is scarce is a channel's concurrency and the seconds until a rest ends. A request that no place can take now waits, if the earliest time is within its deadline, in a queue that is fair between keys; otherwise 429/503 with the time.

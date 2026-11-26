@@ -276,7 +276,7 @@ Order: small defects first, then v1 complete, then `budget`, then the optional R
 | D1 | scaling out with the budget: two gateways share money for 100 → exactly 100 in total; N gateways send at most N probes; rolling restart with open requests and leases | tests with real processes | half a day |
 | E1 | deploy for the owner (needs the owner's go-ahead to touch the server): service file, Cloudflare origin, environment, `make stores` equivalent, backup and restore drill | restore on an empty machine, equations hold | a day |
 | F1 | invited people: cache salt for public accounts (P4-9), the launch gate as one test | live test: two accounts, same prompt, the second sees 0 cached tokens | half a day |
-| later | v3 (journal, abuse, fair queue), v4 (comparison with new-api, soak, 8-hour open run); the two suspected defects of bugs.md wait for a real limit answer from Command Code | | |
+| later | v3 (D-60): full journal and a simple fair queue; abuse detection and leak prevention after it; v4 (comparison with new-api, soak, 8-hour open run); the suspected defect of bugs.md (a 400 ends a probe's rest) waits for a real limit answer from Command Code | | |
 
 Online: after A3 + E1 for the owner alone; after B + F1 for invited people; after v3 for strangers.
 
