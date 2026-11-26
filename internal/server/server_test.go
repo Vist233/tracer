@@ -634,3 +634,48 @@ func TestAWrongKeyReadsNoBody(t *testing.T) {
 		t.Fatalf("body budget holds %d bytes", s.BodyBytes())
 	}
 }
+
+// A start that fails on a later listener closes the ones it already bound: a retry (or the next process) can
+// bind them, and nothing is served by a gateway that reported failure.
+func TestAFailedStartReleasesTheListenersItBound(t *testing.T) {
+	free := func() string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		return ln.Addr().String()
+	}
+	for _, which := range []string{"admin", "ops"} {
+		busy, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := testConfig()
+		cfg.Listen = config.Listen{Public: free(), Admin: free(), Ops: free()}
+		if which == "admin" {
+			cfg.Listen.Admin = busy.Addr().String()
+		} else {
+			cfg.Listen.Ops = busy.Addr().String()
+		}
+		s, err := New(Options{Config: cfg, Chat: echo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Start(); err == nil || !strings.Contains(err.Error(), which) {
+			t.Fatalf("%s busy: %v", which, err)
+		}
+		busy.Close()
+		bound := []string{cfg.Listen.Public}
+		if which == "ops" {
+			bound = append(bound, cfg.Listen.Admin)
+		}
+		for _, addr := range bound {
+			ln, err := net.Listen("tcp", addr)
+			if err != nil {
+				t.Fatalf("%s busy: %s is still held after the failed start: %v", which, addr, err)
+			}
+			ln.Close()
+		}
+	}
+}

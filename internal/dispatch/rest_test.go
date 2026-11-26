@@ -160,6 +160,32 @@ func TestBUG39AKeyIsLimitedToItsModelsAndChannels(t *testing.T) {
 	}
 }
 
+// A model served only by plan channels is, for a key without the grant, a model that does not exist (BUG-39):
+// 404 with the same words, and nothing is sent.
+func TestAModelOnlyOnPlanChannelsIsNotFoundWithoutTheGrant(t *testing.T) {
+	sent := 0
+	send := func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+		sent++
+		return proxy.Failure{}, nil
+	}
+	s := New(send, route.Ordered, clock.NewFake(t0), func() float64 { return 0 }, NewMetrics(telemetry.NewRegistry()))
+	sp := specs(t, "plan")
+	sp[0].GrantedOnly = true
+	if err := s.Load(sp, map[string][]string{"pub": {"plan"}}, proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	rc := request(t, body)
+	rc.Who = &reqctx.Principal{Channels: []string{"other"}}
+	defer rc.Finish()
+	var pe *protocol.Error
+	if err := s.Run(context.Background(), httptest.NewRecorder(), rc); !errors.As(err, &pe) || pe.Status != 404 || pe.Code != protocol.CodeModelNotFound || sent != 0 {
+		t.Fatalf("%v, sent %d", err, sent)
+	}
+	if m := s.ModelsFor(rc.Who); len(m) != 0 {
+		t.Fatalf("listed %v", m)
+	}
+}
+
 // BUG-41: a reload that changed only a channel's model mapping kept its state: a rest learned about the old
 // upstream model held back the new one (question 3 of concurrency.md §1, like BUG-24).
 func TestBUG41ANewMappingStartsClean(t *testing.T) {
