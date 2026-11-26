@@ -174,3 +174,73 @@ func TestBUG54TheTicketNamesTheCap(t *testing.T) {
 		tk.Settle(protocol.Usage{}, "", nil)
 	}
 }
+
+// R-f: a ticket settled twice changes nothing the second time.
+func TestSettleTwiceIsOnce(t *testing.T) {
+	h := &hooked{bank: newBank(map[int64]int64{1: 10_000})}
+	b := funded(t, h, clock.NewFake(t0), 1000)
+	tk, e := b.Take(context.Background(), Request{ID: "a", Who: who(1, 1, reqctx.Limits{}), Model: "paid", InTokens: 100})
+	if e != nil {
+		t.Fatal(e)
+	}
+	tk.Settle(protocol.Usage{PromptTokens: 50}, "upstream", nil)
+	tk.Settle(protocol.Usage{PromptTokens: 50}, "upstream", nil)
+	w := b.wallet(1)
+	if b.Pending() != 1 || w.reserved != 0 || w.pending != 50 {
+		t.Fatalf("queued %d, reserved %d, pending %d", b.Pending(), w.reserved, w.pending)
+	}
+}
+
+// BUG-49 (widened): requests waiting together add their needs, so one grant serves them all.
+func TestOneGrantServesEveryWaiter(t *testing.T) {
+	k := newBank(map[int64]int64{1: 1000})
+	b := New(Options{Bank: k, Clock: clock.Real{}, Block: 10, Wait: 3 * time.Second})
+	b.SetPrices(map[string]Price{"paid": {Input: 1_000_000, MaxOutput: 1}})
+	p := who(1, 1, reqctx.Limits{})
+	errs := make(chan *protocol.Error, 5)
+	for i := range 5 {
+		go func() {
+			_, e := b.Take(context.Background(), Request{ID: string(rune('a' + i)), Who: p, Model: "paid", InTokens: 100})
+			errs <- e
+		}()
+	}
+	w := b.wallet(1)
+	for t1 := time.Now(); ; time.Sleep(time.Millisecond) {
+		w.mu.Lock()
+		n := w.need
+		w.mu.Unlock()
+		if n == 500 {
+			break
+		}
+		if time.Since(t1) > 2*time.Second {
+			t.Fatalf("need %d with five waiters of 100: needs are not added", n)
+		}
+	}
+	b.grants(context.Background(), false) // one grant
+	for range 5 {
+		if e := <-errs; e != nil {
+			t.Fatalf("one grant did not serve every waiter: %v", e)
+		}
+	}
+	if k.grants != 1 {
+		t.Fatalf("%d grants", k.grants)
+	}
+}
+
+// R1 (widened): a fresh grant drops every other block at once, without waiting for a beat.
+func TestAFreshGrantDropsOtherBlocksWithoutABeat(t *testing.T) {
+	k := newBank(map[int64]int64{1: 10_000, 2: 10_000})
+	b := New(Options{Bank: k, Clock: clock.NewFake(t0), Block: 1000, Wait: time.Second})
+	b.SetPrices(map[string]Price{"paid": {Input: 1_000_000, MaxOutput: 1}})
+	b.wallet(1).need = 1
+	b.grants(context.Background(), false)
+	k.die()
+	b.wallet(2).need = 1
+	b.grants(context.Background(), false) // fresh: registered anew
+	if l := b.wallet(1).lease; l != 0 {
+		t.Fatalf("account 1 keeps a lease of %d that was given back", l)
+	}
+	if _, e := b.Take(cancelled(), Request{ID: "x", Who: who(1, 1, reqctx.Limits{}), Model: "paid", InTokens: 100}); e == nil {
+		t.Fatal("spent money that was given back")
+	}
+}

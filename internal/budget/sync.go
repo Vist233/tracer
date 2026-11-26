@@ -271,7 +271,7 @@ func (b *Budget) giveBackIdle(ctx context.Context) {
 		idle := now.Sub(w.used) >= idleAfter && w.reserved == 0 && w.pending == 0 && w.need == 0
 		lease := w.lease
 		if idle {
-			w.gone, w.lease = true, 0
+			w.gone = true // a request holding it looks the account up again and gets a new wallet
 			delete(b.wallets, w.account)
 		}
 		w.mu.Unlock()

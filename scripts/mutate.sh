@@ -1,10 +1,10 @@
 #!/bin/sh
-# Damages internal/capacity (and a rule of internal/dispatch) on purpose, one rule at a time, and checks that its tests notice. The working tree is
+# Damages internal/capacity, a rule of internal/dispatch and the rules of internal/budget on purpose, one rule at a time, and checks that its tests notice. The working tree is
 # not touched: the damaged file is an overlay. Exit 1 if a damage survives or no longer applies.
 set -u
 cd "$(dirname "$0")/.."
 f=internal/capacity/capacity.go
-out=bin/test/mutate
+out=bin/test/_mutate # "_": go ./... skips it, the damaged copy is not a package
 mkdir -p "$out"
 failed=0
 mut() { # name perl-expression
@@ -35,4 +35,16 @@ mut 'broken answers end with a beginning one (BUG-28)' 's/row = &p\.cuts/row = &
 mut 'a whole answer does not end broken ones (BUG-28)' 's/\t\tp\.cuts = streak\{\} \/\/ a whole answer\n//'
 f=internal/dispatch/dispatch.go
 mut 'places named by the public model (BUG-46)' 's/ch\.cap\.(Ready|Reserve)\(ch\.Models\[model\]/ch.cap.$1(model/g'
+f=internal/budget/wallet.go
+mut 'available forgets pending (R-c)' 's/return w\.lease - w\.reserved - w\.pending/return w.lease - w.reserved/'
+f=internal/budget/budget.go
+mut 'a ticket settles twice (R-f)' 's/if t == nil \|\| !t\.settled\.CompareAndSwap\(false, true\) \{/if t == nil {/'
+mut 'spending goes on without a beat (R-b)' 's/if b\.o\.Clock\.Since\(\*b\.lastOK\.Load\(\)\) > b\.o\.StaleAfter \{/if false {/'
+mut 'a refused take keeps what it took (all or nothing)' 's/(if e := t\.limit\(ctx, lim\.prefix, lim\.l\); e != nil \{\n\t\t\t\t)t\.undo\(\)\n/$1/'
+mut 'waiting needs are not added (BUG-49)' 's/w\.need \+= worst/w.need = max(w.need, worst)/'
+f=internal/budget/sync.go
+mut 'a failed flush drops its charges (R-a)' 's/b\.entries, b\.attempts = append\(es, b\.entries\.\.\.\), append\(as, b\.attempts\.\.\.\)/_ = as/'
+mut 'a fresh grant keeps other blocks (R1)' 's/if g\.Fresh \{/if false {/'
+f=internal/budget/bucket.go
+mut 'shared refunds unbounded (BUG-51)' 's/l\.have = min\(l\.have\+n, l\.block\(1\)\)/l.have += n/'
 exit $failed
