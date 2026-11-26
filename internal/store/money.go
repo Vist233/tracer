@@ -128,7 +128,7 @@ b AS (INSERT INTO instances (instance, boot) VALUES ($4, $5) ON CONFLICT (instan
       RETURNING xmax = 0 AS fresh),
 w AS (UPDATE accounts SET wanted_at = now() WHERE id = $1 AND NOT frozen AND NOT EXISTS (SELECT 1 FROM s) RETURNING 1)
 SELECT coalesce((SELECT g FROM a), 0)::bigint,
-       CASE WHEN EXISTS (SELECT 1 FROM s) THEN 0
+       CASE WHEN EXISTS (SELECT 1 FROM s) OR NOT EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND NOT frozen) THEN 0
             ELSE (SELECT coalesce(sum(amount), 0) FROM leases WHERE account_id = $1 AND NOT (instance = $4 AND boot = $5)) END::bigint,
        (SELECT fresh FROM b),
        (SELECT count(*) FROM i) + (SELECT count(*) FROM w)`,

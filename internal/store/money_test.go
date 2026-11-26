@@ -285,6 +285,23 @@ func TestR8RejectsBadGrantAndGiveBackAmounts(t *testing.T) {
 	}
 }
 
+// R9: Grant on a frozen account reported money held by other instances as "elsewhere", telling the caller to
+// wait instead of refusing. A frozen account has nothing available anywhere.
+func TestR9FrozenAccountReportsNoMoneyElsewhere(t *testing.T) {
+	s, url, acct := funded(t, 1000)
+	ctx := context.Background()
+	other, _ := Open(ctx, url, "gw-other")
+	defer other.Close()
+	if g, _, _, err := other.Grant(ctx, acct, 500, 1); err != nil || g != 500 {
+		t.Fatalf("other grant: %d %v", g, err)
+	}
+	exec(t, s, `UPDATE accounts SET frozen = true WHERE id = $1`, acct)
+	g, elsewhere, _, err := s.Grant(ctx, acct, 100, 1)
+	if err != nil || g != 0 || elsewhere != 0 {
+		t.Fatalf("frozen grant: got=%d elsewhere=%d err=%v, want 0, 0, nil", g, elsewhere, err)
+	}
+}
+
 // BenchmarkGrant: one top-up of a lease, one account (in the background, not on the request path).
 func BenchmarkGrant(b *testing.B) {
 	s, _, acct := funded(b, 1<<60)
