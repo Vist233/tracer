@@ -55,7 +55,7 @@ func newKey() string { k, _, _ := auth.Generate(); return k }
 func withStore(url string) func(*config.Config) {
 	return func(c *config.Config) {
 		c.Store = config.Store{PostgresEnv: "LLMGW_PG_URL", Instance: "gw-test", PostgresURL: url, AdminEnv: "T", AdminToken: adminToken}
-		c.Timeouts.KeyReload = config.D(100 * time.Millisecond)
+		c.Timeouts.KeyReload = config.D(time.Second)
 	}
 }
 
@@ -103,12 +103,12 @@ func TestKeysWithTheDatabase(t *testing.T) {
 	if _, err := db.Exec(ctx, `INSERT INTO accounts (name) VALUES ('a'); INSERT INTO keys (account_id, hash, prefix) SELECT id, '\x`+hex.EncodeToString(h[:])+`', 'sk-x' FROM accounts`); err != nil {
 		t.Fatal(err)
 	}
-	created := waitStatus(t, g.public, key, 200, 2*time.Second)
+	created := waitStatus(t, g.public, key, 200, 3*time.Second)
 	if _, err := db.Exec(ctx, `UPDATE keys SET revoked_at = now()`); err != nil {
 		t.Fatal(err)
 	}
-	revoked := waitStatus(t, g.public, key, 401, 2*time.Second)
-	t.Logf("a new key worked after %v, a revoked one stopped after %v (reload every 100 ms; 5 s in production)", created.Round(time.Millisecond), revoked.Round(time.Millisecond))
+	revoked := waitStatus(t, g.public, key, 401, 3*time.Second)
+	t.Logf("a new key worked after %v, a revoked one stopped after %v (reload every 1 s; 5 s in production)", created.Round(time.Millisecond), revoked.Round(time.Millisecond))
 
 	// 1,000 requests with wrong keys and 1 MB bodies: every one that reaches the gateway is refused, none is read,
 	// the body budget never holds a byte. Each refusal closes its connection (the body is not read), so many in a
@@ -186,11 +186,11 @@ func TestAdminAPIWithTheDatabase(t *testing.T) {
 	if code != 201 || len(key) != 46 {
 		t.Fatalf("key: %d %v", code, k)
 	}
-	waitStatus(t, g.public, key, 200, 2*time.Second)
+	waitStatus(t, g.public, key, 200, 3*time.Second)
 	if code, _ := adm("POST", "/admin/keys/1/revoke", ""); code != 200 {
 		t.Fatalf("revoke: %d", code)
 	}
-	waitStatus(t, g.public, key, 401, 2*time.Second)
+	waitStatus(t, g.public, key, 401, 3*time.Second)
 	// The public listener never serves the admin API.
 	resp, err := http.Get("http://" + g.public + "/admin/accounts")
 	if err != nil {
@@ -241,7 +241,7 @@ func TestBUG40ModelsNeedAKeyAndShowTheKeysModels(t *testing.T) {
 	if code, _ := get(""); code != 401 {
 		t.Fatalf("no key: %d", code)
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for {
 		code, body := get(key)
 		if code == 200 {

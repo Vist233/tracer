@@ -59,6 +59,8 @@ func TestInvalidConfigs(t *testing.T) {
 		{"no port", `{"listen":{"public":"localhost"}}`, "listen.public"},
 		{"idle gap over cloudflare", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"idle_gap":"100s"}}`, "timeouts.idle_gap"},
 		{"negative timeout", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"client_write":"-1s"}}`, "timeouts.client_write"},
+		{"negative key reload", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"key_reload":"-1s"}}`, "timeouts.key_reload"},
+		{"tiny key reload", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"key_reload":"100ms"}}`, "timeouts.key_reload"},
 		{"budget below one body", `{"limits":{"max_context_tokens":1000,"body_budget_bytes":999}}`, "limits.body_budget_bytes"},
 		{"bad cidr", `{"trusted_proxies":["1.2.3.4"]}`, "trusted_proxies[0]"},
 		{"trailing data", `{} {}`, "unexpected data"},

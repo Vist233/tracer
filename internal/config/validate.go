@@ -48,10 +48,14 @@ func (c *Config) Validate() error {
 		{"stream_total", t.StreamTotal}, {"non_stream_total", t.NonStreamTotal},
 		{"client_idle", t.ClientIdle}, {"drain", t.Drain},
 		{"keep_alive_after", t.KeepAliveAfter}, {"keep_alive_every", t.KeepAliveEvery},
+		{"key_reload", t.KeyReload},
 	} {
 		if f.v <= 0 {
 			bad("timeouts."+f.name, "must be positive, got %s", f.v.Std())
 		}
+	}
+	if t.KeyReload > 0 && t.KeyReload.Std() < time.Second {
+		bad("timeouts.key_reload", "must be at least 1s, got %s", t.KeyReload.Std())
 	}
 	if t.IdleGap.Std() >= cloudflareIdle {
 		bad("timeouts.idle_gap", "must be under Cloudflare's %s idle cut, got %s", cloudflareIdle, t.IdleGap.Std())
