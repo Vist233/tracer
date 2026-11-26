@@ -1,4 +1,4 @@
-# Walk-through: step 4, keys, money and scaling out (as built, 2026-11-26)
+# Walk-through: step 4, keys, money and scaling out (as built, 2026-11-26; budget, Redis and scale-out added the same night)
 
 Written as an explanation to the owner: what each part is for, why it looks the way it does, what was measured, what broke and what that taught. Code references are to the files as they are on main. The plan for what is not built yet is in phases/step-4-accounts.md §13.
 
@@ -70,7 +70,7 @@ When little money is left, a block shrinks to one request's worst case, and escr
 | `store` | every conversation with PostgreSQL (and, optionally, Redis) | a few named operations | built |
 | `auth` | whose key is this, before the body is read | `Who`, `Load`, `Generate` | built |
 | `admin` | the REST API through which the owner and agents change things | HTTP | built, with `cmd/gatewayctl` |
-| `budget` | may this request go, and can it pay | `Take`, `Settle`, an admit stage | **not built** (plan §13, B1–B6) |
+| `budget` | may this request go, and can it pay | `Take`, `Settle`, an admit stage, one loop | built (§5.4) |
 
 Limits and money are one module, not two, because they are the same operation (reserve the worst case, settle the actual). One mechanism is written and enumerated once; the request path has one admit stage and one give-back, so "limits taken, money not" cannot happen.
 
@@ -104,6 +104,21 @@ Every one of them first locks the accounts it touches, in id order (`s.locked`).
 
 The schema refuses nonsense on its own: a negative `held`, a charge that adds money, a negative price, a key hash of the wrong length. A bug in Go must not become money.
 
+### 5.4 `budget`: decide in memory, settle once, one loop for the stores
+
+`internal/budget`, five files. The six rules of phases/step-4-accounts.md §14.1 answer every case:
+
+1. **Numbered and repeatable**: every write is keyed by an id (a charge by its request id, a slot by its request id), so a retry after a lost reply changes nothing.
+2. **Every holding ends without its holder**: a lease after a minute of silence, a Redis slot at its request's own deadline, local blocks after 30 s without a successful beat.
+3. **The store is the truth, memory a cache**: a wallet keeps the lease PostgreSQL reports, the worst cases of open requests and the settled, unflushed charges; what is available is computed from these three, never accumulated, and every money statement returns the lease.
+4. **Unknown falls to the safe side**: money unknown → refuse (503); limits unknown → count per gateway.
+5. **Time from the owner of the state**: PostgreSQL `now()`, Redis `TIME`, the monotonic clock inside a process.
+6. **Decide once, settle once, one writer**: a ticket keeps what it was admitted with; only the loop talks to PostgreSQL.
+
+A request: `Take` takes every limit and the worst case of money (input estimate + `max_tokens`, capped at the price's `max_output`, and the cap is sent upstream) or nothing; at the end `Settle` gives back what was not used and queues one charge. The loop: grants (merged for every waiting request, a quarter of the free money, at least $0.1), a flush each second, a beat every 10 s, give-backs of wanted and idle money, release of the dead. Measured: 0.37 µs per request with limits, 1.19 µs with money; +3 µs end to end.
+
+Ten defects were found while it was built, each first a failing test (BUG-47..54 by a review agent, two by the tests themselves), and 23 deliberate damages of the rules are all caught (`scripts/mutate.sh`).
+
 ## 6. Processes come and go: identity, heartbeat, wanted money
 
 A lease belongs to a process identity: an instance name from the configuration and a random boot id per start. Three situations had to be thought through, and each one was first a failing test:
@@ -116,7 +131,7 @@ And one more about idle money (BUG-37): with a small balance and several machine
 
 ## 7. Redis is optional
 
-Redis only matters with more than one gateway: without it each gateway counts its own limits, so "600 a minute" becomes 600 per gateway. With one gateway a bucket in memory is enough, and Redis would only add a network hop. So Redis is **one setting and two files**: `store.redis_env` names an environment variable (the value never sits in the file), and `store/redis.go` with `store/limits.lua` implement the same small `Source` interface as the in-memory source in `budget`. Money does not depend on it at all. Not built yet (plan C1).
+Redis only matters with more than one gateway: without it each gateway counts its own limits, so "600 a minute" becomes 600 per gateway. With one gateway a bucket in memory is enough, and Redis would only add a network hop. So Redis is **one setting and three small files**: `store.redis_env` names an environment variable (the value never sits in the file), and `store/redis.go` with two Lua scripts (`lua/take.lua`: a block from a token bucket; `lua/acquire.lua`: a concurrency slot scored by its request's deadline) implement `budget.Shared`. Money does not depend on it at all. Built: the Lua bucket equals the Go one on 2,000 random steps; Redis stopped under load refused nothing.
 
 ## 8. Scaling out
 
@@ -159,4 +174,4 @@ Database tests run on the own container `llmgw-postgres` (`make stores`), each t
 
 ## 13. What is left before going online
 
-For the owner alone: relax the launch gate when keys are on, and deploy (plan A3, E1). For invited people: `budget` (B1–B6); no cache salt (D-63). For strangers: v3. The plan, with sizes and proofs: phases/step-4-accounts.md §13.
+Built and tested locally, in Docker compose, and on Colab: keys, admin, budget, optional Redis, scale-out. No cache salt (D-63). Deployment to a real host waits for the owner (D-61). For strangers: v3 (journal and a simple fair queue). The plan, with sizes and proofs: phases/step-4-accounts.md §13.
