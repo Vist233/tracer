@@ -44,9 +44,13 @@ fi
 step unit-race   'go test -race -short ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...)'
 step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/gateway"
 step e2e         'scripts/e2e.sh'
-# The stores: the own containers llmgw-postgres (and from v2b llmgw-redis), when they run (make stores).
-if docker inspect -f '{{.State.Running}}' llmgw-postgres 2>/dev/null | grep -q true; then
-  step stores    "LLMGW_PG_URL='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable' go test -race -count=1 -v ./internal/store ./internal/admin && LLMGW_PG_URL='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable' go test -race -count=1 -v -run 'WithTheDatabase' ./cmd/gateway"
+# The stores: the own container llmgw-postgres (make stores), or an explicit LLMGW_PG_URL.
+pg_url="${LLMGW_PG_URL:-}"
+if [ -z "$pg_url" ] && docker inspect -f '{{.State.Running}}' llmgw-postgres 2>/dev/null | grep -q true; then
+  pg_url='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable'
+fi
+if [ -n "$pg_url" ]; then
+  step stores    "LLMGW_PG_URL='$pg_url' go test -race -count=1 -v ./internal/store ./internal/admin && LLMGW_PG_URL='$pg_url' go test -race -count=1 -v -run 'WithTheDatabase' ./cmd/gateway"
 else
   echo "llmgw-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
 fi
@@ -71,8 +75,8 @@ else
   # Known vulnerabilities in the code paths we call (needs the network for the database of vulnerabilities).
   if [ -x bin/tools/govulncheck ]; then step govulncheck 'bin/tools/govulncheck ./...'; else echo "govulncheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"; fi
   # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
-  # stores when their containers run.
-  step coverage    "LLMGW_PG_URL='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >/dev/null && go tool cover -func=$out/cover.out | tail -1 && go test -short -count=1 -cover ./internal/... ./cmd/... 2>&1 | grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
+  # stores when available.
+  step coverage    "LLMGW_PG_URL='$pg_url' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >/dev/null && go tool cover -func=$out/cover.out | tail -1 && LLMGW_PG_URL='$pg_url' go test -short -count=1 -cover ./internal/... ./cmd/... 2>&1 | grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' | sed 's/llmgateway\///; s/\t.*coverage:/ /'"
   if docker info >/dev/null 2>&1; then
     step docker-tests  'scripts/docker.sh test'
     step docker-stress 'scripts/docker.sh stress'
