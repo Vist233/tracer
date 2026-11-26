@@ -1,0 +1,161 @@
+<title>LLM Gateway Architecture</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one reading column; each figure is a wide SVG in its own scroller, a legend of the six rules last. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --fg: #1b2230; --muted: #5a6474; --line: #c9d0da;
+  --accent: #2f6fd6; --money: #a5591a; --limit: #1f8a6a; --warn: #b3261e; --soft: #e9eef6;
+  --display: "Space Grotesk", "IBM Plex Sans", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11151c; --panel: #181e27; --fg: #e3e8ef; --muted: #9aa5b5; --line: #334052;
+  --accent: #6fa3ff; --money: #e09a5c; --limit: #4cc7a0; --warn: #ff7b72; --soft: #1f2836; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #11151c; --panel: #181e27; --fg: #e3e8ef; --muted: #9aa5b5; --line: #334052;
+  --accent: #6fa3ff; --money: #e09a5c; --limit: #4cc7a0; --warn: #ff7b72; --soft: #1f2836; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1040px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 28px; }
+h1 { font-family: var(--display); font-size: 1.9rem; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--display); font-size: 1.25rem; margin: 0 0 6px; text-wrap: balance; }
+p { margin: 0; max-width: 68ch; color: var(--muted); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: grid; gap: 12px; min-width: 0; }
+.fig { overflow-x: auto; }
+.fig svg { display: block; min-width: 820px; width: 100%; height: auto; }
+svg text { font-family: var(--body); fill: var(--fg); font-size: 13px; }
+svg .mono { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+svg .box { fill: var(--soft); stroke: var(--line); }
+svg .hot { fill: var(--panel); stroke: var(--accent); stroke-width: 1.6; }
+svg .pg { fill: var(--panel); stroke: var(--money); stroke-width: 1.6; }
+svg .rd { fill: var(--panel); stroke: var(--limit); stroke-width: 1.6; stroke-dasharray: 5 4; }
+svg .arrow { stroke: var(--fg); stroke-width: 1.4; fill: none; marker-end: url(#a); }
+svg .bg-arrow { stroke: var(--money); stroke-width: 1.4; fill: none; marker-end: url(#am); }
+svg .rd-arrow { stroke: var(--limit); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; marker-end: url(#al); }
+svg .lane { fill: none; stroke: var(--line); stroke-dasharray: 3 4; }
+svg .t-money { fill: var(--money); } svg .t-limit { fill: var(--limit); } svg .t-hot { fill: var(--accent); }
+svg .t-muted { fill: var(--muted); } svg .t-warn { fill: var(--warn); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 22px; height: 0; border-top: 2px solid; margin-right: 6px; vertical-align: middle; }
+.l-hot::before { border-color: var(--accent) !important; } .l-pg::before { border-color: var(--money) !important; }
+.l-rd::before { border-color: var(--limit) !important; border-top-style: dashed !important; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.tbl { overflow-x: auto; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--display); font-weight: 600; font-size: 13px; letter-spacing: .02em; color: var(--muted); }
+td code, p code { font-family: var(--mono); font-size: 12.5px; }
+.tag { font-family: var(--mono); font-size: 12px; color: var(--accent); white-space: nowrap; }
+</style>
+
+<div class="wrap">
+  <header style="display:grid;gap:8px">
+    <h1>LLM Gateway Architecture</h1>
+    <p>Step 4 v2 as agreed (D-58, D-62): one request touches only memory; PostgreSQL holds money by leases, Redis optionally makes limits global. Each unit is processed once.</p>
+    <div class="legend"><span class="l-hot">request path, memory only</span><span class="l-pg">PostgreSQL, background, money</span><span class="l-rd">Redis, optional, limits</span></div>
+  </header>
+
+  <section>
+    <h2>1. One request</h2>
+    <p>Every arrow is taken once. The only store access a request may wait for is a Redis slot, and only for keys with a concurrency limit; the first request of an account in a process waits for one merged grant.</p>
+    <div class="fig"><svg viewBox="0 0 1000 300" role="img" aria-label="Request flow from client through auth, parse, admit, dispatch and settle">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--fg)"/></marker>
+        <marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--money)"/></marker>
+        <marker id="al" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--limit)"/></marker>
+      </defs>
+      <rect class="box" x="10" y="40" width="90" height="56" rx="6"/><text x="55" y="73" text-anchor="middle">client</text>
+      <rect class="hot" x="130" y="40" width="120" height="56" rx="6"/><text x="190" y="64" text-anchor="middle">auth</text><text class="mono" x="190" y="82" text-anchor="middle">header only, 92 ns</text>
+      <rect class="hot" x="280" y="40" width="120" height="56" rx="6"/><text x="340" y="64" text-anchor="middle">parse</text><text class="mono" x="340" y="82" text-anchor="middle">body read once</text>
+      <rect class="hot" x="430" y="30" width="150" height="76" rx="6"/><text x="505" y="56" text-anchor="middle" class="t-hot">admit: Take</text><text class="mono" x="505" y="74" text-anchor="middle">limits + money</text><text class="mono" x="505" y="90" text-anchor="middle">all or nothing → ticket</text>
+      <rect class="hot" x="610" y="40" width="140" height="56" rx="6"/><text x="680" y="64" text-anchor="middle">dispatch, relay</text><text class="mono" x="680" y="82" text-anchor="middle">retries, one ticket</text>
+      <rect class="hot" x="780" y="30" width="200" height="76" rx="6"/><text x="880" y="56" text-anchor="middle" class="t-hot">end: Settle (once)</text><text class="mono" x="880" y="74" text-anchor="middle">OnFinish: actual usage</text><text class="mono" x="880" y="90" text-anchor="middle">give back worst − actual</text>
+      <path class="arrow" d="M100 68H128"/><path class="arrow" d="M250 68H278"/><path class="arrow" d="M400 68H428"/><path class="arrow" d="M580 68H608"/><path class="arrow" d="M750 68H778"/>
+      <text class="mono t-warn" x="190" y="120" text-anchor="middle">wrong key: 401, no body read</text>
+      <text class="mono t-warn" x="505" y="124" text-anchor="middle">429 + Retry-After · 402 · 503 wait</text>
+      <rect class="box" x="430" y="170" width="150" height="56" rx="6"/><text x="505" y="194" text-anchor="middle">wallet / buckets</text><text class="mono" x="505" y="212" text-anchor="middle">memory, mutex each</text>
+      <path class="arrow" d="M505 106V168"/>
+      <path class="arrow" d="M880 106V150H600L585 170"/>
+      <rect class="box" x="780" y="190" width="200" height="56" rx="6"/><text x="880" y="214" text-anchor="middle">entry queued (once)</text><text class="mono" x="880" y="232" text-anchor="middle">request id = key</text>
+      <path class="arrow" d="M880 150V188"/>
+      <rect class="rd" x="230" y="190" width="150" height="56" rx="6"/><text x="305" y="214" text-anchor="middle" class="t-limit">Redis slot</text><text class="mono" x="305" y="232" text-anchor="middle">only if concurrency set</text>
+      <path class="rd-arrow" d="M440 106L360 188"/>
+      <text class="mono" x="10" y="285">available = lease − reserved − pending (computed, never accumulated)</text>
+    </svg></div>
+  </section>
+
+  <section>
+    <h2>2. The background loop and the stores</h2>
+    <p>One goroutine per gateway talks to PostgreSQL about money, so there is one writer. Every money statement returns the lease it leaves, which resets memory. Limits take blocks from Redis, or from a local bucket when Redis is off or down.</p>
+    <div class="fig"><svg viewBox="0 0 1000 330" role="img" aria-label="Sync loop between memory and PostgreSQL and Redis">
+      <rect class="box" x="20" y="40" width="250" height="250" rx="8"/>
+      <text x="145" y="66" text-anchor="middle">gateway memory</text>
+      <rect class="hot" x="40" y="84" width="210" height="52" rx="6"/><text x="145" y="106" text-anchor="middle">account wallets</text><text class="mono" x="145" y="124" text-anchor="middle">lease · reserved · pending</text>
+      <rect class="hot" x="40" y="150" width="210" height="52" rx="6"/><text x="145" y="172" text-anchor="middle">key buckets (rpm, tpm)</text><text class="mono" x="145" y="190" text-anchor="middle">block from a source</text>
+      <rect class="hot" x="40" y="216" width="210" height="52" rx="6"/><text x="145" y="238" text-anchor="middle">entry queue</text><text class="mono" x="145" y="256" text-anchor="middle">bounded by 30 s rule</text>
+
+      <rect class="box" x="370" y="40" width="250" height="250" rx="8"/>
+      <text x="495" y="66" text-anchor="middle">sync loop (one goroutine)</text>
+      <text class="mono" x="390" y="96">merge first grants  · per need</text>
+      <text class="mono" x="390" y="120">top up at half      · Grant</text>
+      <text class="mono" x="390" y="144">flush entries       · each 1 s</text>
+      <text class="mono" x="390" y="168">beat                · each 10 s</text>
+      <text class="mono" x="390" y="192">give back wanted    · each 1 s</text>
+      <text class="mono" x="390" y="216">return idle lease   · after 30 s</text>
+      <text class="mono" x="390" y="240">release the dead    · silent 1 min</text>
+      <text class="mono t-warn" x="390" y="270">beat older than 30 s → stop charging</text>
+
+      <rect class="pg" x="730" y="40" width="250" height="140" rx="8"/>
+      <text x="855" y="66" text-anchor="middle" class="t-money">PostgreSQL (truth for money)</text>
+      <text class="mono" x="750" y="94">accounts: balance, held</text>
+      <text class="mono" x="750" y="116">leases: account × instance × boot</text>
+      <text class="mono" x="750" y="138">entries: UNIQUE(request_id, kind)</text>
+      <text class="mono" x="750" y="160">instances: beat = now()</text>
+
+      <rect class="rd" x="730" y="200" width="250" height="100" rx="8"/>
+      <text x="855" y="226" text-anchor="middle" class="t-limit">Redis (optional, limits)</text>
+      <text class="mono" x="750" y="252">bucket per limit · TIME in Lua</text>
+      <text class="mono" x="750" y="274">slots: ZSET id → own deadline</text>
+
+      <path class="arrow" d="M270 110H368"/><path class="arrow" d="M270 176H368"/><path class="arrow" d="M270 242H368"/>
+      <path class="bg-arrow" d="M620 110H728"/><text class="mono t-money" x="630" y="102">statements</text>
+      <path class="bg-arrow" d="M728 150H622"/><text class="mono t-money" x="630" y="166">lease back</text>
+      <path class="rd-arrow" d="M620 250H728"/><text class="mono t-limit" x="630" y="242">blocks</text>
+    </svg></div>
+  </section>
+
+  <section>
+    <h2>3. Several gateways</h2>
+    <p>Nothing on the request path is per process except channel rests (N gateways send at most N probes). Money is global through PostgreSQL leases; limits are global only with Redis, otherwise each gateway counts its own.</p>
+    <div class="fig"><svg viewBox="0 0 1000 260" role="img" aria-label="Two gateways sharing PostgreSQL and Redis">
+      <rect class="box" x="20" y="100" width="120" height="56" rx="6"/><text x="80" y="133" text-anchor="middle">balancer</text>
+      <rect class="hot" x="230" y="30" width="230" height="80" rx="8"/><text x="345" y="58" text-anchor="middle">gateway gw-1 (boot a)</text><text class="mono" x="345" y="80" text-anchor="middle">own leases, own rests</text><text class="mono" x="345" y="96" text-anchor="middle">own sync loop</text>
+      <rect class="hot" x="230" y="150" width="230" height="80" rx="8"/><text x="345" y="178" text-anchor="middle">gateway gw-2 (boot b)</text><text class="mono" x="345" y="200" text-anchor="middle">own leases, own rests</text><text class="mono" x="345" y="216" text-anchor="middle">own sync loop</text>
+      <path class="arrow" d="M140 120L228 75"/><path class="arrow" d="M140 136L228 185"/>
+      <rect class="pg" x="600" y="30" width="200" height="80" rx="8"/><text x="700" y="64" text-anchor="middle" class="t-money">PostgreSQL</text><text class="mono" x="700" y="86" text-anchor="middle">money for 100 → exactly 100</text>
+      <rect class="rd" x="600" y="150" width="200" height="80" rx="8"/><text x="700" y="184" text-anchor="middle" class="t-limit">Redis</text><text class="mono" x="700" y="206" text-anchor="middle">limit 600 → never above 600</text>
+      <path class="bg-arrow" d="M460 70H598"/><path class="bg-arrow" d="M460 180L598 90"/>
+      <path class="rd-arrow" d="M460 90L598 175"/><path class="rd-arrow" d="M460 200H598"/>
+      <text class="mono" x="830" y="70">kill −9: leases back</text><text class="mono" x="830" y="86">within 1 min</text>
+      <text class="mono" x="830" y="184">down: each counts</text><text class="mono" x="830" y="200">its own (≈ 2× limit)</text>
+    </svg></div>
+  </section>
+
+  <section>
+    <h2>4. Six rules</h2>
+    <p>Every failure case in phases/step-4-accounts.md §14 is one of these rules applied.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Rule</th><th>What it says</th><th>Examples</th></tr></thead>
+      <tbody>
+        <tr><td class="tag">R-a</td><td>Every unit has an id; every write is keyed by it, so a repeat changes nothing.</td><td>entries by request id; slot member = request id; credit id</td></tr>
+        <tr><td class="tag">R-b</td><td>Every holding ends without its holder.</td><td>lease after 1 min silence; slot at its request's deadline; local block after 30 s without a beat</td></tr>
+        <tr><td class="tag">R-c</td><td>The store is the truth; memory is a cache with computed availability.</td><td>each money statement returns the lease; available = lease − reserved − pending</td></tr>
+        <tr><td class="tag">R-d</td><td>Unknown falls to the safe side.</td><td>money unknown → refuse; limits unknown → per instance; lost reply → treated as taken</td></tr>
+        <tr><td class="tag">R-e</td><td>Time comes from the owner of the state.</td><td>PostgreSQL <code>now()</code>, Redis <code>TIME</code>, monotonic clock inside a process</td></tr>
+        <tr><td class="tag">R-f</td><td>Decide once, settle once, one writer.</td><td>a ticket keeps its price; only the sync loop writes money</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+</div>
