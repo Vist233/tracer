@@ -145,7 +145,16 @@ Tests join both processes: user races and equations in `check`, kill −9, datab
 Supersedes the per-request statements of §2–§4 if accepted. Picture and every statement: the data-flow artifact (owner's).
 
 **Measured** (scorecard §1.2, benchmarks): own time 0.12–0.18 ms per request; added time to first content 0.42–0.73 ms p50 against a target of 0.5; 2,000 requests/s on two cores; reserve and give back in memory 47 ns (290 ns with 8 cores on one place).
-**Assumed, to measure first**: one Redis Lua round trip 0.1–0.3 ms, one PostgreSQL commit 1–2 ms on the same machine.
+**Measured 2026-11-26** (`tools/storebench`, laptop, Docker containers `llmgw-redis` and `llmgw-postgres` with fsync on; `bin/storebench-1.md`; it overlapped the end of a release run, so treat the tails as rough):
+
+| Store, operation | 1 caller p50 / p99 | 16 callers p50 / p99 | 64 callers p50 / p99 | per second at 64 |
+|---|---|---|---|---|
+| Redis Lua, six budgets of one key | 0.18 / 0.45 ms | 0.77 / 2.2 ms | 1.5 / 10.2 ms | 36,100 |
+| PostgreSQL reserve, **one hot account** | 0.48 / 0.85 ms | 2.1 / 16.7 ms | 12.8 / 87.5 ms | 3,410 |
+| PostgreSQL reserve, a different account each | 0.23 / 0.36 ms | 0.88 / 1.6 ms | 2.1 / 20.8 ms | 22,000 |
+| PostgreSQL flush of 1,000 entries in one statement | 4.8 / 6.4 ms | | | 200,000 entries |
+
+Against the 0.05 ms budget: one Redis round trip is 3.6× over it alone, one PostgreSQL reserve 10× over it with one caller and 250× (p50) to 1,750× (p99) with 64 callers on the owner's account; the row lock serialises one account at about 3,400 a second. A batched flush costs 5 µs per entry. **P4-10 holds with the measured numbers: blocks for limits, leases for money.**
 
 **Budget**: at most 0.05 ms on the request path for limits and money together, and 2,000 requests/s on **one** account (the owner's agents).
 
@@ -239,7 +248,7 @@ Every step records four numbers and one judgement before it is committed: **spee
 | Step | Speed | On the request path | Memory | Guarantee | Worth it? |
 |---|---|---|---|---|---|
 | v1.1 | snapshot of 10,000 keys and 20 prices: 11 ms, 70K allocations, 12.9 MB garbage per reload (every 5 s: 0.2% of one core, 2.6 MB/s); migrations up and down in 60 ms | **0**: not on the request path | 248 bytes held per key (2.5 MB for 10,000) | the schema refuses negative holds, bad hashes, unknown accounts, negative prices; one migration step at a time under an advisory lock, so processes starting together never collide (two bugs found by the tests and fixed before commit); keys and prices read in one repeatable-read transaction | yes: no cost on the request path; an incremental snapshot (only changed rows) would cut the 11 ms but is not needed below about 100,000 keys (recorded, not built) |
-| v1.2 | | | | | |
+| v1.2 | `Who`: 92 ns, 1 allocation (48 B), the same for a right and a wrong key (nothing to learn from timing); a refused request 139–143 µs end to end, its connection closed | **+92 ns** per request (0.2% of the 0.05 ms budget) | 214 bytes per key in the table; a refused request holds **no body bytes** (8 MB announced, never read) | a stranger without a key costs a header parse and a hash, never body memory (P4-3); a new key works and a revoked one stops within one reload (measured 91–114 ms at a 100 ms reload; 5 s in production); keys expire per request, not per reload; the last good keys stay when a reload fails | yes: under 0.1 µs for the end of an 8 MB-per-stranger hole. Proven to matter: with the key check after the body read, `TestAWrongKeyReadsNoBody` fails (408 after the body timeout) |
 | v1.3 | | | | | |
 | v2a | | | | | |
 | v2b | | | | | |

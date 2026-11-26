@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"llmgateway/internal/auth"
 	"llmgateway/internal/clock"
 	"llmgateway/internal/config"
 	"llmgateway/internal/dispatch"
@@ -26,8 +27,10 @@ import (
 	"llmgateway/internal/protocol"
 	"llmgateway/internal/provider"
 	"llmgateway/internal/proxy"
+	"llmgateway/internal/reqctx"
 	"llmgateway/internal/route"
 	"llmgateway/internal/server"
+	"llmgateway/internal/store"
 	"llmgateway/internal/telemetry"
 )
 
@@ -90,9 +93,19 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	}
 	rec := observe.New(reg, reqlog, clk, pl.Names())
 
+	var who func(http.Header, time.Time) (*reqctx.Principal, *protocol.Error)
+	if cfg.Store.PostgresURL != "" {
+		keys, closeStore, err := openKeys(ctx, cfg, logger, reg)
+		if err != nil {
+			return err
+		}
+		defer closeStore()
+		who = keys.Who
+	}
+
 	start := time.Now().Unix()
 	srv, err := server.New(server.Options{
-		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done,
+		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done, Auth: who,
 		Models: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(protocol.ModelList(d.Models(), start, "llm-gateway"))
@@ -131,6 +144,66 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 			}
 		}
 	}
+}
+
+// openKeys connects to PostgreSQL, brings the schema up to date, loads the keys and reloads them every
+// key_reload until ctx ends. Without keys at start the gateway does not start: it cannot tell anybody apart.
+func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *telemetry.Registry) (*auth.Keys, func(), error) {
+	st, err := store.Open(ctx, cfg.Store.PostgresURL, cfg.Store.Instance)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := st.Migrate(ctx); err != nil {
+		st.Close()
+		return nil, nil, err
+	}
+	keys := &auth.Keys{}
+	failed := reg.Counter("llmgw_key_reload_failures_total", "Key reloads that failed; the last good keys stay in use.")
+	load := func() error {
+		sctx, stop := context.WithTimeout(context.Background(), cfg.Timeouts.KeyReload.Std())
+		defer stop()
+		snap, err := st.Snapshot(sctx)
+		if err != nil {
+			return err
+		}
+		keys.Load(entries(snap))
+		return nil
+	}
+	if err := load(); err != nil {
+		st.Close()
+		return nil, nil, err
+	}
+	reg.GaugeFunc("llmgw_keys", "Usable client keys.", func() float64 { return float64(keys.Len()) })
+	lctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { // stopped by the returned close (or ctx); close waits for it
+		defer close(done)
+		tick := time.NewTicker(cfg.Timeouts.KeyReload.Std())
+		defer tick.Stop()
+		for {
+			select {
+			case <-lctx.Done():
+				return
+			case <-tick.C:
+				if err := load(); err != nil {
+					failed.Inc()
+					logger.Error("key reload failed; the last keys stay in use", "err", err)
+				}
+			}
+		}
+	}()
+	return keys, func() { cancel(); <-done; st.Close() }, nil
+}
+
+// entries turns the store's keys into what auth keeps.
+func entries(snap *store.Snapshot) []auth.Entry {
+	out := make([]auth.Entry, len(snap.Keys))
+	for i, k := range snap.Keys {
+		out[i] = auth.Entry{Hash: k.Hash, Expires: k.Expires, Who: reqctx.Principal{
+			KeyID: k.ID, AccountID: k.AccountID, Owner: k.Owner, Models: k.Models, Channels: k.Channels, Limits: k.Limits,
+		}}
+	}
+	return out
 }
 
 // loadTable builds the channel table of a configuration and swaps it in.

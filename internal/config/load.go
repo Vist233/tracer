@@ -26,6 +26,9 @@ func Load(path string, getenv func(string) string) (Config, error) {
 			ch.APIKey = getenv(ch.APIKeyEnv)
 		}
 	}
+	if cfg.Store.PostgresEnv != "" {
+		cfg.Store.PostgresURL = getenv(cfg.Store.PostgresEnv)
+	}
 	cfg.Derive()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -74,6 +77,7 @@ func overlay(dst *Timeouts, src Timeouts) {
 		{&dst.UpstreamHeader, src.UpstreamHeader}, {&dst.FirstToken, src.FirstToken}, {&dst.IdleGap, src.IdleGap},
 		{&dst.ClientWrite, src.ClientWrite}, {&dst.StreamTotal, src.StreamTotal}, {&dst.NonStreamTotal, src.NonStreamTotal},
 		{&dst.ClientIdle, src.ClientIdle}, {&dst.Drain, src.Drain}, {&dst.KeepAliveAfter, src.KeepAliveAfter}, {&dst.KeepAliveEvery, src.KeepAliveEvery},
+		{&dst.KeyReload, src.KeyReload},
 	} {
 		if p.s != 0 {
 			*p.d = p.s

@@ -133,7 +133,7 @@ func TestSettingsAreFew(t *testing.T) {
 		}
 	}
 	walk(v, "")
-	if n != 15 {
-		t.Fatalf("%d settings, the list has 15: %s", n, b)
+	if n != 17 { // 15, then store.postgres_env and store.instance (D-58)
+		t.Fatalf("%d settings, the list has 17: %s", n, b)
 	}
 }

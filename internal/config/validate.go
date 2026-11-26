@@ -108,6 +108,14 @@ func (c *Config) Validate() error {
 		bad("test_timeouts", "only allowed when listen.public is a loopback address")
 	}
 	ids := map[string]Channel{}
+	if st := c.Store; st.PostgresEnv != "" {
+		if st.PostgresURL == "" {
+			bad("store.postgres_env", "environment variable %s is empty", st.PostgresEnv)
+		}
+		if st.Instance == "" {
+			bad("store.instance", "a name for this process is required with a store")
+		}
+	}
 	for i, ch := range c.Channels {
 		f := func(name string) string { return fmt.Sprintf("channels[%d].%s", i, name) }
 		if !validID(ch.ID) {

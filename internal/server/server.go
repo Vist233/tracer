@@ -21,6 +21,7 @@ import (
 
 	"llmgateway/internal/clock"
 	"llmgateway/internal/config"
+	"llmgateway/internal/protocol"
 	"llmgateway/internal/reqctx"
 )
 
@@ -31,9 +32,12 @@ type Handler interface {
 
 // Options are the server's collaborators, built by cmd/gateway.
 type Options struct {
-	Config  config.Config
-	Clock   clock.Clock
-	Chat    Handler      // POST /v1/chat/completions
+	Config config.Config
+	Clock  clock.Clock
+	Chat   Handler // POST /v1/chat/completions
+	// Auth, when set, decides whose request it is from the headers alone, before a byte of the body is read
+	// (P4-3): a stranger without a key costs no body memory. nil: no keys, every request is served.
+	Auth    func(h http.Header, now time.Time) (*reqctx.Principal, *protocol.Error)
 	Models  http.Handler // GET /v1/models (nil: 404 until step 1.6)
 	Admin   http.Handler // admin listener (nil: 404 until phase 6)
 	Metrics http.Handler // ops /metrics (nil: 404 until step 1.4)

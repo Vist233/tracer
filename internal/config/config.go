@@ -22,6 +22,7 @@ type Config struct {
 	RequestLog     RequestLog          `json:"request_log"`
 	Channels       []Channel           `json:"channels"`
 	Routing        map[string][]string `json:"routing"` // public model → channel ids, in order
+	Store          Store               `json:"store"`
 
 	// Test changes timing constants, for tests and stress runs. Refused unless the public listener is
 	// on a loopback address, so it cannot reach production by accident.
@@ -47,6 +48,14 @@ type Channel struct {
 	Profile   json.RawMessage   `json:"profile"` // name of a built-in profile, or a profile object
 	Models    map[string]string `json:"models"`  // public model → the channel's own model id
 	Access    string            `json:"access"`  // default AccessAll
+}
+
+// Store names the persistent state (D-58). Without a PostgreSQL URL there are no client keys: every request is
+// served, which the launch gate allows only on a loopback address.
+type Store struct {
+	PostgresEnv string `json:"postgres_env"` // name of the environment variable holding the PostgreSQL URL
+	Instance    string `json:"instance"`     // this process's name, for leases and logs (scale-out)
+	PostgresURL string `json:"-"`            // filled by Load, never serialized
 }
 
 // Estimate holds the token-estimate divisors (D-42, D-43): reserve high, settle low when unsure.
@@ -90,6 +99,7 @@ type Timeouts struct {
 	Drain           Duration `json:"drain"`
 	KeepAliveAfter  Duration `json:"keep_alive_after"` // non-stream: start sending spaces (D-44)
 	KeepAliveEvery  Duration `json:"keep_alive_every"` // non-stream: interval between spaces
+	KeyReload       Duration `json:"key_reload"`       // how often keys are read again: the delay of a revocation
 }
 
 // Limits protect the gateway itself (hop 1).
@@ -130,6 +140,7 @@ func Default() Config {
 			Drain:           D(30 * time.Second),
 			KeepAliveAfter:  D(30 * time.Second),
 			KeepAliveEvery:  D(20 * time.Second),
+			KeyReload:       D(5 * time.Second),
 		},
 		Limits: Limits{
 			MaxContextTokens: 1_000_000,

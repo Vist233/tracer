@@ -17,7 +17,7 @@ const (
 
 // servePublic is hop 1 for every public request, in this order:
 //
-//	route → open-request cap → id, client IP → body (size, deadline, budget) → handler → done
+//	route → open-request cap → id, client IP → key (headers only) → body (size, deadline, budget) → handler → done
 //
 // Cheap refusals come first so overload costs as little as possible.
 func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +81,17 @@ func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
 		}
 		s.opt.OnDone(rc)
 	}()
+
+	if s.opt.Auth != nil {
+		who, pe := s.opt.Auth(r.Header, now)
+		if pe != nil {
+			w.Header().Set("Connection", "close") // the body is not read, so the connection cannot be reused
+			s.reject(tw, rc, pe)
+			return
+		}
+		rc.Who = who
+		rc.Marks.Set(reqctx.Authed, s.opt.Clock.Now())
+	}
 
 	// Deadlines are wall-clock instants for the socket, so they come from real time, not the
 	// injectable clock (which only stamps marks).

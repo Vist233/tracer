@@ -18,6 +18,7 @@ import (
 
 	"llmgateway/internal/clock"
 	"llmgateway/internal/config"
+	"llmgateway/internal/protocol"
 	"llmgateway/internal/reqctx"
 )
 
@@ -592,5 +593,44 @@ func TestCasAddNeverOvershoots(t *testing.T) {
 	close(stop)
 	if bad.Load() || v.Load() != 0 || granted.Load() == 0 {
 		t.Fatalf("overshoot %v, final %d, granted %d", bad.Load(), v.Load(), granted.Load())
+	}
+}
+
+// P4-3: a request with a wrong key is refused from its headers; its body is never read. The headers announce
+// 8 MB and no body follows: a server that read the body would wait for the body timeout and answer 408.
+func TestAWrongKeyReadsNoBody(t *testing.T) {
+	cfg := testConfig()
+	cfg.Limits.MaxBodyBytes = 16 << 20
+	hs := &harness{}
+	s, err := New(Options{Config: cfg, Chat: handlerFunc(func(context.Context, http.ResponseWriter, *reqctx.RequestContext) {
+		t.Error("a refused request reached the handler")
+	}), Auth: func(h http.Header, _ time.Time) (*reqctx.Principal, *protocol.Error) {
+		if h.Get("Authorization") == "Bearer good" {
+			return &reqctx.Principal{KeyID: 1}, nil
+		}
+		return nil, &protocol.Error{Status: 401, Code: protocol.CodeInvalidAPIKey, Message: "no"}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Shutdown()
+	hs.public, _, _ = s.Addrs()
+	for i := range 200 {
+		t0 := time.Now()
+		c := rawConn(t, hs.public, "POST "+pathChat+" HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer wrong\r\nContent-Type: application/json\r\nContent-Length: 8388608\r\n\r\n")
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil || !strings.Contains(line, " 401 ") {
+			t.Fatalf("%d: %q %v", i, line, err)
+		}
+		if d := time.Since(t0); d > 200*time.Millisecond { // the body timeout is 300 ms
+			t.Fatalf("%d: answered after %v: the server waited for the body", i, d)
+		}
+		c.Close()
+	}
+	if s.BodyBytes() != 0 {
+		t.Fatalf("body budget holds %d bytes", s.BodyBytes())
 	}
 }
