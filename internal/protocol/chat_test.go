@@ -99,23 +99,37 @@ func FuzzParseChat(f *testing.F) {
 		if !utf8.Valid(b) {
 			return // the upstream rejects invalid UTF-8; stdlib would rewrite it to U+FFFD
 		}
-		var std struct {
-			Model         string          `json:"model"`
-			Stream        bool            `json:"stream"`
-			MaxTokens     int64           `json:"max_tokens"`
-			MaxCompletion int64           `json:"max_completion_tokens"`
-			Messages      []any           `json:"messages"`
-			StreamOptions json.RawMessage `json:"stream_options"`
-		}
-		if err := json.Unmarshal(b, &std); err != nil {
+		// Unmarshal into a map rather than a struct: encoding/json matches struct fields
+		// case-insensitively (e.g. "streAm" → Stream), while RFC 8259 and ParseChat are case-sensitive (BUG-43).
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(b, &raw); err != nil {
 			t.Fatalf("ParseChat accepted what encoding/json rejects: %v\n%q", err, b)
 		}
-		max := std.MaxCompletion
-		if max == 0 {
-			max = std.MaxTokens
+		var (
+			model         string
+			stream        bool
+			maxTokens     int64
+			maxCompletion int64
+			msgs          []any
+		)
+		dec := func(key string, dst any) {
+			if v, ok := raw[key]; ok {
+				if err := json.Unmarshal(v, dst); err != nil {
+					t.Fatalf("field %s: %v\n%q", key, err, b)
+				}
+			}
 		}
-		if std.Model != c.Model || std.Stream != c.Stream || max != c.MaxTokens || len(std.Messages) != c.Messages {
-			t.Fatalf("differential: stdlib %+v vs ours %+v\n%q", std, c, b)
+		dec("model", &model)
+		dec("stream", &stream)
+		dec("max_tokens", &maxTokens)
+		dec("max_completion_tokens", &maxCompletion)
+		dec("messages", &msgs)
+		maxVal := maxCompletion
+		if maxVal == 0 {
+			maxVal = maxTokens
+		}
+		if model != c.Model || stream != c.Stream || maxVal != c.MaxTokens || len(msgs) != c.Messages {
+			t.Fatalf("differential: stdlib model=%q stream=%v max=%d msgs=%d vs ours %+v\n%q", model, stream, maxVal, len(msgs), c, b)
 		}
 	})
 }
