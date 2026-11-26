@@ -254,3 +254,25 @@ func TestR6MappingChangeKeepsChannelAndOtherModels(t *testing.T) {
 		}
 	})
 }
+
+// R11: a channel the key was not granted was marked infeasible for routing, yet logged Feasible: true in
+// rc.Decision.Rows. The decision log must match rows[i].Feasible.
+func TestR11NotGrantedRowIsLoggedInfeasible(t *testing.T) {
+	s := New(func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+		return proxy.Failure{}, nil
+	}, route.Ordered, clock.NewFake(t0), func() float64 { return 0 }, NewMetrics(telemetry.NewRegistry()))
+	sp := specs(t, "plan", "open")
+	sp[0].GrantedOnly = true
+	if err := s.Load(sp, map[string][]string{"pub": {"plan", "open"}}, proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	rc := request(t, body)
+	rc.Who = &reqctx.Principal{}
+	defer rc.Finish()
+	if err := s.Run(context.Background(), httptest.NewRecorder(), rc); err != nil {
+		t.Fatal(err)
+	}
+	if len(rc.Decision.Rows) != 2 || rc.Decision.Rows[0].Channel != "plan" || rc.Decision.Rows[0].Feasible || rc.Decision.Rows[0].Why != "not granted" {
+		t.Fatalf("decision rows: %+v", rc.Decision.Rows)
+	}
+}

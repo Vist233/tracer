@@ -224,7 +224,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 		case !ok:
 			rows[i].Why = "resting"
 		}
-		rc.Decision.Rows[i] = reqctx.DecisionRow{Channel: ch.ID, Feasible: ok, Why: rows[i].Why, Inflight: rows[i].Inflight}
+		rc.Decision.Rows[i] = reqctx.DecisionRow{Channel: ch.ID, Feasible: rows[i].Feasible, Why: rows[i].Why, Inflight: rows[i].Inflight}
 	}
 	order, sane := route.Apply(s.policy, rows)
 	if !sane {
