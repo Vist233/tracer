@@ -173,8 +173,7 @@ func dayOf(name string) string {
 	return name[len(p) : len(p)+10]
 }
 
-// compressOld gzips, in the background, every plain day file at least two days older than today, and
-// claims left behind by a crash. Yesterday is left alone: a process that has not written since midnight
+// compressOld gzips, in the background, every plain day file at least two days older than today. Yesterday is left alone: a process that has not written since midnight
 // still has it open.
 func (l *RequestLog) compressOld(today string) {
 	t, err := time.Parse("2006-01-02", today)
@@ -185,7 +184,8 @@ func (l *RequestLog) compressOld(today string) {
 	entries, _ := os.ReadDir(l.dir)
 	for _, e := range entries {
 		n := e.Name()
-		if d := dayOf(n); d == "" || d >= before || strings.HasSuffix(n, ".gz") {
+		// A claim is another process's work in progress (or a crash's leftover, still readable): never taken over.
+		if d := dayOf(n); d == "" || d >= before || !strings.HasSuffix(n, ".jsonl") {
 			continue
 		}
 		// Claim it: a rename is atomic, so of two processes exactly one gets the file.

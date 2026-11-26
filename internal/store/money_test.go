@@ -32,7 +32,7 @@ func funded(t testing.TB, amount int64) (*Store, string, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Credit(ctx, "test", id, amount, "start"); err != nil {
+	if err := s.Credit(ctx, "test", id, amount, "start", ""); err != nil {
 		t.Fatal(err)
 	}
 	return s, url, id
@@ -54,7 +54,7 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				g, err := st.Grant(ctx, acct, 100, 10)
+				g, _, err := st.Grant(ctx, acct, 100, 10)
 				if err != nil {
 					t.Error(err)
 				}
@@ -67,7 +67,7 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 	if got.Load() != 1000 || tot.Held != 1000 {
 		t.Fatalf("granted %d, %+v", got.Load(), tot)
 	}
-	if g, _ := s.Grant(ctx, acct, 100, 1); g != 0 {
+	if g, _, _ := s.Grant(ctx, acct, 100, 1); g != 0 {
 		t.Fatalf("granted %d from nothing", g)
 	}
 }
@@ -75,7 +75,7 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 func TestFlushTwiceIsOnceAndOverspendIsBookedExactly(t *testing.T) {
 	s, _, acct := funded(t, 1000)
 	ctx := context.Background()
-	if g, _ := s.Grant(ctx, acct, 500, 1); g != 500 {
+	if g, _, _ := s.Grant(ctx, acct, 500, 1); g != 500 {
 		t.Fatalf("granted %d", g)
 	}
 	batch := []Entry{{RequestID: "r1", AccountID: acct, Amount: -100}, {RequestID: "r2", AccountID: acct, Amount: -100}, {RequestID: "r3", AccountID: acct, Amount: -100}}
@@ -106,8 +106,10 @@ func TestFlushTwiceIsOnceAndOverspendIsBookedExactly(t *testing.T) {
 	}
 }
 
-// A process killed with a lease: its next start gives the lease back; another instance's lease is untouched.
-func TestAnEarlierBootIsReleased(t *testing.T) {
+// A process killed with a lease: after a minute of silence any process gives it back; another instance's lease
+// is untouched. A new process with the same instance name (a rolling restart, replicas sharing a configuration)
+// never frees the lease of one that is still alive (review finding 1).
+func TestAKilledProcessIsReleasedAndANamesakeIsNot(t *testing.T) {
 	s, url, acct := funded(t, 1000)
 	ctx := context.Background()
 	other, _ := Open(ctx, url, "gw-other")
@@ -115,11 +117,14 @@ func TestAnEarlierBootIsReleased(t *testing.T) {
 	dead, _ := Open(ctx, url, "gw-1")
 	dead.Grant(ctx, acct, 300, 1)
 	other.Grant(ctx, acct, 200, 1)
-	dead.Close() // kill -9: no flush, no give back
-	next, _ := Open(ctx, url, "gw-1")
+	dead.Close()                      // kill -9: no flush, no give back
+	next, _ := Open(ctx, url, "gw-1") // the same name starts again while the old one may still drain
 	defer next.Close()
-	back, err := next.ReleaseEarlierBoots(ctx)
-	if err != nil || back != 300 {
+	if back, _ := next.ReleaseDead(ctx, DeadAfter); back != 0 {
+		t.Fatalf("a namesake that beat a moment ago lost %d", back)
+	}
+	exec(t, s, `UPDATE instances SET beat = now() - interval '61 seconds' WHERE instance = 'gw-1'`)
+	if back, err := next.ReleaseDead(ctx, DeadAfter); err != nil || back != 300 {
 		t.Fatalf("back %d, %v", back, err)
 	}
 	if tot := equations(t, s, acct); tot.Held != 200 || tot.Balance != 1000 {
@@ -133,17 +138,96 @@ func TestAnEarlierBootIsReleased(t *testing.T) {
 	}
 }
 
+// A process declared dead learns it at its next beat: the beat does not bring it back (review finding 2).
+func TestABeatDoesNotReviveADeadProcess(t *testing.T) {
+	s, url, acct := funded(t, 1000)
+	ctx := context.Background()
+	p, _ := Open(ctx, url, "gw-p")
+	defer p.Close()
+	if alive, _ := p.Beat(ctx); alive {
+		t.Fatal("alive before it holds anything")
+	}
+	p.Grant(ctx, acct, 100, 1)
+	if alive, _ := p.Beat(ctx); !alive {
+		t.Fatal("not alive with a lease")
+	}
+	exec(t, s, `UPDATE instances SET beat = now() - interval '2 minutes'`)
+	s.ReleaseDead(ctx, DeadAfter)
+	if alive, _ := p.Beat(ctx); alive {
+		t.Fatal("a beat revived a process whose lease was given back")
+	}
+	equations(t, s, acct)
+}
+
+// A credit retried after a lost answer counts once; a charge that would add money is refused by the schema.
+func TestACreditRetriedCountsOnceAndAChargeNeverAddsMoney(t *testing.T) {
+	s, _, acct := funded(t, 1000)
+	ctx := context.Background()
+	for range 3 {
+		if err := s.Credit(ctx, "t", acct, 500, "top up", "order-17"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tot := equations(t, s, acct); tot.Balance != 1500 {
+		t.Fatalf("%+v", tot)
+	}
+	if _, err := s.Flush(ctx, []Entry{{RequestID: "x", AccountID: acct, Amount: 5}}, nil); err == nil {
+		t.Fatal("a positive charge was accepted")
+	}
+	equations(t, s, acct)
+}
+
+// Top-ups, flushes, partial give-backs and releases of one account from four processes at once: no deadlock, and
+// the equations hold at the end (review finding 5; the first version deadlocked here).
+func TestMixedMoneyStatementsNeverDeadlock(t *testing.T) {
+	s, url, acct := funded(t, 1_000_000)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	errs := make(chan error, 64)
+	for p := range 4 {
+		st, _ := Open(ctx, url, fmt.Sprintf("gw-%d", p))
+		defer st.Close()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 50 {
+				var err error
+				switch i % 4 {
+				case 0:
+					_, _, err = st.Grant(ctx, acct, 1000, 1)
+				case 1:
+					_, err = st.Flush(ctx, []Entry{{RequestID: fmt.Sprintf("p%d-%d", p, i), AccountID: acct, Amount: -10}}, nil)
+				case 2:
+					err = st.GiveBackPart(ctx, acct, 100)
+				case 3:
+					_, err = st.ReleaseDead(ctx, DeadAfter)
+				}
+				if err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	equations(t, s, acct)
+}
+
 func TestFrozenAndMissingAccountsGetNothing(t *testing.T) {
 	s, _, acct := funded(t, 1000)
 	ctx := context.Background()
 	exec(t, s, `UPDATE accounts SET frozen = true WHERE id = $1`, acct)
-	if g, err := s.Grant(ctx, acct, 100, 1); g != 0 || err != nil {
+	if g, _, err := s.Grant(ctx, acct, 100, 1); g != 0 || err != nil {
 		t.Fatalf("frozen: %d %v", g, err)
 	}
-	if g, err := s.Grant(ctx, 999, 100, 1); g != 0 || err != nil {
+	if g, _, err := s.Grant(ctx, 999, 100, 1); g != 0 || err != nil {
 		t.Fatalf("missing: %d %v", g, err)
 	}
-	if err := s.Credit(ctx, "t", 999, 5, ""); err == nil {
+	if err := s.Credit(ctx, "t", 999, 5, "", ""); err == nil {
 		t.Fatal("credit to a missing account")
 	}
 }
@@ -153,7 +237,7 @@ func BenchmarkGrant(b *testing.B) {
 	s, _, acct := funded(b, 1<<60)
 	ctx := context.Background()
 	for b.Loop() {
-		if g, err := s.Grant(ctx, acct, 1000, 1); err != nil || g != 1000 {
+		if g, _, err := s.Grant(ctx, acct, 1000, 1); err != nil || g != 1000 {
 			b.Fatal(g, err)
 		}
 	}

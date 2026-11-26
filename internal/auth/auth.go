@@ -5,7 +5,9 @@
 package auth
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -17,6 +19,15 @@ import (
 
 // KeyLen is the length of a key: "sk-" and 43 base64url characters (256 bits).
 const KeyLen = 3 + 43
+
+// Generate returns a new key, its SHA-256 and its prefix (shown in lists to recognise it). The one place that
+// knows the key format; Who reads it back.
+func Generate() (key string, hash [32]byte, prefix string) {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	key = "sk-" + base64.RawURLEncoding.EncodeToString(b[:])
+	return key, sha256.Sum256([]byte(key)), key[:8]
+}
 
 // Entry is one usable key, as the store reads it.
 type Entry struct {

@@ -87,7 +87,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 		return err
 	}
 	defer d.Close()
-	// Phase 1 order. Later phases insert auth, guard, estimate, limiter, billing and router here.
+	// Keys are checked in the server before the body (auth); budget joins here in v2a-2 (D-58).
 	pl, err := pipeline.New(clk, parse.Stage{Clock: clk}, d)
 	if err != nil {
 		return err
@@ -160,10 +160,11 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 		st.Close()
 		return nil, nil, nil, err
 	}
+	lctx, cancel := context.WithCancel(ctx)
 	keys := &auth.Keys{}
 	failed := reg.Counter("llmgw_key_reload_failures_total", "Key reloads that failed; the last good keys stay in use.")
 	load := func() error {
-		sctx, stop := context.WithTimeout(context.Background(), cfg.Timeouts.KeyReload.Std())
+		sctx, stop := context.WithTimeout(lctx, cfg.Timeouts.KeyReload.Std())
 		defer stop()
 		snap, err := st.Snapshot(sctx)
 		if err != nil {
@@ -173,11 +174,11 @@ func openKeys(ctx context.Context, cfg config.Config, logger *slog.Logger, reg *
 		return nil
 	}
 	if err := load(); err != nil {
+		cancel()
 		st.Close()
 		return nil, nil, nil, err
 	}
 	reg.GaugeFunc("llmgw_keys", "Usable client keys.", func() float64 { return float64(keys.Len()) })
-	lctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { // stopped by the returned close (or ctx); close waits for it
 		defer close(done)

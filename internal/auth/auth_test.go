@@ -29,6 +29,18 @@ func table(n int, expires time.Time) *Keys {
 	return k
 }
 
+func TestGenerateMakesKeysThatWhoAccepts(t *testing.T) {
+	key, hash, prefix := Generate()
+	k := &Keys{}
+	k.Load([]Entry{{Hash: hash, Who: reqctx.Principal{KeyID: 9}}})
+	if w, pe := k.Who(hdr("Bearer "+key), t0); pe != nil || w.KeyID != 9 || len(key) != KeyLen || prefix != key[:8] {
+		t.Fatalf("%q %v", key, pe)
+	}
+	if k2, _, _ := Generate(); k2 == key {
+		t.Fatal("two equal keys")
+	}
+}
+
 func TestWho(t *testing.T) {
 	k := table(3, time.Time{})
 	if w, pe := k.Who(hdr("Bearer "+key(2)), t0); pe != nil || w.KeyID != 2 || w.AccountID != 7 {

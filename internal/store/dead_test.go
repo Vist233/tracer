@@ -11,7 +11,7 @@ func TestBUG36ADeadMachinesLeaseComesBack(t *testing.T) {
 	s, url, acct := funded(t, 1000)
 	ctx := context.Background()
 	gone, _ := Open(ctx, url, "gw-gone")
-	if g, _ := gone.Grant(ctx, acct, 300, 1); g != 300 {
+	if g, _, _ := gone.Grant(ctx, acct, 300, 1); g != 300 {
 		t.Fatal("grant")
 	}
 	gone.Close() // the machine is gone for good: no flush, no give back, never starts again

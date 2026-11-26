@@ -90,7 +90,7 @@ func TestManyProcessesMigrateAtOnce(t *testing.T) {
 				return
 			}
 			defer s.Close()
-			if v, err := s.Migrate(ctx); err != nil || v != 3 {
+			if v, err := s.Migrate(ctx); err != nil || v != 4 {
 				errs <- fmt.Errorf("version %d, %v", v, err)
 			}
 		}()

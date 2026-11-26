@@ -30,22 +30,16 @@ var allowed = map[string][]string{
 	"pipeline": {"reqctx", "protocol", "telemetry", "clock"},
 	"server":   {"reqctx", "protocol", "telemetry", "clock", "config"},
 	// request-path stages: never each other
-	"auth":     stageDeps,
-	"guard":    stageDeps,
-	"limiter":  stageDeps,
-	"billing":  stageDeps,
-	"router":   stageDeps,
-	"parse":    stageDeps,
-	"proxy":    stageDeps,
-	"upstream": stageDeps,
+	"auth":   stageDeps,
+	"budget": {"reqctx", "protocol", "telemetry", "clock"},
+	"parse":  stageDeps,
+	"proxy":  stageDeps,
 	// the one place that joins placement: what can take it, how it is spelled, how it is sent
 	"dispatch": {"reqctx", "protocol", "telemetry", "clock", "provider", "capacity", "route", "proxy"},
-	// background and side modules
-	"control": {"reqctx", "protocol", "telemetry", "clock", "config", "store"},
+	// background and side modules (D-58: store implements budget's port; admin writes through store)
 	"observe": {"reqctx", "protocol", "telemetry", "clock"},
-	"journal": {"reqctx", "protocol", "telemetry", "clock", "config"},
-	"store":   {"reqctx", "telemetry", "clock", "config"},
-	"admin":   {"reqctx", "protocol", "telemetry", "clock", "config", "store"},
+	"store":   {"budget"},
+	"admin":   {"store", "auth"},
 }
 
 var stageDeps = []string{"reqctx", "protocol", "telemetry", "clock"}
@@ -141,20 +135,20 @@ func TestImportRules(t *testing.T) {
 func TestRulesCatchViolations(t *testing.T) {
 	m := module + "/internal/"
 	graph := map[string][]string{
-		m + "proxy":           {m + "router"},                      // stage imports stage
-		m + "clock":           {m + "config"},                      // leaf imports internal
-		m + "mystery":         nil,                                 // unknown package
-		m + "server":          {"github.com/gin-gonic/gin"},        // banned third party
-		m + "store":           {"github.com/jackc/pgx/v5/pgxpool"}, // allowed
-		m + "pipeline":        {m + "reqctx", "net/http"},          // allowed
-		module + "/cmd/x":     {m + "proxy", m + "router"},         // cmd may import anything
-		m + "router/internal": {m + "reqctx"},                      // subpackage uses parent's rules
+		m + "proxy":         {m + "parse"},                       // stage imports stage
+		m + "clock":         {m + "config"},                      // leaf imports internal
+		m + "mystery":       nil,                                 // unknown package
+		m + "server":        {"github.com/gin-gonic/gin"},        // banned third party
+		m + "store":         {"github.com/jackc/pgx/v5/pgxpool"}, // allowed
+		m + "pipeline":      {m + "reqctx", "net/http"},          // allowed
+		module + "/cmd/x":   {m + "proxy", m + "parse"},          // cmd may import anything
+		m + "auth/internal": {m + "reqctx"},                      // subpackage uses parent's rules
 	}
 	got := violations(graph)
 	want := []string{
 		m + "clock imports internal/config: forbidden edge",
 		m + "mystery: package not in the archtest rule table",
-		m + "proxy imports internal/router: forbidden edge",
+		m + "proxy imports internal/parse: forbidden edge",
 		m + "server imports github.com/gin-gonic/gin: third-party module not allowed (D-32)",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

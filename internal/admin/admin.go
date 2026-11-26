@@ -4,10 +4,7 @@
 package admin
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"llmgateway/internal/auth"
 	"llmgateway/internal/store"
 )
 
@@ -109,6 +107,7 @@ func (a *api) credit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Amount int64  `json:"amount_micro_usd"`
 		Note   string `json:"note"`
+		ID     string `json:"id"` // optional: the same id again changes nothing (a retry after a lost answer)
 	}
 	if !read(w, r, &in) {
 		return
@@ -117,7 +116,7 @@ func (a *api) credit(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "amount_micro_usd must be positive")
 		return
 	}
-	if err := a.st.Credit(r.Context(), actor, id, in.Amount, in.Note); err != nil {
+	if err := a.st.Credit(r.Context(), actor, id, in.Amount, in.Note, in.ID); err != nil {
 		failStore(w, err)
 		return
 	}
@@ -133,14 +132,6 @@ func (a *api) accounts(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, out)
 }
 
-// Generate returns a new key: "sk-" and 43 base64url characters (256 random bits), its SHA-256 and its prefix.
-func Generate() (key string, hash [32]byte, prefix string) {
-	var b [32]byte
-	_, _ = rand.Read(b[:])
-	key = "sk-" + base64.RawURLEncoding.EncodeToString(b[:])
-	return key, sha256.Sum256([]byte(key)), key[:8]
-}
-
 func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 	var in store.NewKey
 	if !read(w, r, &in) {
@@ -150,11 +141,12 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "account_id is required")
 		return
 	}
-	if in.Limits != nil && !json.Valid(in.Limits) {
+	var obj map[string]any
+	if in.Limits != nil && json.Unmarshal(in.Limits, &obj) != nil {
 		fail(w, http.StatusBadRequest, "limits must be a JSON object")
 		return
 	}
-	key, hash, prefix := Generate()
+	key, hash, prefix := auth.Generate()
 	id, err := a.st.CreateKey(r.Context(), actor, hash, prefix, in)
 	if err != nil {
 		failStore(w, err)

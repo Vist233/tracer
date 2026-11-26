@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"llmgateway/internal/auth"
 	"llmgateway/internal/config"
 )
 
@@ -49,11 +49,7 @@ func pgSchema(t *testing.T) (url string, db *pgx.Conn) {
 	return base + "&search_path=" + schema, db
 }
 
-func newKey() string {
-	var b [32]byte
-	_, _ = rand.Read(b[:])
-	return "sk-" + base64.RawURLEncoding.EncodeToString(b[:])
-}
+func newKey() string { k, _, _ := auth.Generate(); return k }
 
 func withStore(url string) func(*config.Config) {
 	return func(c *config.Config) {

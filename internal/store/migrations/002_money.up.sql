@@ -15,7 +15,7 @@ CREATE TABLE entries (
     request_id text        NOT NULL,
     account_id bigint      NOT NULL REFERENCES accounts,
     kind       text        NOT NULL CHECK (kind IN ('charge', 'credit')),
-    amount     bigint      NOT NULL, -- negative for a charge
+    amount     bigint      NOT NULL CHECK ((kind = 'charge' AND amount <= 0) OR (kind = 'credit' AND amount > 0)),
     detail     jsonb       NOT NULL DEFAULT '{}',
     at         timestamptz NOT NULL DEFAULT now(),
     UNIQUE (request_id, kind)
