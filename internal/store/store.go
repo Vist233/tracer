@@ -186,7 +186,7 @@ type Key struct {
 	Hash      [32]byte
 	Prefix    string
 	AccountID int64
-	Owner     bool      // the owner's account: no cache salt
+	Owner     bool      // the owner's account
 	Models    []string  // empty: every model
 	Channels  []string  // granted plan channels
 	Limits    []byte    // JSON, read by budget (step v2a)

@@ -145,10 +145,3 @@ func BenchmarkTableMemory(b *testing.B) {
 	b.ReportMetric(float64(after.HeapAlloc-before.HeapAlloc)/10000, "heldB/key")
 	runtime.KeepAlive(k)
 }
-
-func TestSaltIsPerAccountAndStable(t *testing.T) {
-	a, b := Salt(1), Salt(2)
-	if a == b || len(a) != 8 || Salt(1) != a {
-		t.Fatalf("salts %q %q", a, b)
-	}
-}

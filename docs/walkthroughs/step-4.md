@@ -159,4 +159,4 @@ Database tests run on the own container `llmgw-postgres` (`make stores`), each t
 
 ## 13. What is left before going online
 
-For the owner alone: relax the launch gate when keys are on, and deploy (plan A3, E1). For invited people: `budget` (B1–B6) and the cache salt (F1). For strangers: v3. The plan, with sizes and proofs: phases/step-4-accounts.md §13.
+For the owner alone: relax the launch gate when keys are on, and deploy (plan A3, E1). For invited people: `budget` (B1–B6); no cache salt (D-63). For strangers: v3. The plan, with sizes and proofs: phases/step-4-accounts.md §13.

@@ -22,10 +22,6 @@ type Profile struct {
 	Extends string      `json:"extends,omitempty"` // a built-in profile whose rules come first
 	Request []Rule      `json:"request,omitempty"`
 	Errors  []ErrorRule `json:"errors,omitempty"`
-	// Salt is where an account's cache salt goes, so accounts cannot probe each other's prompt cache (P4-9):
-	// "message" puts a first system message with it (providers that ignore user ids, such as Command Code),
-	// "member:<name>" adds that member (cache_salt on vLLM, user elsewhere); empty: no salt.
-	Salt string `json:"salt,omitempty"`
 }
 
 // Rule is one change of one top-level member. Exactly one action.
@@ -97,9 +93,6 @@ func parse(b []byte, depth int) (*Profile, error) {
 			return nil, fmt.Errorf("profile %s: errors[%d]: %w", p.ID, i, err)
 		}
 	}
-	if p.Salt != "" && p.Salt != "message" && !(strings.HasPrefix(p.Salt, "member:") && len(p.Salt) > len("member:")) {
-		return nil, fmt.Errorf("profile %s: salt must be \"message\" or \"member:<name>\", got %q", p.ID, p.Salt)
-	}
 	if p.Extends != "" {
 		if depth > 0 {
 			return nil, fmt.Errorf("profile %s: extends one level only", p.ID)
@@ -114,9 +107,6 @@ func parse(b []byte, depth int) (*Profile, error) {
 		}
 		p.Request = append(bp.Request, p.Request...)
 		p.Errors = append(bp.Errors, p.Errors...)
-		if p.Salt == "" {
-			p.Salt = bp.Salt
-		}
 	}
 	// A bad rule must fail here, not on a client's request: run one request through it.
 	c, perr := protocol.ParseChat([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"stream":true}`))
@@ -216,17 +206,6 @@ func (r *ErrorRule) matches(status int, e apiError, body []byte) bool {
 func (p *Profile) Translate(c *protocol.Chat, model string) (protocol.Pieces, *protocol.Error) {
 	e := c.Edit()
 	e.Rewrite(protocol.Rewrite{Model: model, IncludeUsage: true})
-	if c.Salt != "" && p.Salt != "" { // first in the prompt, where no client can put anything before it (D-62)
-		if name, ok := strings.CutPrefix(p.Salt, "member:"); ok {
-			if i, n := c.Find(name); n == 1 {
-				e.Set(i, strconv.AppendQuote(nil, c.Salt))
-			} else {
-				e.Add(name, strconv.AppendQuote(nil, c.Salt))
-			}
-		} else {
-			e.PrependMessage([]byte(`{"role":"system","content":` + strconv.Quote("["+c.Salt+"]") + `}`))
-		}
-	}
 	if c.CapTokens > 0 && (c.MaxTokens == 0 || c.MaxTokens > c.CapTokens) { // the budget's worst case holds (BUG-54)
 		v := strconv.AppendInt(nil, c.CapTokens, 10)
 		if i, n := c.Find(c.MaxTokensKey); c.MaxTokens > 0 && n == 1 {

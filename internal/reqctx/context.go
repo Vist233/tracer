@@ -28,11 +28,10 @@ const MaxStages = 12
 // snapshot makes new ones.
 type Principal struct {
 	KeyID, AccountID int64
-	Owner            bool     // the owner's account: no cache salt
+	Owner            bool     // the owner's account
 	Models           []string // empty: every model
 	Channels         []string // granted plan channels
 	Limits           Limits   // parsed when the snapshot is loaded
-	Salt             string   // the account's cache salt (auth.Salt); empty for the owner's accounts
 }
 
 // RequestContext is everything known about one request.

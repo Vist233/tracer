@@ -198,9 +198,6 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 	if !slices.ContainsFunc(places, granted) {
 		return notFound
 	}
-	if rc.Who != nil {
-		rc.Req.Salt = rc.Who.Salt // the translation puts it where the channel's profile says
-	}
 	rows := make([]route.Row, len(places))
 	rc.Decision.Rows = make([]reqctx.DecisionRow, len(places))
 	for i, ch := range places {

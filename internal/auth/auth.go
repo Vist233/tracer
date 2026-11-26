@@ -8,9 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -18,14 +16,6 @@ import (
 	"llmgateway/internal/protocol"
 	"llmgateway/internal/reqctx"
 )
-
-// Salt is an account's cache salt: the first 8 hex characters of SHA-256 of "llmgw:" and its id. It needs no
-// secret: the gateway always puts it first in the prompt, so nobody controls the prefix even knowing another
-// account's salt (D-62).
-func Salt(accountID int64) string {
-	h := sha256.Sum256([]byte("llmgw:" + strconv.FormatInt(accountID, 10)))
-	return hex.EncodeToString(h[:4])
-}
 
 // KeyLen is the length of a key: "sk-" and 43 base64url characters (256 bits).
 const KeyLen = 3 + 43

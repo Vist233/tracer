@@ -240,12 +240,8 @@ func entries(snap *store.Snapshot, bad func(keyID int64, err error)) []auth.Entr
 			bad(k.ID, err)
 			continue
 		}
-		salt := auth.Salt(k.AccountID)
-		if k.Owner {
-			salt = "" // the owner's cache is the owner's
-		}
 		out = append(out, auth.Entry{Hash: k.Hash, Expires: k.Expires, Who: reqctx.Principal{
-			KeyID: k.ID, AccountID: k.AccountID, Owner: k.Owner, Models: k.Models, Channels: k.Channels, Limits: lim, Salt: salt,
+			KeyID: k.ID, AccountID: k.AccountID, Owner: k.Owner, Models: k.Models, Channels: k.Channels, Limits: lim,
 		}})
 	}
 	return out

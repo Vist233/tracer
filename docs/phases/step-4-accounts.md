@@ -276,13 +276,13 @@ Order: small defects first, then v1 complete, then `budget`, then the optional R
 | C1 | optional Redis: `store/redis.go` + `store/limits.lua` implement `Source`; on with `store.redis_env`, off without (memory source); Lua and Go on the same random sequence | equal results; E8 (two gateways: local about 2× the limit, Redis at most limit + 2 blocks) | a day |
 | D1 | scaling out with the budget: two gateways share money for 100 → exactly 100 in total; N gateways send at most N probes; rolling restart with open requests and leases | tests with real processes | half a day |
 | E1 | deploy for the owner (needs the owner's go-ahead to touch the server): service file, Cloudflare origin, environment, `make stores` equivalent, backup and restore drill | restore on an empty machine, equations hold | a day |
-| F1 | invited people: cache salt for public accounts (P4-9), the launch gate as one test | live test: two accounts, same prompt, the second sees 0 cached tokens | half a day |
+| F1 | **dropped (D-63: no cache salt)**; the launch gate as one test stays | | live test: two accounts, same prompt, the second sees 0 cached tokens | half a day |
 | later | v3 (D-60): full journal and a simple fair queue; abuse detection and leak prevention after it; v4 (comparison with new-api, soak, 8-hour open run); the suspected defect of bugs.md (a 400 ends a probe's rest) waits for a real limit answer from Command Code | | |
 
 Online: after A3 + E1 for the owner alone; after B + F1 for invited people; after v3 for strangers.
 
 
-## 14. Budget, Redis, scale-out and salt in detail (D-62, 2026-11-26)
+## 14. Budget, Redis and scale-out in detail (D-62, 2026-11-26; the salt was dropped by D-63)
 
 Agreed with the owner before any code. Derived from two principles: **each unit is processed once**, and **how long an error lives decides where the state lives and what happens when it is unknown**.
 
@@ -306,7 +306,7 @@ Consequences, simpler than the first plan: no generation numbers on wallets (dro
 | per-key concurrency with several gateways | **global** when Redis is on: a sorted set per key, member = request id, score = the request's own deadline from Redis `TIME`; acquire is idempotent by id; per instance without Redis or while it is down. Only keys with a concurrency limit pay the Redis round trip (D-59: none by default) |
 | rpm / tpm with several gateways | **global** when Redis is on, by blocks from a Redis token bucket (one Lua script); never more than the limit in total, fewer by at most instances × block; the request path does not touch Redis unless a block runs out |
 | Redis down | count per instance; a call that fails or takes over 50 ms uses the local count and marks Redis down for 1 s; a metric and a log line |
-| cache salt | **no secret**: the first 8 hex characters of `sha256("llmgw:" + account id)`, always first in the prompt, so nobody controls the prefix; off for the owner's accounts |
+| cache salt | **none** (D-63) |
 | deployment | none now; the deployment test is local Docker compose (D-61) |
 
 ### 14.3 Along the flow: what can go wrong, the simplest answer, the test

@@ -66,9 +66,9 @@ Key owner decisions: D-1..D-61 in `docs/decisions.md` (stdlib + `pgx` + `go-redi
 Read first: `docs/highlights.md`, `docs/scorecard.md` §1.5, `docs/walkthroughs/step-4.md`, `docs/bugs.md`, and `docs/phases/step-4-accounts.md` §13.
 
 **Next, when resuming (owner paused here on 2026-11-26):**
-1. **Plan (§13, order per D-61):** the plan for B–F is shown to the owner first and written only after the owner agrees → B1–B6 `budget` (five files: bucket, wallet, budget, stage, sync; written against R1 and R8) → C1 optional Redis (`store.redis_env` names an environment variable; two files) → D1 scale-out with the budget → F1 cache salt → deployment test in local Docker (E1 on a real host is **not** done now) → v3 (D-60: full journal and a simple fair queue). Measure every step locally first (D-61).
+1. **Plan (§13, order per D-61):** the plan for B–F is shown to the owner first and written only after the owner agrees → B1–B6 `budget` (five files: bucket, wallet, budget, stage, sync; written against R1 and R8) → C1 optional Redis (`store.redis_env` names an environment variable; two files) → D1 scale-out with the budget (F1 cache salt dropped, D-63) → deployment test in local Docker (E1 on a real host is **not** done now) → v3 (D-60: full journal and a simple fair queue). Measure every step locally first (D-61).
 2. Optional lower-priority test additions (deferred unless wanted): stress with keys and database, interleavings with "broken answer"/"timeout", mutations for `provider`/`dispatch`/`auth`/`store`; Docker image pull (`golang:1.26.11-bookworm`).
 
-Online: for the owner after A3 (done) + deploy (E1, deferred by D-61); for invited people after `budget` + cache salt; for strangers after v3.
+Online: for the owner after A3 (done) + deploy (E1, deferred by D-61); for invited people after `budget` (no cache salt, D-63); for strangers after v3.
 
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English. Commits carry no `Co-Authored-By` line (D-61).
