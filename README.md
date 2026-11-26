@@ -52,33 +52,23 @@ Checks: `make test` (every change, fast: `-short`), `make full` (end of a module
 release: tests, Linux build and vet, `make race` on 1/4/8 CPUs, all fuzz targets, the ShareGPT corpus
 from `../datasets`, `make e2e` with the real binaries, saved benchmarks).
 
-## Status (2026-11-25)
+## Status (2026-11-26)
 
-Design complete and documented; phase 0 done (mock upstream); phase 1 built (2026-11-24): a working gateway (server, jsonscan, protocol, parse, proxy, telemetry, observe, cmd/gateway), `make e2e` against the mock binary. Serving model
-confirmed (Qwen3.6-35B-A3B, D-31); the GPU server is not ready, so development runs against the mock.
+**Resume here (2026-11-26, paused after v1 complete + R1–R13 + live + Colab 3 release).** Main is the only branch that matters (`fix-open-errors` is merged; delete it when convenient). Nothing is running; all Colab sessions are stopped. Nothing is pushed.
 
-Decided 2026-11-23: standard library + `pgx` + `go-redis` (D-32); agents use the REST admin API
-(D-33); metrics in memory + Prometheus, journal, PostgreSQL rollups (D-34); no status page yet (D-35);
-routing (D-36, refined by D-51): one placement table, the core of the project (highlights.md §3); AI writes
-all code, owner decides (D-37); mock is a standalone tool (D-38); phase 1 contracts: error format,
-timeouts, limits, request ids, forced usage, connection pool (D-39); backups local first, request log
-14 days (D-40); hop 1 caps, derived body limit, time-ordered ids, HTTP/1.1 (D-41); one-pass scanner, splice rewrite, estimate ÷ 3.8, worst-case output reservation with a cap, structural SSE classification, P1-5 (D-42); proxy: header whitelist, one cancellation tree, TTFT at first content, usage estimate in the client's favour, metrics without per-key labels, full client IP in the log (D-43); keep-alive after 30 s for non-stream and (in review) stream waits, derived response limit, non-stream logprobs refused (D-44).
+Built and tested: phase 0 (mock upstream), phase 1 (working gateway), step 2 (loadgen & experiments), step 3.1 (provider/capacity/route/dispatch), step 4 v1 complete (A3 done: keys before the body, admin API, `gatewayctl`, public listener allowed with store) and the store side of v2a (leases, ledger, heartbeat, wanted money). All defects BUG-1..43 and second-review R1–R13 are fixed (`docs/bugs.md`). Go is 1.26.11 in every module (`govulncheck`: 0 vulnerabilities); `staticcheck` and `govulncheck` in `bin/tools` (`make tools`). Serving model confirmed (Qwen3.6-35B-A3B, D-31); GPUs deferred (D-53) until hardware is ready.
 
-Open, with the step that needs each (execution-plan.md §5): step 3.1 brief §7 (default order, keys),
-O-3 (step 3.1, from the step-2 capacity results), O-21 (step 4.2), O-7 (step 8), O-4 (step 7), O-5 (step 12), O-6 (any time).
+- **Local verification**: `make check` 18/18 ok (with PostgreSQL `stores`); `scripts/mutate.sh` 14/14 caught; `LIVE=1 make live` passed 100% on Command Code (BUG-31 verified: 0 reasoning tokens by default; BUG-42 fixed nested JSON error unwrapping).
+- **Cloud verification (Colab 3 `lgw-rel` on `edfd00f`, Go 1.26.11 + native PostgreSQL 16)**: 46/48 passed (all 15 races, depth-11 interleavings 10.7M histories, 14/14 mutations, `stores`, `stress` plain+race 5,000 open streams / 113,516 race-chaos reqs / 0 races, all 5 fault experiments including `failover`, `bench`, `govulncheck` clean, 88.2% coverage); the 2 failures (`fuzz-FuzzParseChat` + `coverage` re-running its corpus file) were one test bug (BUG-43: `"streAm":true` vs case-insensitive struct unmarshal), fixed in `fead6be` (3.82M fuzz execs, 0 failures). Full tables in `docs/scorecard.md` §1.5 and `docs/highlights.md` §3.9.
 
-**Resume here (2026-11-26, paused after v1 complete + R1–R13 + live + Colab release).** Main is the only branch that matters (`fix-open-errors` is merged; delete it when convenient). Nothing is running; all Colab sessions are stopped. Nothing is pushed.
+Key owner decisions: D-1..D-60 in `docs/decisions.md` (stdlib + `pgx` + `go-redis` D-32; REST admin API for agents D-33; AI writes code, owner decides D-37; small new-api scope D-55; 7-step bug process D-56; escrow design + optional Redis D-58; v3 journal + simple fair queue D-60). Open questions (when needed: `docs/execution-plan.md` §5): O-2..O-7, O-21.
 
-Built and tested: phase 1, step 2, step 3.1, step 4 v1 complete (A3 done: keys before the body, admin API, `gatewayctl`, public listener allowed with store) and the store side of v2a (leases, ledger, heartbeat, wanted money), BUG-1..43 and second-review R1–R13 (`docs/bugs.md`). Go is 1.26.11 in every module (`govulncheck`: 0 vulnerabilities). `staticcheck` and `govulncheck` in `bin/tools` (`make tools`). Decisions D-56..D-60.
-- Local: `make check` all ok (with PostgreSQL `stores`); `scripts/mutate.sh` 14/14 caught; `LIVE=1 make live` passed 100% on Command Code (BUG-31 verified: 0 reasoning tokens by default on stream and non-stream; BUG-42 fixed nested JSON error unwrapping).
-- Cloud (Colab 3 `lgw-rel` on `edfd00f`, Go 1.26.11 + native PostgreSQL 16): 46/48 passed (all 15 races, depth-11 interleavings, 14/14 mutations, `stores`, `stress` plain+race 0 races, all 5 fault experiments including `failover`, `bench`, `govulncheck` clean); the 2 failures (`fuzz-FuzzParseChat` + `coverage` re-running its corpus file) were one test bug (BUG-43: `"streAm":true` vs case-insensitive struct unmarshal), fixed in `fead6be` and verified (3.82M fuzz execs, 0 failures). Results in `docs/scorecard.md` §1.4.
-
-Read first: `docs/walkthroughs/step-4.md`, `docs/bugs.md`, and `docs/phases/step-4-accounts.md` §13.
+Read first: `docs/highlights.md`, `docs/scorecard.md` §1.5, `docs/walkthroughs/step-4.md`, `docs/bugs.md`, and `docs/phases/step-4-accounts.md` §13.
 
 **Next, when resuming (owner paused here on 2026-11-26):**
 1. **Plan (§13):** E1 deploy for the owner (needs the owner's go-ahead) → B1–B6 `budget` (five files: bucket, wallet, budget, stage, sync; written against R1 and R8) → C1 optional Redis (`store.redis_env` names an environment variable; two files) → D1 scale-out with the budget → F1 cache salt → v3 (D-60: full journal and a simple fair queue).
 2. Optional lower-priority test additions (deferred unless wanted): stress with keys and database, interleavings with "broken answer"/"timeout", mutations for `provider`/`dispatch`/`auth`/`store`; Docker image pull (`golang:1.26.11-bookworm`).
 
-Online: for the owner after A3 + deploy; for invited people after `budget` + cache salt; for strangers after v3.
+Online: for the owner after A3 (done) + deploy (E1); for invited people after `budget` + cache salt; for strangers after v3.
 
 Test process: `make quick` (commit hook), `make check` (push hook), `make release`. Work proceeds step by step: discuss → build → test → commit. Reply in Chinese, project files in English.

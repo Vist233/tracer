@@ -77,7 +77,54 @@ Colab 1 ran the experiments on 2505b56 (before BUG-28..33); Colab 2 ran the whol
 
 Local runs on the final branch: `make check` all ok (with the database tests), stress plain and race: 0 race reports, 0 panics.
 
-Colab 3 (`lgw-rel`, Go 1.26.11 + native PostgreSQL 16 + `staticcheck` + `govulncheck`) ran `scripts/test.sh release` on `edfd00f` (with R1–R13 and BUG-42): **46 of 48 steps passed** — `format`, `vet`, `linux`, `static`, `staticcheck`, `unit-race`, `user-races`, `e2e`, `stores` (PostgreSQL 16), `races-cpu1/4/8` (15/15), `interleavings` depth 11 (10,697,813 histories), `mutations` (14/14), `users-long`, `large-race`, 8/9 60 s fuzz targets, `corpus`, `stress` plain+race (1,006 s, 0 race reports, 0 panics), `repeatable`, all 5 fault experiments (`flaky`, `limit`, `failover` 100% with 1.101 sends/req, `overload`, `burst`), `bench`, and `govulncheck` (0 vulnerabilities). The 2 failures (`fuzz-FuzzParseChat` and `coverage`, which re-ran the generated fuzz file) shared one test bug: `"streAm":true` matched Go's case-insensitive `encoding/json` struct decode (BUG-43, fixed in `fead6be` and re-fuzzed 20 s / 3.82M execs with 0 failures). Total statement coverage with PostgreSQL store tests: 88.2%. Live provider test (`LIVE=1 make live`, Command Code) passed 100% (BUG-31 verified: 0 reasoning tokens by default on stream and non-stream; BUG-42 fixed nested JSON error unwrapping). Colab session `lgw-rel` stopped.
+### 1.5 Full Linux release run (Colab 3 `lgw-rel`, 2026-11-26, commit `edfd00f`)
+
+Environment: 8 vCPU Intel Xeon 2.20 GHz, 50 GB RAM, Linux amd64, Go 1.26.11, native PostgreSQL 16 (`127.0.0.1:5432/llmgw`), `staticcheck` 2026.2.2, `govulncheck` v1.10.0. Includes R1–R13 and BUG-42. **46 of 48 steps passed**; the 2 failures (`fuzz-FuzzParseChat` and `coverage`, which re-ran the generated fuzz file) shared one test bug (BUG-43: `"streAm":true` matched Go's case-insensitive struct `json.Unmarshal`), fixed in `fead6be` (re-fuzzed 20 s / 3.82M execs, 0 failures; local `make check` 18/18 ok on `743a386`).
+
+#### Correctness, security and stress (`scripts/test.sh release`)
+
+| Check | Result | Key numbers |
+|---|---|---|
+| `format`, `vet`, `linux`, `static`, `staticcheck` | 5/5 ok | Linux amd64/arm64 build clean; 0 staticcheck warnings |
+| `govulncheck` (Go 1.26.11) | ok | **0 vulnerabilities** (Go 1.26.4 had 18 on our paths) |
+| `unit-race`, `user-races`, `e2e`, `stores` (PG 16) | 4/4 ok | e2e flaky 240/300, heap +64.5 KB/stream; all store/admin/gateway DB tests ok under `-race` |
+| `races-cpu1/4/8` × 5 | 15/15 ok | 0 data races across 1, 4 and 8 CPUs |
+| `interleavings` (depth 11) | ok | **10,697,813 histories**, 0 violations |
+| `mutations` (`scripts/mutate.sh`) | ok | **14/14 caught** |
+| `users-long` (5×), `large-race` (3×) | 2/2 ok | 0 leaks, 0 races |
+| 60 s fuzzing (9 targets) | 8/9 ok | only fail: `FuzzParseChat` (BUG-43 test bug, fixed in `fead6be`, 3.82M execs ok) |
+| `stress` plain (`TestStressA/B/C`) | ok | Hold **5,000 open streams**: 0 bad, **+67.8 KB/stream heap**, **+74.2 KB/stream RSS** (< 100 KB target), probe TTFT p50 +0.51 ms (201.69 vs 201.18 ms); Overload 7,500 vs 5,000 cap → 5,000 ok, 2,500 refused (**p50 470 µs**, p99 19.87 ms); Chaos 2 min: **45,605 reqs**, 0 panics, 0 leaks |
+| `stress` race (`-race` build) | ok | Hold 1,500 open streams, 0 bad; Overload 2,400 vs 1,600 cap → 1,600 ok, 800 refused (p50 840 µs); Chaos 5 min: **113,516 reqs**, **0 race reports**, **0 panics**, 0 leaks |
+| Statement coverage (with PG 16) | 88.2% total | `route` 100.0%, `observe` 97.1%, `capacity` 96.6%, `proxy` 94.5%, `admin` 93.4%, `protocol` 93.1%, `config` 91.6%, `telemetry` 90.4%, `provider` 90.3%, `dispatch` 89.2%, `parse` 88.9%, `jsonscan` 88.6%, `pipeline` 87.8%, `auth` 86.4%, `server` 86.3%, `store` 71.1%, `gateway` 69.6% |
+
+#### Fault and repeatability experiments (Colab 3, 3 repeats each, 5/5 + repeatable passed)
+
+| Experiment | Variant / rate | Good | Goodput/s | Gateway overhead (mean) | Highlights |
+|---|---|---|---|---|---|
+| `repeatable` | a / b (2/s) | 100.0% | 2.12 / 2.12 | 0.178 / 0.190 ms | TTFT p50 165.24 vs 167.34 ms (+1.3%), TPOT p50 10.66 vs 10.66 ms |
+| `flaky` (20% fail) | one / two (200/s) | **80.0% / 100.0%** | 160.43 / 200.36 | 0.116 / 0.250 ms | matches provider's 80% single-channel ceiling; 100% with failover |
+| `limit` | direct / gateway (200/s) | 83.1% / **81.1%** | 166.23 / 163.77 | 0.119 ms | **18.7% fewer upstream calls** (14,699 vs 18,089) |
+| `failover` (10 s/60 s down) | one / two (200/s) | **80.6% / 100.0%** | 161.25 / 199.12 | 0.115 / 0.178 ms | single-channel near 83.3% ceiling; two-channel 35,975/35,975 ok, **1.101** sends/req (mark 1.12) |
+| `overload` | cap500 / nocap (200/s) | 45.8% / 100.0% | 91.55 / 200.95 | 0.139 / 0.162 ms | cap500 holds peak open at exact 500 with flat TTFT p99 72.77 ms (vs 77.81 ms uncapped, 1,030 open) |
+| `burst` | gateway (200 / 500/s) | **100.0% / 100.0%** | 168.79 / 420.26 | 0.145 / 0.143 ms | 47,779/47,779 ok at 500/s; added TTFT p50 +0.61 ms (1.66 vs 1.05 ms) |
+
+#### Microbenchmarks on Linux Intel Xeon 2.20 GHz (Colab 3, Go 1.26.11)
+
+| Benchmark | Measured | Comparison / note |
+|---|---|---|
+| `Valid32KB` vs `StdlibValid32KB` | **37.0 µs (860 MB/s, 0 B, 0 allocs)** | **3.3× faster** than `encoding/json.Valid` (121.4 µs, 262 MB/s) |
+| `ParseChat8K` (32 KB) vs `StdlibUnmarshal8K` | **37.8 µs (841 MB/s, 688 B, 8 allocs)** | **7.2× faster, 48× less memory** than `json.Unmarshal` (271.0 µs, 33.1 KB) |
+| `Translate` (2 KB / 31 KB / 800 KB) | **0.98 / 0.90 / 0.95 µs, 536 B, 9 allocs** | **O(1)** constant time and allocation up to 800 KB (byte splice) |
+| `CommandCodeTranslate8K` | **1.31 µs, 696 B, 10 allocs** | profile rules + default thinking off |
+| `SSENext` / `ClassifyChunk` | **227 ns (0 allocs)** / **807 ns (48 B)** | per SSE event |
+| `Who` / `WhoWrongKey` | **470 ns / 448 ns (48 B, 1 alloc)** | ~2.1M key checks/s, **214 B/key** (`Snapshot10K`: 25.8 ms for 10,000 keys) |
+| `Decide10` / `ReserveSuccess` / `Run8K` | **284 ns** / **274 ns** / **3.56 µs** | in-memory route + capacity + dispatch |
+| `Observe` / `CounterInc` | **25.5 ns** / **9.45 ns** (0 allocs) | metrics hot path |
+| `Grant` / `Flush1000` (PG 16) | **3.77 ms** / **43.5–46.1 µs/entry** | background-only PG writes (1,000 charges + 1,000 attempts in one statement) |
+
+#### Live provider verification (2026-11-26, Command Code)
+
+`LIVE=1 make live` passed 100% (43.3 s): BUG-31 verified (`reasoning_tokens = 0` by default on both stream and non-stream; `reasoning_effort: "low"` produces reasoning tokens), prefix cache hit observed (5,415 prompt → 5,376 cached), client cancel accounted cleanly, 0 secrets or prompts leaked in logs; BUG-42 (nested JSON error unwrapping) caught and fixed. Colab session `lgw-rel` stopped.
 
 ## 2. Billing under concurrency (the hot-account problem)
 

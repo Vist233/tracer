@@ -263,14 +263,21 @@ Definition from first principles → literature → cheapest test that can kill 
 - **Story**: before the owner's walk-through I read my own code with one question, "what does this observation prove, and when was it known?" Four defects in an afternoon, none of them a data race. A fifth showed up as a number: a provider that
   fails 20% of requests, behind the gateway, answered **0%**.
 - **Definition**: shared state is a belief; it is correct when it is what one careful observer would believe. Five questions follow (how many observations, known when, about what, one value for two questions, does the rule depend on traffic).
-- **Method**: one lock per place makes every concurrent run some order; so enumerate the orders (1.5 million histories), damage the rules on purpose (ten, all caught), and test the *rule* with an experiment, because enumeration
+- **Method**: one lock per place makes every concurrent run some order; so enumerate the orders (**10.7 million histories** at depth 11), damage the rules on purpose (**14 mutations**, all caught), and test the *rule* with an experiment, because enumeration
   only checks that the code does what the rule says. My first fix of the fifth passed every test and still answered 0%.
-- **Payoff**: less code, faster (180 → 47 ns), and a definition that carries over to balances, where "check, then act" is the same bug in SQL.
+- **Payoff**: less code, faster (180 → 47 ns on M3; 274 ns on Xeon), and a definition that carries over to balances, where "check, then act" is the same bug in SQL.
 
-### 3.8 Why Redis and PostgreSQL, and how each is proven (P4-10, proposal)
+### 3.8 Why Redis and PostgreSQL, and how each is proven (D-58, P4-10)
 
-- **PostgreSQL is for not losing, not for speed.** Balances, keys, the ledger and the audit must survive a restart. Proof: 500 users on one account with money for 100 give exactly 100 answers and a balance of exactly 0; after kill −9 the three equations hold.
+- **PostgreSQL is for not losing, not for speed.** Balances, keys, the ledger and the audit must survive a restart. Status: v1 (`store`, `auth`, `admin`, `gatewayctl`, A3 launch gate) and the `store` side of v2a (leases, ledger, heartbeat, wanted money, R1–R13 hardened) are built and tested on PostgreSQL 16 (Colab 3: `Who` 470 ns, 214 B/key; `Flush1000` 44–46 µs/entry). Next: `budget` wires them into the request path; proof: 500 users on one account with money for 100 give exactly 100 answers and a balance of exactly 0; after kill −9 the three equations hold.
 - **Redis is for several instances, not for many users.** With one gateway a bucket in memory is enough; with two, each would allow the whole limit. Proof: E8, two instances, 600 a minute: about 1,200 without Redis, at most 600 plus two blocks with it.
 - **Neither is on the request path.** Measured first: the gateway's own time is 0.12–0.18 ms, so one round trip per request would multiply the added latency. Escrow decides in memory and talks to the stores by blocks in the background; a block shrinks to one request when little is left, so it is exact at the edge. Proof: E1 with limits and money on and off (< 0.05 ms apart) and E7 (per-request writes, Redis balances, escrow side by side).
 - **The point for an interviewer**: knowing when a store is needed and showing it with a number, not that one was used.
+
+### 3.9 Linux release benchmark & stress highlights (Colab 3, 2026-11-26)
+
+Measured on 8 vCPU Intel Xeon 2.20 GHz, Linux amd64, Go 1.26.11 (`scorecard.md` §1.5):
+- **Byte path**: `ParseChat8K` (32 KB) in **37.8 µs (841 MB/s, 688 B)** — **7.2× faster and 48× less memory** than `encoding/json.Unmarshal`; byte-splice `Translate` stays **O(1) (~0.95 µs, 536 B)** from 2 KB to 800 KB; `SSENext` **227 ns/event, 0 allocs**.
+- **Scale & stability**: **5,000 concurrent open streams** at **+74.2 KB RSS / +67.8 KB heap per stream** (< 100 KB target), probe TTFT +0.51 ms, 0 bad, 0 leaks; 5 min chaos under `-race` (**113,516 requests**) with **0 race reports, 0 panics**.
+- **Resilience**: `flaky` 20% fail → 80.0% single / 100.0% failover; `limit` cuts upstream calls by 18.7%; `failover` 100.0% (35,975/35,975) at 1.101 sends/req; `govulncheck` 0 vulnerabilities; `LIVE=1 make live` 100% green on Command Code.
 
