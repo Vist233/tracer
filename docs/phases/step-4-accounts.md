@@ -136,3 +136,37 @@ Tests join both processes: user races and equations in `check`, kill −9, datab
 | P4-7 | output cap when the client sets none | 4,096, per model | without a cap the worst case is unbounded |
 | P4-8 | thinking off by default also for APIs (D-24)? Today it passes through, so Command Code thinks by default | yes, `default: "off"` in the profile | D-24 says off by default; it is also money |
 | P4-9 | the salt for Command Code changes the prompt by a few tokens | yes for public accounts, no for the owner's | without it customers can probe each other's cache |
+| P4-10 | limits and money by **escrow** (§10): decisions in memory, Redis and PostgreSQL only in the background, by blocks | yes, measured before it is final (E7/E8 step 0) | the gateway's own time is 0.12–0.18 ms and the added-latency target is already missed (OPT-5); one round trip per request costs 2–40 times the 0.05 ms left |
+
+## 10. Proposal P4-10: escrow, from the measured numbers (2026-11-26)
+
+Supersedes the per-request statements of §2–§4 if accepted. Picture and every statement: the data-flow artifact (owner's).
+
+**Measured** (scorecard §1.2, benchmarks): own time 0.12–0.18 ms per request; added time to first content 0.42–0.73 ms p50 against a target of 0.5; 2,000 requests/s on two cores; reserve and give back in memory 47 ns (290 ns with 8 cores on one place).
+**Assumed, to measure first**: one Redis Lua round trip 0.1–0.3 ms, one PostgreSQL commit 1–2 ms on the same machine.
+
+**Budget**: at most 0.05 ms on the request path for limits and money together, and 2,000 requests/s on **one** account (the owner's agents).
+
+| Way | On the request path | One account | Errors | Verdict |
+|---|---|---|---|---|
+| A: Redis per request, PostgreSQL per request | 1.1–2.3 ms | 500–1,000/s (row lock held through the commit) | none | fails both |
+| B: balance in Redis, written back later | 0.1–0.3 ms | tens of thousands/s | lost writes are wrong forever; two truths | fails |
+| C: escrow: blocks from Redis and PostgreSQL, each request charged in memory, blocks topped up and entries written in the background | 0.05–0.3 µs | millions/s; PostgreSQL writes do not grow with requests | ledger in PostgreSQL; a crash loses at most about 1 s of charges (we pay) | passes |
+
+C becomes A when a block shrinks to one request's worst case, so it is exact when little is left (O'Neil, *The Escrow Transactional Method*, 1986).
+
+**One mechanism, five budgets.** Limits and money are the same operation: reserve the worst case, settle the actual. They differ in how the budget comes back (time for limits, only credits for money) and in **how long an error lives** (one window for limits, forever for money). That decides the store: Redis may lose a write, the ledger may not.
+
+| Budget | Global store | Block |
+|---|---|---|
+| requests/min, tokens/min (key; key and model) | Redis hash, refilled by time; tokens may go into debt | remaining ÷ (4 × instances), at least 1 |
+| open requests (key; key and model) | Redis hash of slots per instance, void when the instance's heartbeat (15 s) expires | same |
+| balance (account) | PostgreSQL `leases` row per (account, instance, boot); `held` covers it | available ÷ 4, at least one worst case, at most a cap |
+
+Background only: top up a block at half (Redis `grant`, PostgreSQL lease), write entries once a second in one statement (`INSERT … ON CONFLICT DO NOTHING`, only inserted rows are charged, so a replay charges nothing), snapshot every 5 s, give blocks back after 30 s idle and at shutdown, release this instance's leases of an earlier boot at start.
+A request waits on the network only when its block is empty and the top-up is still out; then it behaves as A.
+
+**Faults**: Redis down: nothing until the local block is spent, then local limits (total ÷ instances). PostgreSQL down: service goes on while the lease lasts (the money is already held), entries queue, then 503. Crash: the lease is released at the next start; at most about 1 s of charges is lost.
+
+**Proofs**: E7/E8 step 0 measure the two round trips; E7 runs A, B and C (500 users, money for 100: C exactly 100 and balance 0; added latency < 0.05 ms; kill −9, then the equations hold; how much B lost); E8 runs two instances (local only about 1,200 of 600, Redis by blocks ≤ 600 + 2 blocks); E1 again with limits and money on (< 0.05 ms more).
+If step 0 shows a Redis round trip far below 0.05 ms, limits may use blocks of 1 (per request) without a code change. Money uses leases in any case: a commit waits for an fsync.
