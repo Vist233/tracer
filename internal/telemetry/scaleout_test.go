@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
@@ -178,5 +179,39 @@ func TestR13WriteErrorsAreCountedAndNotMarkedWritten(t *testing.T) {
 	}
 	if l.writeErrs.Value() != 2 {
 		t.Fatalf("writeErrs = %d, want 2", l.writeErrs.Value())
+	}
+}
+
+// A crash half way through a compression leaves half a gzip member. Anything appended after it is unreadable
+// (a reader stops at the broken member), so a later compression of the same day, such as a stale claim taken
+// over (R13), must never append to an existing .gz: it leaves the file as it is and writes a whole file of its
+// own (found in the review of R13; failed first).
+func TestACompressionNeverAppendsAfterAHalfMember(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	half := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff, 0x4a, 0x2b} // a member cut short by the crash
+	old := filepath.Join(dir, "requests-2026-11-20.jsonl.gz")
+	if err := os.WriteFile(old, half, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	claim := filepath.Join(dir, "requests-2026-11-20.jsonl.claim.99999."+strconv.FormatInt(now.Add(-25*time.Hour).UnixNano(), 36))
+	if err := os.WriteFile(claim, []byte("{\"kept\":true}\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewRequestLog(dir, 16, 14, func() time.Time { return now }, NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write([]byte(`{"today":true}`)) // opening today's file starts the compression of old days
+	l.Close()
+	if b, _ := os.ReadFile(old); !bytes.Equal(b, half) {
+		t.Fatalf("the existing .gz was changed: %d bytes, was %d", len(b), len(half))
+	}
+	if _, err := os.Stat(claim); !os.IsNotExist(err) {
+		t.Fatal("the claim was not compressed")
+	}
+	got, _ := filepath.Glob(filepath.Join(dir, "requests-2026-11-20-*.jsonl.gz"))
+	if len(got) != 1 || readGz(t, got[0]) != "{\"kept\":true}\n" {
+		t.Fatalf("the claim's lines are not in a whole file of their own: %v", got)
 	}
 }

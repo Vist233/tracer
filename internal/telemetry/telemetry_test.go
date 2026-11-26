@@ -149,17 +149,26 @@ func TestRequestLogRotatesGzipsAndPrunes(t *testing.T) {
 	}
 }
 
-func TestGzipAppendsInsteadOfOverwriting(t *testing.T) {
+// A second compression of the same day neither overwrites nor appends: it gets a file of its own.
+func TestGzipNeverOverwritesOrAppends(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "requests-2026-11-01.jsonl")
 	os.WriteFile(name, []byte("morning\n"), 0o640)
-	gzipFile(name, name+".gz")
+	gzipFile(name, dir, "2026-11-01", "a")
 	os.WriteFile(name, []byte("evening\n"), 0o640) // e.g. written after a restart
-	gzipFile(name, name+".gz")
-	if got := readGz(t, name+".gz"); got != "morning\nevening\n" {
-		t.Fatalf("got %q", got)
+	gzipFile(name, dir, "2026-11-01", "b")
+	if got := readGz(t, filepath.Join(dir, "requests-2026-11-01.jsonl.gz")); got != "morning\n" {
+		t.Fatalf("first: %q", got)
+	}
+	if got := readGz(t, filepath.Join(dir, "requests-2026-11-01-b.jsonl.gz")); got != "evening\n" {
+		t.Fatalf("second: %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.part.*")); len(left) != 0 || fileExists(name) {
+		t.Fatalf("left behind: %v, plain file %v", left, fileExists(name))
 	}
 }
+
+func fileExists(name string) bool { _, err := os.Stat(name); return err == nil }
 
 func waitLines(t *testing.T, l *RequestLog, n uint64) {
 	deadline := time.Now().Add(2 * time.Second)

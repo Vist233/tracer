@@ -218,13 +218,16 @@ func (l *RequestLog) compressOld(today string) {
 		}
 		seq++
 		// Claim it: a rename is atomic, so of two processes exactly one gets the file.
-		claimed := filepath.Join(l.dir, "requests-"+d+".jsonl.claim."+strconv.Itoa(os.Getpid())+"-"+strconv.Itoa(seq)+"."+strconv.FormatInt(now.UnixNano(), 36))
+		id := strconv.Itoa(os.Getpid()) + "-" + strconv.Itoa(seq)
+		claimed := filepath.Join(l.dir, "requests-"+d+".jsonl.claim."+id+"."+strconv.FormatInt(now.UnixNano(), 36))
 		if os.Rename(filepath.Join(l.dir, n), claimed) != nil {
 			continue
 		}
-		gz := filepath.Join(l.dir, "requests-"+d+".jsonl.gz")
 		l.gzipWait.Add(1)
-		go func() { defer l.gzipWait.Done(); gzipFile(claimed, gz) }()
+		go func() {
+			defer l.gzipWait.Done()
+			gzipFile(claimed, l.dir, d, id+"-"+strconv.FormatInt(now.UnixNano(), 36))
+		}()
 	}
 }
 
@@ -242,17 +245,34 @@ func staleClaim(name string, e os.DirEntry, now time.Time) bool {
 	return false
 }
 
-// gzipFile compresses a finished day file into dst and removes it. If dst already exists it appends a
-// new gzip member (gzip readers read concatenated members), so nothing is overwritten.
-func gzipFile(name, dst string) {
-	in, err := os.Open(name)
-	if err != nil {
+// gzipFile compresses a claimed day file into a file of its own and removes the claim. It writes a part
+// file and links it into place only when it is whole: a crash half way leaves the claim and a stray part
+// (pruned with its day), never half a gzip member inside a .gz, which would make everything after it
+// unreadable. A link never replaces a file, so an existing .gz is never touched: the day's first file is
+// requests-DAY.jsonl.gz, a later one requests-DAY-<id>.jsonl.gz.
+func gzipFile(name, dir, day, id string) {
+	part := filepath.Join(dir, "requests-"+day+".part."+id)
+	defer os.Remove(part)
+	if writeGzip(name, part) != nil {
 		return
 	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	for _, dst := range []string{"requests-" + day + ".jsonl.gz", "requests-" + day + "-" + id + ".jsonl.gz"} {
+		if os.Link(part, filepath.Join(dir, dst)) == nil {
+			os.Remove(name)
+			return
+		}
+	}
+}
+
+func writeGzip(name, dst string) error {
+	in, err := os.Open(name)
 	if err != nil {
-		return
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
 	}
 	zw := gzip.NewWriter(out)
 	_, err = io.Copy(zw, in)
@@ -262,7 +282,5 @@ func gzipFile(name, dst string) {
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		os.Remove(name)
-	}
+	return err
 }
