@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -241,6 +242,20 @@ func TestStoreRefusalsReachTheOwner(t *testing.T) {
 		if code, body := do(t, srv, c.method, c.path, token, c.body); code != c.want {
 			t.Errorf("%s %s %s: %d, want %d (%.120s)", c.method, c.path, c.body, code, c.want, body)
 		}
+	}
+	// A balance that would pass the int64 maximum is refused by the database (400), and nothing changes.
+	_, created := do(t, srv, "POST", "/admin/accounts", token, `{"name":"rich"}`)
+	var acct struct{ ID int64 }
+	json.Unmarshal([]byte(created), &acct)
+	rich := "/admin/accounts/" + strconv.FormatInt(acct.ID, 10) + "/credit"
+	if code, body := do(t, srv, "POST", rich, token, `{"amount_micro_usd":9223372036854775807}`); code != 200 {
+		t.Fatalf("first big credit: %d %s", code, body)
+	}
+	if code, body := do(t, srv, "POST", rich, token, `{"amount_micro_usd":1}`); code != 400 {
+		t.Errorf("overflowing credit: %d %s", code, body)
+	}
+	if _, b := do(t, srv, "GET", "/admin/accounts", token, ""); !strings.Contains(b, `"balance_micro_usd":9223372036854775807`) {
+		t.Errorf("balance changed: %s", b)
 	}
 	// A credit id used again for another amount is a conflict, not a silent success (R4).
 	do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":5,"id":"c1"}`)
