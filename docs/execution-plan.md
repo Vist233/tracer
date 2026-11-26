@@ -232,8 +232,8 @@ baseline; every optimization is the owner's decision with numbers before and aft
 | the body is read before anybody is authenticated | 4.1 (P4-3) |
 | thinking is not off by default for APIs, although D-24 says so | P4-8, one profile rule |
 | no output cap when the client sets none | 4.3 (P4-7) |
-| `capacity` has a spent counter that nothing fills; highlights claimed otherwise (corrected) | 4.3, or delete it |
-| a resting channel is visible in the request log only, not in `/metrics` | small; with 4.5 alerts |
+| `capacity` has a spent counter that nothing fills; highlights claimed otherwise (corrected). `GET /admin/channels` leaves it out; money per model is in `GET /admin/usage` | 4.3, or delete it |
+| ~~a resting channel is visible in the request log only, not in `/metrics`~~ closed on `gaps-admin`: `tracer_places_resting` (read at scrape time) and `GET /admin/channels` | small; with 4.5 alerts |
 | no check that a prompt fits a model's context; the provider's 400 is passed on | later; cheap once prices per model exist |
 | answers cut without a word never rest a channel | owner's question, concurrency.md §1 |
 | attempts that fail are not priced | 4.3, second ledger |
