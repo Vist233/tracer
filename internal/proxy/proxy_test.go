@@ -671,3 +671,24 @@ func TestBUG42StatusErrorUnwrapsNestedJSONError(t *testing.T) {
 		t.Fatalf("non-error JSON altered: %q", plain.Message)
 	}
 }
+
+// A non-stream answer cut half way: nothing of it reaches the client (it would be broken JSON), the client gets
+// our error, and another place may still be judged (nothing was started).
+func TestNonStreamAnswerCutHalfWay(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1000")
+		io.WriteString(w, `{"choices":[{"message":{"content":"hal`)
+		w.(http.Flusher).Flush()
+		// returning with fewer bytes than announced closes the connection
+	}, nil)
+	st, code, msg := errCode(t, h.post(plainReq))
+	h.result()
+	if st != 502 || code != "upstream_error" || !strings.Contains(msg, "early") {
+		t.Fatalf("%d %s %s", st, code, msg)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.failure.Started {
+		t.Fatal("a cut answer was reported as started: no other place could be tried")
+	}
+}

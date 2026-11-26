@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,90 @@ func TestBadInputs(t *testing.T) {
 	}
 	if _, b := do(t, srv, "GET", "/admin/accounts", token, ""); !strings.Contains(b, `"balance_micro_usd":7`) {
 		t.Fatalf("credited twice: %s", b)
+	}
+}
+
+// Refusals in the store's own words: a constraint is the owner's mistake (400), a missing row 404, a name
+// taken 409; nothing reaches the database's error text beyond its message.
+func TestStoreRefusalsReachTheOwner(t *testing.T) {
+	srv, _, _ := setup(t)
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"a"}`)
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"POST", "/admin/accounts", `{"name":"a"}`, 409},
+		{"POST", "/admin/accounts/99/credit", `{"amount_micro_usd":1}`, 404},
+		{"POST", "/admin/accounts/99/credit", `{"amount_micro_usd":1,"id":"x"}`, 404},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":0}`, 400},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":-5}`, 400},
+		{"POST", "/admin/keys", `{"account_id":99}`, 400},
+		{"POST", "/admin/keys", `{"account_id":1,"limits":{"rpm":-1}}`, 400},
+		{"POST", "/admin/keys", `{"account_id":1,"limits":{"models":{"m":{"models":{}}}}}`, 400},
+		{"POST", "/admin/keys", `{"account_id":1,"limits":"60"}`, 400},
+		{"POST", "/admin/keys/99/revoke", ``, 404},
+		{"POST", "/admin/prices", `{"model":"m","input":-1,"cached":0,"output":0,"max_output":1}`, 400},
+		{"POST", "/admin/prices", `{"model":"m","input":1,"cached":0,"output":0,"max_output":0}`, 400},
+	} {
+		if code, body := do(t, srv, c.method, c.path, token, c.body); code != c.want {
+			t.Errorf("%s %s %s: %d, want %d (%.120s)", c.method, c.path, c.body, code, c.want, body)
+		}
+	}
+	// A balance that would pass the int64 maximum is refused by the database (400), and nothing changes.
+	_, created := do(t, srv, "POST", "/admin/accounts", token, `{"name":"rich"}`)
+	var acct struct{ ID int64 }
+	json.Unmarshal([]byte(created), &acct)
+	rich := "/admin/accounts/" + strconv.FormatInt(acct.ID, 10) + "/credit"
+	if code, body := do(t, srv, "POST", rich, token, `{"amount_micro_usd":9223372036854775807}`); code != 200 {
+		t.Fatalf("first big credit: %d %s", code, body)
+	}
+	if code, body := do(t, srv, "POST", rich, token, `{"amount_micro_usd":1}`); code != 400 {
+		t.Errorf("overflowing credit: %d %s", code, body)
+	}
+	if _, b := do(t, srv, "GET", "/admin/accounts", token, ""); !strings.Contains(b, `"balance_micro_usd":9223372036854775807`) {
+		t.Errorf("balance changed: %s", b)
+	}
+	// A credit id used again for another amount is a conflict, not a silent success (R4).
+	do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":5,"id":"c1"}`)
+	if code, _ := do(t, srv, "POST", "/admin/accounts/1/credit", token, `{"amount_micro_usd":6,"id":"c1"}`); code != 409 {
+		t.Errorf("reused credit id: %d, want 409", code)
+	}
+}
+
+// With the store unreachable every call answers 500 "store error" and says nothing about the database.
+func TestStoreDownAnswers500(t *testing.T) {
+	srv, st, _ := setup(t)
+	st.Close()
+	for _, c := range []struct{ method, path, body string }{
+		{"POST", "/admin/accounts", `{"name":"a"}`},
+		{"GET", "/admin/accounts", ``},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":1}`},
+		{"POST", "/admin/keys", `{"account_id":1}`},
+		{"GET", "/admin/keys", ``},
+		{"POST", "/admin/keys/1/revoke", ``},
+		{"POST", "/admin/prices", `{"model":"m","input":1,"cached":0,"output":1,"max_output":1}`},
+		{"GET", "/admin/audit", ``},
+	} {
+		code, body := do(t, srv, c.method, c.path, token, c.body)
+		if code != 500 || !strings.Contains(body, "store error") || strings.Contains(body, "pool") {
+			t.Errorf("%s %s: %d %s", c.method, c.path, code, body)
+		}
+	}
+}
+
+// BUG-84: budget.cost assumes a price of at most 1e10 micro-dollars per million tokens ("checked by the store")
+// so that price × 10 million tokens cannot overflow; nothing checked it. A larger price is refused.
+func TestBUG84APriceAboveTheBoundIsRefused(t *testing.T) {
+	srv, _, _ := setup(t)
+	for _, f := range []string{"input", "cached", "output"} {
+		p := map[string]any{"model": "m-" + f, "input": 1, "cached": 0, "output": 1, "max_output": 10}
+		p[f] = int64(10_000_000_001)
+		b, _ := json.Marshal(p)
+		if code, body := do(t, srv, "POST", "/admin/prices", token, string(b)); code != 400 {
+			t.Errorf("%s above 1e10: %d %s", f, code, body)
+		}
+	}
+	if code, body := do(t, srv, "POST", "/admin/prices", token, `{"model":"m","input":10000000000,"cached":10000000000,"output":10000000000,"max_output":10}`); code != 201 {
+		t.Errorf("the bound itself: %d %s", code, body)
 	}
 }

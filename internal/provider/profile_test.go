@@ -204,3 +204,30 @@ func TestBUG58BothTokenFieldsAreCapped(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+// BUG-81: a clamp whose lower bound is above the budget's cap raised max_tokens past the reservation; the
+// cap may only go down (BUG-54), so a rule never sends more than the worst case assumed.
+func TestBUG81AClampNeverRaisesTheCap(t *testing.T) {
+	for _, extra := range []string{``, `,"max_tokens":100000`, `,"max_completion_tokens":100000`} {
+		for _, rules := range []string{
+			`[{"member":"max_tokens","clamp":[16,4096]}]`,
+			`[{"member":"max_completion_tokens","clamp":[16,4096]}]`,
+			`[{"member":"max_tokens","set":50}]`,
+		} {
+			p, err := Parse([]byte(`{"id":"x","request":` + rules + `}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ch := chat(t, extra)
+			ch.CapTokens = 10
+			b, perr := p.Translate(ch, "up/model")
+			if perr != nil {
+				t.Fatalf("%s %s: %v", rules, extra, perr)
+			}
+			got := string(b.Bytes())
+			if !strings.Contains(got, `_tokens":10`) || strings.Contains(got, `_tokens":16`) || strings.Contains(got, `_tokens":50`) {
+				t.Errorf("%s %s: %s (cap 10)", rules, extra, got)
+			}
+		}
+	}
+}

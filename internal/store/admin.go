@@ -174,8 +174,15 @@ func (s *Store) RevokeKey(ctx context.Context, actor string, id int64) error {
 	})
 }
 
+// MaxPrice is the highest price per million tokens (micro-dollars, $10,000): budget's cost multiplies a price by
+// at most 10 million tokens, which stays far inside int64 only below it (BUG-84).
+const MaxPrice = 10_000_000_000
+
 // AddPrice sets a model's price from now on; earlier prices stay for the requests that started with them.
 func (s *Store) AddPrice(ctx context.Context, actor string, p NewPrice) (id int64, err error) {
+	if p.Input > MaxPrice || p.Cached > MaxPrice || p.Output > MaxPrice {
+		return 0, fmt.Errorf("%w: a price above %d micro-dollars per million tokens", ErrRefused, int64(MaxPrice))
+	}
 	err = s.audited(ctx, actor, "price.add", func(tx pgx.Tx) (string, any, error) {
 		err := tx.QueryRow(ctx, `INSERT INTO prices (model, input, cached, output, max_output) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
 			p.Model, p.Input, p.Cached, p.Output, p.MaxOutput).Scan(&id)

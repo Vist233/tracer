@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -183,7 +184,7 @@ func (b *Budget) Take(ctx context.Context, r Request) (*Ticket, *protocol.Error)
 	if t.priced && t.price.MaxOutput > 0 && (out == 0 || out > t.price.MaxOutput) {
 		out = t.price.MaxOutput
 	}
-	t.tokens = r.InTokens + out
+	t.tokens = r.InTokens + min(out, math.MaxInt64-r.InTokens) // saturated: max_tokens may be any int64 (BUG-83)
 	if t.priced && out > 0 && out != r.MaxTokens {
 		t.Cap = out // sent upstream as max_tokens, so the reservation is a bound (BUG-54)
 	}
@@ -356,8 +357,8 @@ func (t *Ticket) Settle(u protocol.Usage, source string, attempts []reqctx.Attem
 		in, cached, out = 0, 0, 0
 	}
 	for _, k := range t.taken {
-		if k.tpm {
-			k.l.give(k.n-(in+out), k.fromShared, now) // a negative give is a debt
+		if k.tpm { // looked up again: a long request may outlive its limiter's prune (BUG-82)
+			b.limiter(k.l.name, k.l.limit).give(k.n-(in+out), k.fromShared, now) // a negative give is a debt
 		}
 	}
 	b.releaseAll(t.slots)
@@ -383,7 +384,7 @@ func (t *Ticket) Settle(u protocol.Usage, source string, attempts []reqctx.Attem
 }
 
 // maxTokens bounds every token count from outside, so prices × tokens cannot overflow (prices are at most
-// 1e10 micro-dollars per million, checked by the store).
+// 1e10 micro-dollars per million, checked by store.AddPrice, BUG-84).
 const maxTokens = 10_000_000
 
 func clampTokens(n int64) int64 { return min(max(n, 0), maxTokens) }

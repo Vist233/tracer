@@ -40,7 +40,7 @@ unit:
 ## CPUs (different thread counts reshuffle scheduling and expose timing-dependent races)
 RACECOUNT ?= 5
 race:
-	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./cmd/tracer
+	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./internal/budget ./internal/store ./cmd/tracer
 
 ## linux: the deployment target builds and vets cleanly for Linux (amd64 and arm64)
 linux:
