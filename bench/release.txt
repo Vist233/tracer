@@ -1,0 +1,155 @@
+# machine class: laptop; go go1.26.4; 2026-11-26
+PASS
+ok  	llmgateway/internal/archtest	0.700s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/capacity
+BenchmarkReserveSuccess-8    	21769052	        50.38 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveSuccess-8    	24397764	        50.74 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveSuccess-8    	24023902	        50.14 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveSuccess-8    	23851603	        52.22 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveSuccess-8    	23451164	        52.92 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveParallel-8   	 3081472	       371.3 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveParallel-8   	 3233654	       357.6 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveParallel-8   	 2985330	       368.4 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveParallel-8   	 3348682	       361.5 ns/op	      80 B/op	       1 allocs/op
+BenchmarkReserveParallel-8   	 3343038	       361.4 ns/op	      80 B/op	       1 allocs/op
+PASS
+ok  	llmgateway/internal/capacity	14.446s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/clock
+BenchmarkTimeNowDirect-8           	36894034	        32.44 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNowDirect-8           	37103169	        32.26 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNowDirect-8           	38171530	        31.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNowDirect-8           	39678931	        30.92 ns/op	       0 B/op	       0 allocs/op
+BenchmarkTimeNowDirect-8           	38353260	        31.48 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRealClockViaInterface-8   	41011153	        29.50 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRealClockViaInterface-8   	41452507	        28.74 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRealClockViaInterface-8   	41668896	        28.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRealClockViaInterface-8   	42008348	        28.71 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRealClockViaInterface-8   	42176110	        28.73 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	llmgateway/internal/clock	12.735s
+PASS
+ok  	llmgateway/internal/config	0.708s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/dispatch
+BenchmarkRun8K-8   	 1423605	       830.2 ns/op	    1680 B/op	      22 allocs/op
+BenchmarkRun8K-8   	 1274835	       916.4 ns/op	    1680 B/op	      22 allocs/op
+BenchmarkRun8K-8   	 1451961	       823.6 ns/op	    1680 B/op	      22 allocs/op
+BenchmarkRun8K-8   	 1439362	       829.8 ns/op	    1680 B/op	      22 allocs/op
+BenchmarkRun8K-8   	 1466604	       817.8 ns/op	    1680 B/op	      22 allocs/op
+PASS
+ok  	llmgateway/internal/dispatch	6.681s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/jsonscan
+BenchmarkValid32KB-8         	   52956	     21502 ns/op	1478.77 MB/s	       0 B/op	       0 allocs/op
+BenchmarkValid32KB-8         	   56716	     21135 ns/op	1504.39 MB/s	       0 B/op	       0 allocs/op
+BenchmarkValid32KB-8         	   56352	     21290 ns/op	1493.50 MB/s	       0 B/op	       0 allocs/op
+BenchmarkValid32KB-8         	   56967	     21043 ns/op	1511.01 MB/s	       0 B/op	       0 allocs/op
+BenchmarkValid32KB-8         	   57244	     20962 ns/op	1516.86 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStdlibValid32KB-8   	   20026	     59866 ns/op	 531.12 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStdlibValid32KB-8   	   20094	     59816 ns/op	 531.57 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStdlibValid32KB-8   	   20124	     59658 ns/op	 532.97 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStdlibValid32KB-8   	   20114	     59755 ns/op	 532.11 MB/s	       0 B/op	       0 allocs/op
+BenchmarkStdlibValid32KB-8   	   20076	     59708 ns/op	 532.52 MB/s	       0 B/op	       0 allocs/op
+PASS
+ok  	llmgateway/internal/jsonscan	12.652s
+PASS
+ok  	llmgateway/internal/observe	0.756s
+PASS
+ok  	llmgateway/internal/parse	0.736s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/pipeline
+BenchmarkPipelinePerStage-8   	 2696115	       460.4 ns/op	        57.55 ns/stage	     704 B/op	       1 allocs/op
+BenchmarkPipelinePerStage-8   	 2828031	       424.3 ns/op	        53.04 ns/stage	     704 B/op	       1 allocs/op
+BenchmarkPipelinePerStage-8   	 2771906	       427.6 ns/op	        53.45 ns/stage	     704 B/op	       1 allocs/op
+BenchmarkPipelinePerStage-8   	 2775468	       427.4 ns/op	        53.43 ns/stage	     704 B/op	       1 allocs/op
+BenchmarkPipelinePerStage-8   	 2794737	       459.9 ns/op	        57.49 ns/stage	     704 B/op	       1 allocs/op
+PASS
+ok  	llmgateway/internal/pipeline	6.833s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/protocol
+BenchmarkParseChat8K-8         	   45380	     26905 ns/op	1181.78 MB/s	     688 B/op	       8 allocs/op
+BenchmarkParseChat8K-8         	   45999	     26265 ns/op	1210.58 MB/s	     688 B/op	       8 allocs/op
+BenchmarkParseChat8K-8         	   46015	     25677 ns/op	1238.30 MB/s	     688 B/op	       8 allocs/op
+BenchmarkParseChat8K-8         	   46756	     25622 ns/op	1240.96 MB/s	     688 B/op	       8 allocs/op
+BenchmarkParseChat8K-8         	   46732	     25807 ns/op	1232.07 MB/s	     688 B/op	       8 allocs/op
+BenchmarkStdlibUnmarshal8K-8   	    9766	    126148 ns/op	 252.05 MB/s	   33104 B/op	       9 allocs/op
+BenchmarkStdlibUnmarshal8K-8   	   10000	    114726 ns/op	 277.15 MB/s	   33104 B/op	       9 allocs/op
+BenchmarkStdlibUnmarshal8K-8   	   10383	    115005 ns/op	 276.48 MB/s	   33104 B/op	       9 allocs/op
+BenchmarkStdlibUnmarshal8K-8   	   10000	    114855 ns/op	 276.84 MB/s	   33104 B/op	       9 allocs/op
+BenchmarkStdlibUnmarshal8K-8   	   10000	    115070 ns/op	 276.32 MB/s	   33104 B/op	       9 allocs/op
+BenchmarkClassifyChunk-8       	 3755413	       318.6 ns/op	      48 B/op	       5 allocs/op
+BenchmarkClassifyChunk-8       	 3653569	       323.4 ns/op	      48 B/op	       5 allocs/op
+BenchmarkClassifyChunk-8       	 3791427	       316.2 ns/op	      48 B/op	       5 allocs/op
+BenchmarkClassifyChunk-8       	 3788109	       317.6 ns/op	      48 B/op	       5 allocs/op
+BenchmarkClassifyChunk-8       	 3798290	       315.9 ns/op	      48 B/op	       5 allocs/op
+BenchmarkTranslate/2KB-8       	 5208166	       229.2 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/2KB-8       	 5221287	       229.4 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/2KB-8       	 5257636	       228.7 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/2KB-8       	 5256198	       228.5 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/2KB-8       	 5180205	       243.8 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/31KB-8      	 5231132	       233.3 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/31KB-8      	 5168421	       235.1 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/31KB-8      	 5066071	       251.3 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/31KB-8      	 5263248	       234.2 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/31KB-8      	 5162834	       234.6 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/800KB-8     	 5076765	       234.9 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/800KB-8     	 5137384	       234.8 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/800KB-8     	 5116086	       234.0 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/800KB-8     	 5109686	       233.7 ns/op	     536 B/op	       9 allocs/op
+BenchmarkTranslate/800KB-8     	 5094558	       236.6 ns/op	     536 B/op	       9 allocs/op
+BenchmarkSSENext-8             	   14058	     85399 ns/op	        85.40 ns/event	       0 B/op	       0 allocs/op
+BenchmarkSSENext-8             	   14134	     84924 ns/op	        84.92 ns/event	       0 B/op	       0 allocs/op
+BenchmarkSSENext-8             	   14158	     84929 ns/op	        84.93 ns/event	       0 B/op	       0 allocs/op
+BenchmarkSSENext-8             	   13082	     90138 ns/op	        90.14 ns/event	       0 B/op	       0 allocs/op
+BenchmarkSSENext-8             	   14023	     85420 ns/op	        85.42 ns/event	       0 B/op	       0 allocs/op
+PASS
+ok  	llmgateway/internal/protocol	42.796s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/provider
+BenchmarkCommandCodeTranslate8K-8   	 3458043	       333.4 ns/op	     696 B/op	      10 allocs/op
+BenchmarkCommandCodeTranslate8K-8   	 3658887	       327.2 ns/op	     696 B/op	      10 allocs/op
+BenchmarkCommandCodeTranslate8K-8   	 3679449	       327.1 ns/op	     696 B/op	      10 allocs/op
+BenchmarkCommandCodeTranslate8K-8   	 3649900	       326.7 ns/op	     696 B/op	      10 allocs/op
+BenchmarkCommandCodeTranslate8K-8   	 3685999	       325.5 ns/op	     696 B/op	      10 allocs/op
+PASS
+ok  	llmgateway/internal/provider	6.679s
+PASS
+ok  	llmgateway/internal/proxy	0.763s
+PASS
+ok  	llmgateway/internal/reqctx	0.721s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/route
+BenchmarkDecide10-8   	13205391	        90.43 ns/op	     200 B/op	       5 allocs/op
+BenchmarkDecide10-8   	13599903	        88.57 ns/op	     200 B/op	       5 allocs/op
+BenchmarkDecide10-8   	13605319	        88.49 ns/op	     200 B/op	       5 allocs/op
+BenchmarkDecide10-8   	13594684	        88.64 ns/op	     200 B/op	       5 allocs/op
+BenchmarkDecide10-8   	13593375	        89.08 ns/op	     200 B/op	       5 allocs/op
+PASS
+ok  	llmgateway/internal/route	6.723s
+PASS
+ok  	llmgateway/internal/server	0.839s
+goos: darwin
+goarch: arm64
+pkg: llmgateway/internal/telemetry
+BenchmarkObserve-8      	260611927	         4.159 ns/op	       0 B/op	       0 allocs/op
+BenchmarkObserve-8      	322460805	         3.853 ns/op	       0 B/op	       0 allocs/op
+BenchmarkObserve-8      	318985695	         3.724 ns/op	       0 B/op	       0 allocs/op
+BenchmarkObserve-8      	321282057	         3.714 ns/op	       0 B/op	       0 allocs/op
+BenchmarkObserve-8      	324282985	         3.740 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCounterInc-8   	591707587	         2.083 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCounterInc-8   	605877262	         1.979 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCounterInc-8   	620785849	         1.936 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCounterInc-8   	604378342	         2.013 ns/op	       0 B/op	       0 allocs/op
+BenchmarkCounterInc-8   	621570033	         1.980 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	llmgateway/internal/telemetry	12.693s

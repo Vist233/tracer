@@ -33,6 +33,7 @@ type Chat struct {
 
 	MaxTokens    int64 // 0 when the client set no limit
 	MaxTokensKey string
+	CapTokens    int64 // set by budget: the output its worst case assumed; the translation sends at most this
 
 	Logprobs bool // logprobs requested (non-stream with logprobs is refused, D-44)
 

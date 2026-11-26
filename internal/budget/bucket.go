@@ -55,7 +55,6 @@ type limiter struct {
 	have  int64     // tokens taken from the shared bucket and not used yet; below zero: a debt
 	until time.Time // the shared bucket said it is empty until then: refuse here without asking again
 	used  time.Time
-	gone  bool // pruned: look it up again
 }
 
 // limitPer is the window of every limit.
@@ -101,8 +100,9 @@ func (l *limiter) take(ctx context.Context, n int64, now time.Time, shared Share
 func (l *limiter) give(n int64, fromShared bool, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.used = now
 	if fromShared {
-		l.have += n
+		l.have = min(l.have+n, l.block(1)) // at most a block stays here; more would be spent on top of the shared bucket (BUG-51)
 	} else {
 		l.local.give(n, now)
 	}

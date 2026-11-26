@@ -141,6 +141,7 @@ type Request struct {
 
 // Ticket is one admitted request: what it took, from where, at what price. It is decided once (R-f).
 type Ticket struct {
+	Cap     int64 // the output tokens the worst case assumed (a priced model's cap); 0: none
 	b       *Budget
 	req     Request
 	price   Price
@@ -175,6 +176,9 @@ func (b *Budget) Take(ctx context.Context, r Request) (*Ticket, *protocol.Error)
 		out = t.price.MaxOutput
 	}
 	t.tokens = r.InTokens + out
+	if t.priced && out > 0 && out != r.MaxTokens {
+		t.Cap = out // sent upstream as max_tokens, so the reservation is a bound (BUG-54)
+	}
 	if r.Who != nil {
 		key := r.Who.Limits
 		model := key.Models[r.Model]
@@ -280,7 +284,6 @@ func (t *Ticket) money(ctx context.Context) *protocol.Error {
 			return nil
 		}
 		w.need += worst
-		w.needMax = max(w.needMax, worst)
 		asked := w.asked
 		w.mu.Unlock()
 		b.wake()
@@ -293,6 +296,9 @@ func (t *Ticket) money(ctx context.Context) *protocol.Error {
 			expired = true
 		}
 		w.mu.Lock()
+		if expired && w.asked == asked { // gave up before the loop asked: take the need back (BUG-52)
+			w.need = max(w.need-worst, 0)
+		}
 		if !w.gone && w.tryLocked(worst, b.o.Clock.Now()) {
 			w.mu.Unlock()
 			t.wallet, t.worst = w, worst
@@ -402,7 +408,7 @@ func (b *Budget) limiter(name string, limit int64) *limiter {
 	b.lmu.Lock()
 	defer b.lmu.Unlock()
 	l := b.limiters[name]
-	if l == nil || l.gone {
+	if l == nil {
 		l = &limiter{name: name, limit: limit, local: newBucket(limit, limitPer, b.o.Clock.Now())}
 		b.limiters[name] = l
 	}
@@ -436,7 +442,10 @@ func (b *Budget) acquire(ctx context.Context, s *slot, limit int64, ttl time.Dur
 			s.shared = true
 			return ok
 		}
-		b.sharedFailed() // R-d: count here
+		b.sharedFailed() // R-d: count here; the acquire may have happened, so release it by id (BUG-50)
+		b.qmu.Lock()
+		b.releases = append(b.releases, slot{name: s.name, shared: true, id: s.id})
+		b.qmu.Unlock()
 	}
 	b.lmu.Lock()
 	defer b.lmu.Unlock()

@@ -206,6 +206,14 @@ func (r *ErrorRule) matches(status int, e apiError, body []byte) bool {
 func (p *Profile) Translate(c *protocol.Chat, model string) (protocol.Pieces, *protocol.Error) {
 	e := c.Edit()
 	e.Rewrite(protocol.Rewrite{Model: model, IncludeUsage: true})
+	if c.CapTokens > 0 && (c.MaxTokens == 0 || c.MaxTokens > c.CapTokens) { // the budget's worst case holds (BUG-54)
+		v := strconv.AppendInt(nil, c.CapTokens, 10)
+		if i, n := c.Find(c.MaxTokensKey); c.MaxTokens > 0 && n == 1 {
+			e.Set(i, v)
+		} else {
+			e.Add("max_tokens", v)
+		}
+	}
 	for i := range p.Request {
 		if perr := p.Request[i].apply(c, e); perr != nil {
 			return protocol.Pieces{}, perr

@@ -138,3 +138,26 @@ func BenchmarkCommandCodeTranslate8K(b *testing.B) {
 		}
 	}
 }
+
+// BUG-54: budget reserves the worst case with the model's output cap, so the request sent upstream must carry
+// that cap: missing max_tokens is added, a larger one lowered, a smaller one kept (failed first).
+func TestTheBudgetsCapReachesTheUpstream(t *testing.T) {
+	p := builtin(t, "openai")
+	for _, c := range []struct{ extra, want string }{
+		{``, `"max_tokens":100`},
+		{`,"max_tokens":5000`, `"max_tokens":100`},
+		{`,"max_completion_tokens":5000`, `"max_completion_tokens":100`},
+		{`,"max_tokens":50`, `"max_tokens":50`},
+	} {
+		ch := chat(t, c.extra)
+		ch.CapTokens = 100
+		b, perr := p.Translate(ch, "up/model")
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		got := string(b.Bytes())
+		if !strings.Contains(got, c.want) || strings.Count(got, "max_") != 1 {
+			t.Errorf("%q: %s", c.extra, got)
+		}
+	}
+}

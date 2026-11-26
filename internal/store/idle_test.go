@@ -65,3 +65,19 @@ func TestBUG37NothingWantedNothingGivenBack(t *testing.T) {
 	}
 	equations(t, s, acct)
 }
+
+// BUG-53: a refused grant marked the account as wanted although nobody else held any of it, so the only holder
+// gave its own spare back every second and asked again (failed first).
+func TestBUG53NobodyElseHoldsItNothingIsWanted(t *testing.T) {
+	s, _, acct := funded(t, 1000)
+	ctx := context.Background()
+	if g, err := s.Grant(ctx, acct, 1000, 1); err != nil || g.Got != 1000 {
+		t.Fatalf("%+v %v", g, err)
+	}
+	if g, _ := s.Grant(ctx, acct, 100, 1); g.Got != 0 || g.Elsewhere != 0 {
+		t.Fatalf("nothing free: %+v", g)
+	}
+	if ws, _ := s.Wanted(ctx); len(ws) != 0 {
+		t.Fatalf("the only holder is asked to give back: %v", ws)
+	}
+}

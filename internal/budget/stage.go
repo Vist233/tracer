@@ -35,6 +35,7 @@ func (s *Stage) Run(ctx context.Context, _ http.ResponseWriter, rc *reqctx.Reque
 	if perr != nil {
 		return perr
 	}
+	rc.Req.CapTokens = t.Cap
 	rc.OnFinish(func(rc *reqctx.RequestContext) {
 		t.Settle(rc.Outcome.Usage, rc.Outcome.UsageSource, rc.Decision.Attempts)
 	})

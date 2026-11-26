@@ -24,7 +24,6 @@ type wallet struct {
 	reserved  int64
 	pending   int64
 	need      int64         // the worst cases of the requests waiting for money, added; 0: nobody waits
-	needMax   int64         // the largest of them: a grant smaller than it serves nobody
 	asked     chan struct{} // closed when the sync loop has asked PostgreSQL for need
 	elsewhere int64         // what other processes held at the last refused grant (BUG-37)
 	failed    bool          // the last grant failed (PostgreSQL unreachable): the answer is "retry", not "no money"

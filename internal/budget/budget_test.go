@@ -334,7 +334,7 @@ func TestRefusals(t *testing.T) {
 
 	t.Run("no money is 402", func(t *testing.T) {
 		b := newTest(t, newBank(map[int64]int64{1: 5}), nil, clock.Real{})
-		go b.loopOnce(ctx)
+		go func() { b.loopOnce(ctx); b.loopOnce(ctx) }() // the first grant takes the 5 that are free, the second finds nothing
 		if _, e := b.Take(ctx, req); e == nil || e.Status != http.StatusPaymentRequired {
 			t.Fatalf("%v", e)
 		}

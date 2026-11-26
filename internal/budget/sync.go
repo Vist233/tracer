@@ -141,13 +141,15 @@ func (b *Budget) ok() {
 func (b *Budget) grants(ctx context.Context, topUp bool) {
 	for _, w := range b.list() {
 		w.mu.Lock()
-		need, needMax, low := w.need, w.needMax, topUp && w.lowLocked()
+		need, low, avail := w.need, topUp && w.lowLocked(), w.availableLocked()
 		w.mu.Unlock()
 		if need == 0 && !low {
 			continue
 		}
+		// Ask for what is missing (BUG-49), at least a block; take whatever is free (min 1): a waiter whose worst
+		// case still does not fit waits for the next grant, and hears 402 only when a grant found nothing free.
 		sctx, cancel := context.WithTimeout(ctx, stmtLimit)
-		g, err := b.o.Bank.Grant(sctx, w.account, max(need, b.o.Block), max(needMax, 1))
+		g, err := b.o.Bank.Grant(sctx, w.account, max(need-avail, b.o.Block), 1)
 		cancel()
 		if err != nil {
 			b.m.grantFail.Inc()
@@ -169,7 +171,7 @@ func (b *Budget) grants(ctx context.Context, topUp bool) {
 			w.lease, w.elsewhere, w.granted = g.Lease, g.Elsewhere, g.Got // a refused top-up is not retried until a grant succeeds
 		}
 		if need > 0 { // wake the requests waiting for this grant, answered or not
-			w.need, w.needMax = 0, 0
+			w.need = 0
 			close(w.asked)
 			w.asked = make(chan struct{})
 		}
@@ -240,13 +242,16 @@ func (b *Budget) giveBackWanted(ctx context.Context) {
 		w := b.wallet(want.Account)
 		w.mu.Lock()
 		spare := w.availableLocked()
+		if spare > 0 {
+			w.lease -= spare // out of reach before the statement, so no request spends it meanwhile (BUG-48)
+		}
 		w.mu.Unlock()
 		if spare <= 0 {
 			continue
 		}
 		left, err := b.o.Bank.GiveBackPart(sctx, want.Account, spare)
 		if err != nil {
-			return
+			return // the lease stays lowered here; the next beat reports the truth (R-c)
 		}
 		w.mu.Lock()
 		w.lease, w.granted = left, 0
@@ -254,33 +259,28 @@ func (b *Budget) giveBackWanted(ctx context.Context) {
 	}
 }
 
-// giveBackIdle returns the lease of an account nobody used for idleAfter and forgets its wallet.
+// giveBackIdle returns the lease of an account nobody used for idleAfter and forgets its wallet. The wallet is
+// forgotten first, under its lock, so a request arriving during the statement gets a new wallet and asks for
+// money instead of spending the lease being returned (BUG-47). If the statement fails, the lease stays in
+// PostgreSQL and the next grant reports it (R-c).
 func (b *Budget) giveBackIdle(ctx context.Context) {
 	now := b.o.Clock.Now()
 	for _, w := range b.list() {
+		b.wmu.Lock()
 		w.mu.Lock()
 		idle := now.Sub(w.used) >= idleAfter && w.reserved == 0 && w.pending == 0 && w.need == 0
 		lease := w.lease
-		w.mu.Unlock()
-		if !idle {
-			continue
-		}
-		if lease != 0 {
-			sctx, cancel := context.WithTimeout(ctx, stmtLimit)
-			err := b.o.Bank.GiveBack(sctx, w.account)
-			cancel()
-			if err != nil {
-				continue
-			}
-		}
-		b.wmu.Lock()
-		w.mu.Lock()
-		if now.Sub(w.used) >= idleAfter && w.reserved == 0 && w.pending == 0 && w.need == 0 { // nobody came meanwhile
+		if idle {
 			w.gone, w.lease = true, 0
 			delete(b.wallets, w.account)
 		}
 		w.mu.Unlock()
 		b.wmu.Unlock()
+		if idle && lease != 0 {
+			sctx, cancel := context.WithTimeout(ctx, stmtLimit)
+			_ = b.o.Bank.GiveBack(sctx, w.account)
+			cancel()
+		}
 	}
 	b.pruneLimiters(now)
 }
@@ -292,7 +292,6 @@ func (b *Budget) pruneLimiters(now time.Time) {
 	for name, l := range b.limiters {
 		l.mu.Lock()
 		if now.Sub(l.used) >= 10*time.Minute {
-			l.gone = true
 			delete(b.limiters, name)
 		}
 		l.mu.Unlock()
