@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"llmgateway/internal/protocol"
 	"llmgateway/internal/proxy"
 	"llmgateway/internal/reqctx"
+	"llmgateway/internal/route"
+	"llmgateway/internal/telemetry"
 )
 
 // When a place rests, seen from the outside: requests one after another against a fake provider and a fake
@@ -113,5 +116,61 @@ func TestBUG30AloneAPlaceIsTriedSooner(t *testing.T) {
 			}
 			idle(t, s)
 		})
+	}
+}
+
+// BUG-39: a key's models and granted channels were stored but never enforced: a key for one model could use
+// every model, and a key without a grant could use a plan channel.
+func TestBUG39AKeyIsLimitedToItsModelsAndChannels(t *testing.T) {
+	sent := map[string]int{}
+	send := func(_ context.Context, _ http.ResponseWriter, _ *reqctx.RequestContext, u *proxy.Upstream, _ protocol.Pieces) (proxy.Failure, error) {
+		sent[u.Name]++
+		return proxy.Failure{}, nil
+	}
+	s := New(send, route.Ordered, clock.NewFake(t0), func() float64 { return 0 }, NewMetrics(telemetry.NewRegistry()))
+	sp := specs(t, "plan", "open")
+	sp[0].GrantedOnly = true // the owner's plan: only keys that were granted it
+	if err := s.Load(sp, map[string][]string{"pub": {"plan", "open"}}, proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(who *reqctx.Principal) error {
+		rc := request(t, body)
+		rc.Who = who
+		defer rc.Finish()
+		return s.Run(context.Background(), httptest.NewRecorder(), rc)
+	}
+	var pe *protocol.Error
+	if err := run(&reqctx.Principal{Models: []string{"other"}}); !errors.As(err, &pe) || pe.Status != 404 {
+		t.Fatalf("a key for another model: %v", err)
+	}
+	if err := run(&reqctx.Principal{}); err != nil || sent["plan"] != 0 || sent["open"] != 1 {
+		t.Fatalf("a key without the grant: %v %v", err, sent)
+	}
+	if err := run(&reqctx.Principal{Models: []string{"pub"}, Channels: []string{"plan"}}); err != nil || sent["plan"] != 1 {
+		t.Fatalf("a key with the grant: %v %v", err, sent)
+	}
+	if err := run(nil); err != nil || sent["plan"] != 2 { // no keys at all (loopback only): the owner
+		t.Fatalf("no keys: %v %v", err, sent)
+	}
+}
+
+// BUG-41: a reload that changed only a channel's model mapping kept its state: a rest learned about the old
+// upstream model held back the new one (question 3 of concurrency.md §1, like BUG-24).
+func TestBUG41ANewMappingStartsClean(t *testing.T) {
+	clk := clock.NewFake(t0)
+	s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+		return proxy.Failure{Status: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"3600"}}}, errUp
+	}, clk, "a")
+	runOne(t, s)
+	if r, _ := resting(s, "a", clk.Now()); !r {
+		t.Fatal("not resting after a limit")
+	}
+	sp := specs(t, "a")
+	sp[0].Models = map[string]string{"pub": "a/other-model"}
+	if err := s.Load(sp, map[string][]string{"pub": {"a"}}, proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := resting(s, "a", clk.Now()); r {
+		t.Fatal("the new upstream model rests for what the old one did")
 	}
 }

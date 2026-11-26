@@ -36,6 +36,14 @@ func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
 			protocol.WriteError(w, protocol.MethodNotAllowed(r.Method))
 			return
 		}
+		if s.opt.Auth != nil { // the list is per key, and nobody without one may read it (BUG-40)
+			who, pe := s.opt.Auth(r.Header, now)
+			if pe != nil {
+				protocol.WriteError(w, pe)
+				return
+			}
+			r = r.WithContext(reqctx.WithWho(r.Context(), who))
+		}
 		orNotFound(s.opt.Models).ServeHTTP(w, r)
 		return
 	default:

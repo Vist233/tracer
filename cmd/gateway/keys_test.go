@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -207,5 +208,51 @@ func TestAdminAPIWithTheDatabase(t *testing.T) {
 		if bytes.Contains(b, []byte(key)) || bytes.Contains(b, []byte(key[8:])) {
 			t.Fatalf("the key is in %s", f)
 		}
+	}
+}
+
+// BUG-40: /v1/models answered without a key while keys were on, and listed every model to every key.
+func TestBUG40ModelsNeedAKeyAndShowTheKeysModels(t *testing.T) {
+	url, db := pgSchema(t)
+	up := fakeUpstream(t, 0, 1)
+	g := start(t, up.URL, func(c *config.Config) {
+		withStore(url)(c)
+		c.Channels[0].Models = map[string]string{"qwen3.6": "qwen3.6", "other": "other"}
+		c.Routing = map[string][]string{"qwen3.6": {"fake"}, "other": {"fake"}}
+	})
+	key := newKey()
+	h := sha256.Sum256([]byte(key))
+	if _, err := db.Exec(context.Background(), `INSERT INTO accounts (name) VALUES ('a'); INSERT INTO keys (account_id, hash, prefix, models) SELECT id, '\x`+hex.EncodeToString(h[:])+`', 'sk-x', '{qwen3.6}' FROM accounts`); err != nil {
+		t.Fatal(err)
+	}
+	get := func(k string) (int, string) {
+		req, _ := http.NewRequest("GET", "http://"+g.public+"/v1/models", nil)
+		if k != "" {
+			req.Header.Set("Authorization", "Bearer "+k)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, _ := get(""); code != 401 {
+		t.Fatalf("no key: %d", code)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		code, body := get(key)
+		if code == 200 {
+			if !strings.Contains(body, `"qwen3.6"`) || strings.Contains(body, `"other"`) {
+				t.Fatalf("models of the key: %s", body)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the key never worked: %d", code)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

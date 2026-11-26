@@ -109,9 +109,9 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	start := time.Now().Unix()
 	srv, err := server.New(server.Options{
 		Config: cfg, Clock: clk, Chat: pl, Logger: logger, OnDone: rec.Done, Auth: who, Admin: adminAPI,
-		Models: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		Models: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(protocol.ModelList(d.Models(), start, "llm-gateway"))
+			_, _ = w.Write(protocol.ModelList(d.ModelsFor(reqctx.WhoFrom(r.Context())), start, "llm-gateway"))
 		}),
 		Metrics: reg.Handler(),
 	})
@@ -218,7 +218,7 @@ func loadTable(d *dispatch.Stage, cfg config.Config) error {
 		if err != nil {
 			return fmt.Errorf("channel %s: %w", ch.ID, err)
 		}
-		specs = append(specs, dispatch.Spec{ID: ch.ID, BaseURL: ch.BaseURL, APIKey: ch.APIKey, Profile: p, Models: ch.Models})
+		specs = append(specs, dispatch.Spec{ID: ch.ID, BaseURL: ch.BaseURL, APIKey: ch.APIKey, Profile: p, Models: ch.Models, GrantedOnly: ch.Access == config.AccessGranted})
 	}
 	return d.Load(specs, cfg.Routing, proxy.UpstreamOptions{
 		MaxIdleConns: cfg.Pool.MaxIdleConns, IdleConnTimeout: cfg.Pool.IdleConnTimeout, ConnectTimeout: cfg.Timeouts.UpstreamConnect.Std(),

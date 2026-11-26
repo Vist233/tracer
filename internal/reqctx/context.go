@@ -14,6 +14,7 @@
 package reqctx
 
 import (
+	"context"
 	"net/netip"
 	"time"
 
@@ -165,3 +166,13 @@ func (rc *RequestContext) Finish() {
 		panic(first)
 	}
 }
+
+type whoKey struct{}
+
+// WithWho carries a principal in a context, for handlers that have no RequestContext (GET /v1/models).
+func WithWho(ctx context.Context, who *Principal) context.Context {
+	return context.WithValue(ctx, whoKey{}, who)
+}
+
+// WhoFrom returns the principal WithWho stored, nil if none.
+func WhoFrom(ctx context.Context) *Principal { w, _ := ctx.Value(whoKey{}).(*Principal); return w }

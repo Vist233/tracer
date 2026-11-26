@@ -49,6 +49,7 @@ type Spec struct {
 	ID, BaseURL, APIKey string
 	Profile             *provider.Profile
 	Models              map[string]string // public → the channel's id
+	GrantedOnly         bool              // only keys that were granted it (a plan channel, D-48)
 }
 
 // Send is the sender's method (proxy.Sender.Send), a field so tests can replace the wire.
@@ -113,7 +114,7 @@ func (s *Stage) Load(specs []Spec, routing map[string][]string, o proxy.Upstream
 	for _, sp := range specs {
 		if prev := old.channels[sp.ID]; prev != nil && prev.BaseURL == sp.BaseURL && prev.APIKey == sp.APIKey {
 			ch := &channel{Spec: sp, up: prev.up, cap: prev.cap}
-			if !sameProfile(prev.Profile, sp.Profile) {
+			if !sameProfile(prev.Profile, sp.Profile) || !maps.Equal(prev.Models, sp.Models) { // BUG-41
 				ch.cap = &capacity.Channel{}
 			}
 			t.channels[sp.ID] = ch
@@ -153,6 +154,24 @@ func sameProfile(a, b *provider.Profile) bool {
 // Models lists the public models.
 func (s *Stage) Models() []string { return s.tab.Load().models }
 
+// ModelsFor lists the models a key may use: its own models, each with a channel it may use (nil: every model).
+func (s *Stage) ModelsFor(who *reqctx.Principal) []string {
+	t := s.tab.Load()
+	if who == nil {
+		return t.models
+	}
+	var out []string
+	for _, m := range t.models {
+		if len(who.Models) > 0 && !slices.Contains(who.Models, m) {
+			continue
+		}
+		if slices.ContainsFunc(t.order[m], func(ch *channel) bool { return !ch.GrantedOnly || slices.Contains(who.Channels, ch.ID) }) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // Close closes idle upstream connections.
 func (s *Stage) Close() {
 	for _, ch := range s.tab.Load().channels {
@@ -165,15 +184,26 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 	t0 := s.clock.Now()
 	model := rc.Req.Model
 	places := s.tab.Load().order[model]
-	if len(places) == 0 {
-		return &protocol.Error{Status: http.StatusNotFound, Code: protocol.CodeModelNotFound, Message: "model " + quote(model) + " does not exist", Param: "model"}
+	notFound := &protocol.Error{Status: http.StatusNotFound, Code: protocol.CodeModelNotFound, Message: "model " + quote(model) + " does not exist", Param: "model"}
+	// A model or channel the key was not given looks like one that does not exist (BUG-39).
+	if len(places) == 0 || rc.Who != nil && len(rc.Who.Models) > 0 && !slices.Contains(rc.Who.Models, model) {
+		return notFound
+	}
+	granted := func(ch *channel) bool {
+		return !ch.GrantedOnly || rc.Who == nil || slices.Contains(rc.Who.Channels, ch.ID)
+	}
+	if !slices.ContainsFunc(places, granted) {
+		return notFound
 	}
 	rows := make([]route.Row, len(places))
 	rc.Decision.Rows = make([]reqctx.DecisionRow, len(places))
 	for i, ch := range places {
 		ok, until := ch.cap.Ready(model, t0)
 		rows[i] = route.Row{Channel: ch.ID, Feasible: ok, Until: until, Inflight: ch.cap.Inflight()}
-		if !ok {
+		switch {
+		case !granted(ch):
+			rows[i] = route.Row{Channel: ch.ID, Why: "not granted"}
+		case !ok:
 			rows[i].Why = "resting"
 		}
 		rc.Decision.Rows[i] = reqctx.DecisionRow{Channel: ch.ID, Feasible: ok, Why: rows[i].Why, Inflight: rows[i].Inflight}
