@@ -148,15 +148,17 @@ func (c *Config) Validate() error {
 				bad(f("models"), "empty model name in %q: %q", pub, up)
 			}
 		}
-		// The launch gate (D-51): without client keys, whoever reaches the public address spends the key.
-		if ch.APIKeyEnv != "" && !loopback() {
-			bad(f("key_env"), "a channel with a key needs client keys (step 4.1); until then listen.public must be a loopback address")
+		// The launch gate (D-51, A3): without client keys (store.postgres_env), whoever reaches the public
+		// address spends the upstream key or uses granted channels.
+		hasKeys := c.Store.PostgresEnv != ""
+		if ch.APIKeyEnv != "" && !loopback() && !hasKeys {
+			bad(f("key_env"), "a channel with a key needs client keys (store.postgres_env); without them listen.public must be a loopback address")
 		}
 		switch ch.Access {
 		case AccessAll:
 		case AccessGranted:
-			if !loopback() {
-				bad(f("access"), "granted channels need client keys (step 4.1); until then listen.public must be a loopback address")
+			if !loopback() && !hasKeys {
+				bad(f("access"), "granted channels need client keys (store.postgres_env); without them listen.public must be a loopback address")
 			}
 		default:
 			bad(f("access"), "want %q or %q, got %q", AccessAll, AccessGranted, ch.Access)

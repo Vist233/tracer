@@ -105,6 +105,54 @@ func TestAllErrorsReportedAtOnce(t *testing.T) {
 	}
 }
 
+// A3 launch gate (D-51): a public address with upstream keys or granted channels is allowed once client keys
+// are configured (store.postgres_env set and non-empty), and refused without them.
+func TestLaunchGateAllowsPublicWithStore(t *testing.T) {
+	dir := t.TempDir()
+	env := func(k string) string {
+		switch k {
+		case "K":
+			return "upstream-secret"
+		case "PG":
+			return "postgres://postgres@127.0.0.1:5432/llmgw?sslmode=disable"
+		}
+		return ""
+	}
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	withStore := write("ok.json", `{
+		"listen":{"public":":8080"},
+		"store":{"postgres_env":"PG","instance":"gw1"},
+		"channels":[{"id":"a","base_url":"https://api.example.com","key_env":"K","profile":"openai","models":{"m":"u"},"access":"granted"}],
+		"routing":{"m":["a"]}
+	}`)
+	if _, err := Load(withStore, env); err != nil {
+		t.Fatalf("public listener with store refused: %v", err)
+	}
+	if _, err := Load(withStore, func(k string) string {
+		if k == "K" {
+			return "upstream-secret"
+		}
+		return ""
+	}); err == nil || !strings.Contains(err.Error(), "store.postgres_env") {
+		t.Fatalf("empty postgres_env accepted: %v", err)
+	}
+	noStore := write("no-store.json", `{
+		"listen":{"public":":8080"},
+		"channels":[{"id":"a","base_url":"https://api.example.com","key_env":"K","profile":"openai","models":{"m":"u"},"access":"granted"}],
+		"routing":{"m":["a"]}
+	}`)
+	err := func() error { _, err := Load(noStore, env); return err }()
+	if err == nil || !strings.Contains(err.Error(), "channels[0].key_env") || !strings.Contains(err.Error(), "channels[0].access") {
+		t.Fatalf("public listener without store: %v", err)
+	}
+}
+
 // The settings an owner can write. A new one needs a decision (allocation.md §6), so this list must
 // be changed on purpose.
 func TestSettingsAreFew(t *testing.T) {

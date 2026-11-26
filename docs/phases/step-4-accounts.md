@@ -265,7 +265,7 @@ Order: small defects first, then v1 complete, then `budget`, then the optional R
 |---|---|---|---|
 | A1 | `failover` pass mark from the rule: a channel rests after failures over 5 s, so at 200/s for 60 s about 5–6 s of double sends is the design: 1 + 6 × 200 ÷ 12,000 = 1.10 → mark 1.12, the derivation beside it | the experiment passes on the fixed code (Colab 2 and local) | minutes |
 | A2 | record every run: Colab 1 (2505b56, done), Colab 2 (bdbea2c), local release, `check` and stress on the branch; stop Colab 2 | scorecard §1.3/§1.4 and bugs.md updated | an hour |
-| A3 | v1 complete: (a) launch gate: a public address is allowed when the store is configured (keys required on every request); (b) `/v1/models` needs a key and lists the key's models; (c) a key's models and granted channels are enforced (`dispatch`: infeasible reason `not granted`) | three tests that failed first | half a day |
+| A3 | **Done (2026-11-26)**: v1 complete: (a) launch gate: a public address is allowed when the store is configured (`TestLaunchGateAllowsPublicWithStore`); (b) `/v1/models` needs a key and lists the key's models (BUG-40); (c) a key's models and granted channels are enforced (BUG-39) | three tests that failed first | half a day |
 | B1 | `budget/bucket.go`: token bucket, pure, clock passed in, debt allowed | every interleaving; mutations | |
 | B2 | `budget/wallet.go`: one account's lease in memory: reserve worst, settle actual, queue the charge; refuse when the last successful beat is older than 30 s | interleavings; mutations; stop-on-stale test | |
 | B3 | `budget/budget.go`: `Take` (key, key+model, money; all or nothing) and `Settle` (once); limits parsed at snapshot load (D-59 defaults) | user races; nothing left over | |
