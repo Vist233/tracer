@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -239,4 +240,49 @@ func netListen() (interface {
 	Close() error
 }, error) {
 	return net.Listen("tcp", "127.0.0.1:0")
+}
+
+// What the budget costs a request, end to end on this machine (E1's question with budget on and off): a gateway
+// without a store and one with keys, limits and money, the same instant upstream, requests sent one at a time,
+// alternating, so drift hits both alike.
+func TestBudgetLatencyWithTheDatabase(t *testing.T) {
+	url, _ := pgSchema(t)
+	up := fakeUpstream(t, 0, 2)
+	off := start(t, up.URL, nil)
+	on := start(t, up.URL, withStore(url))
+	adm := adminAPI(t, on.admin)
+	adm("POST", "/admin/accounts", `{"name":"bench"}`)
+	adm("POST", "/admin/accounts/1/credit", `{"amount_micro_usd":1000000000}`)
+	adm("POST", "/admin/prices", `{"model":"qwen3.6","input":1000000,"cached":100000,"output":2000000,"max_output":100}`)
+	_, v := adm("POST", "/admin/keys", `{"account_id":1,"limits":{"rpm":100000000,"tpm":100000000000}}`)
+	key := v["key"].(string)
+	for t1 := time.Now(); paid(on.public, key) != 200; time.Sleep(100 * time.Millisecond) {
+		if time.Since(t1) > 5*time.Second {
+			t.Fatal("key never worked")
+		}
+	}
+	const n = 2000
+	var dOff, dOn []time.Duration
+	body := []byte(streamBody())
+	for i := range 2 * n {
+		addr, k, d := off.public, "", &dOff
+		if i%2 == 1 {
+			addr, k, d = on.public, key, &dOn
+		}
+		t1 := time.Now()
+		if code := callWhole(addr, k, body); code != 200 {
+			t.Fatalf("status %d", code)
+		}
+		*d = append(*d, time.Since(t1))
+	}
+	q := func(ds []time.Duration, p float64) time.Duration {
+		s := append([]time.Duration(nil), ds...)
+		sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+		return s[int(p*float64(len(s)-1))]
+	}
+	t.Logf("budget off: p50 %v p90 %v; budget on (keys, limits, money): p50 %v p90 %v; difference p50 %v",
+		q(dOff, .5), q(dOff, .9), q(dOn, .5), q(dOn, .9), q(dOn, .5)-q(dOff, .5))
+	if diff := q(dOn, .5) - q(dOff, .5); diff > 200*time.Microsecond {
+		t.Errorf("the budget adds %v at the median (target 0.05 ms, alarm at 0.2 ms)", diff)
+	}
 }

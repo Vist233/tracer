@@ -2,7 +2,8 @@
 # Linux runs in a container on this machine (Docker): scripts/docker.sh test|stress|load SPEC...
 # The whole container gets 4 GB, which is stricter than 4 GB for the gateway alone. For load, the
 # gateway is pinned to CPUs 0-3 (a 4-core server); the mock and the load generator share CPUs 4-7.
-# No network: the repository is mounted read-only and copied; there are no third-party modules.
+# No network: the repository is mounted read-only and copied; the third-party modules (pgx, go-redis, D-32)
+# come from this machine's module cache, mounted read-only.
 set -eu
 cd "$(dirname "$0")/.."
 image=golang:1.26.11-bookworm
@@ -28,4 +29,5 @@ exec docker run --rm --init --name "llmgw-$mode" --network none --memory $mem --
   --ulimit nofile=1048576:1048576 --sysctl net.core.somaxconn=4096 --sysctl net.ipv4.ip_local_port_range="20000 65000" \
   -e GOTOOLCHAIN=local -e GOPROXY=off -e GOFLAGS=-buildvcs=false -e LLMGW_COMMIT="$commit" \
   -v "$PWD:/src:ro" -v "$PWD/../datasets:/datasets:ro" -v "$out:/out" -v llmgw-gocache:/root/.cache/go-build \
+  -v "$(go env GOMODCACHE):/go/pkg/mod:ro" -e GOMODCACHE=/go/pkg/mod \
   "$image" sh -c "$start && $cmd"

@@ -695,3 +695,39 @@ func TestTokensGivenBackAndDebts(t *testing.T) {
 		t.Fatal("admitted while the key owes tokens")
 	}
 }
+
+// The request path's cost (D-62: budget for limits and money together is 0.05 ms).
+func BenchmarkTakeSettleLimits(b *testing.B) {
+	bud := New(Options{})
+	p := who(1, 1, reqctx.Limits{RPM: 1 << 40, TPM: 1 << 40})
+	ctx := context.Background()
+	u := usage(100, 10)
+	for b.Loop() {
+		tk, e := bud.Take(ctx, Request{ID: "r", Who: p, Model: "free", InTokens: 100, MaxTokens: 10})
+		if e != nil {
+			b.Fatal(e)
+		}
+		tk.Settle(u, "upstream", nil)
+	}
+}
+
+func BenchmarkTakeSettleMoney(b *testing.B) {
+	k := newBank(map[int64]int64{1: 1 << 60})
+	bud := New(Options{Bank: k, Clock: clock.Real{}, Block: 1 << 50})
+	bud.SetPrices(map[string]Price{"paid": price})
+	bud.wallet(1).need = 1
+	bud.grants(context.Background(), false)
+	p := who(1, 1, reqctx.Limits{RPM: 1 << 40, TPM: 1 << 40})
+	ctx := context.Background()
+	u := usage(100, 10)
+	for i := 0; b.Loop(); i++ {
+		tk, e := bud.Take(ctx, Request{ID: "r", Who: p, Model: "paid", InTokens: 100, MaxTokens: 10})
+		if e != nil {
+			b.Fatal(e)
+		}
+		tk.Settle(u, "upstream", nil)
+		if i%1000 == 999 {
+			bud.flush(ctx) // as the loop does each second
+		}
+	}
+}
