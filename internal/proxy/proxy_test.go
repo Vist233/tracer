@@ -652,3 +652,22 @@ func TestPhaseTimerRaceStress(t *testing.T) {
 	}
 	t.Logf("completed %d, timed out %d", completed, timedOut)
 }
+
+// BUG-42: an aggregator (observed live on Command Code) may embed its upstream provider's JSON error string
+// inside error.message; statusError echoed the raw escaped JSON instead of unwrapping the inner message.
+func TestBUG42StatusErrorUnwrapsNestedJSONError(t *testing.T) {
+	up := &Upstream{Name: "cc"}
+	body := []byte(`{"error":{"message":"{\"error\":{\"message\":\"temperature must be a number between 0 and 2.\",\"type\":\"invalid_request_error\",\"code\":\"invalid_temperature\",\"param\":\"temperature\"}}"}}`)
+	pe := statusError(http.StatusBadRequest, body, up)
+	if pe.Status != http.StatusBadRequest || pe.Code != protocol.CodeInvalidRequest {
+		t.Fatalf("unexpected error: %+v", pe)
+	}
+	if pe.Message != "temperature must be a number between 0 and 2." {
+		t.Fatalf("message not unwrapped: %q", pe.Message)
+	}
+	// Plain non-error JSON in message stays intact.
+	plain := statusError(http.StatusBadRequest, []byte(`{"error":{"message":"{\"a\":1}"}}`), up)
+	if plain.Message != `{"a":1}` {
+		t.Fatalf("non-error JSON altered: %q", plain.Message)
+	}
+}

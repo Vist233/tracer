@@ -65,10 +65,7 @@ func timeout(msg string) *protocol.Error {
 // statusError maps a non-200 upstream answer. Client errors are passed through with the upstream's
 // message, sanitized, in our format; errors the client cannot fix become 502 (D-43).
 func statusError(status int, body []byte, up *Upstream) *protocol.Error {
-	msg := ""
-	if c, err := protocol.ClassifyChunk(body); err == nil && c.Err != nil {
-		msg = c.Err.Message
-	}
+	msg := extractErrorMessage(body)
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
@@ -90,10 +87,30 @@ func statusError(status int, body []byte, up *Upstream) *protocol.Error {
 // notStreamError maps a 200 reply that is not an event stream.
 func notStreamError(body []byte, up *Upstream) *protocol.Error {
 	msg := "upstream did not answer with a stream"
-	if c, err := protocol.ClassifyChunk(body); err == nil && c.Err != nil && c.Err.Message != "" {
-		msg = sanitize(c.Err.Message, up)
+	if m := extractErrorMessage(body); m != "" {
+		msg = sanitize(m, up)
 	}
 	return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: msg}
+}
+
+// extractErrorMessage pulls error.message from an upstream JSON body, unwrapping nested JSON error
+// strings when an aggregator (e.g. Command Code) embeds its upstream provider's error body inside
+// message (BUG-42).
+func extractErrorMessage(body []byte) string {
+	msg := ""
+	for range 3 {
+		c, err := protocol.ClassifyChunk(body)
+		if err != nil || c.Err == nil || c.Err.Message == "" {
+			break
+		}
+		msg = c.Err.Message
+		trimmed := strings.TrimSpace(msg)
+		if !strings.HasPrefix(trimmed, "{") {
+			break
+		}
+		body = []byte(trimmed)
+	}
+	return msg
 }
 
 // sanitize removes the upstream's address and key from a message and bounds its length.
