@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress live load
+.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress docker-test docker-stress live load
 
 ## check: the short process, before every push (about 3 minutes): everything once, both kinds of race, short fuzz
 check:
@@ -87,6 +87,11 @@ e2e:
 stress:
 	scripts/stress.sh plain
 	scripts/stress.sh race
+
+## tools: install staticcheck and govulncheck into bin/tools (versions pinned)
+tools:
+	GOBIN=$(abspath bin/tools) $(GO) install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+	GOBIN=$(abspath bin/tools) $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
 ## stores: start the own containers for the store tests (127.0.0.1 only; data is thrown away)
 stores:

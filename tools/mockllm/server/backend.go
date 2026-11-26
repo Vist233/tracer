@@ -201,9 +201,7 @@ func (b *Backend) apply(c cmd) {
 		c.reply <- err
 		return
 	}
-	if _, ok := b.streams[c.cancel]; ok {
-		delete(b.streams, c.cancel)
-	}
+	delete(b.streams, c.cancel)
 	b.eng.Cancel(c.cancel)
 }
 

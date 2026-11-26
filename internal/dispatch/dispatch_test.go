@@ -154,18 +154,18 @@ func TestRestingPlacesAreSkippedAndComeBack(t *testing.T) {
 		}
 		return proxy.Failure{}, nil
 	}, clk, "a", "b")
-	run := func() (error, *reqctx.RequestContext) {
+	run := func() (*reqctx.RequestContext, error) {
 		rc := request(t, body)
 		defer rc.Finish()
-		return s.Run(context.Background(), httptest.NewRecorder(), rc), rc
+		return rc, s.Run(context.Background(), httptest.NewRecorder(), rc)
 	}
-	_, rc := run()
+	rc, _ := run()
 	if strings.Join(sent, "") != "ab" || rc.Decision.Attempts[0].Verdict != "plan" || rc.Decision.Attempts[0].RestS != 7200 {
 		t.Fatalf("%v %+v", sent, rc.Decision)
 	}
 	sent, fail = nil, false
 	clk.Advance(2*time.Hour - time.Second)
-	if _, rc = run(); strings.Join(sent, "") != "b" || rc.Decision.Rows[0].Why != "resting" {
+	if rc, _ = run(); strings.Join(sent, "") != "b" || rc.Decision.Rows[0].Why != "resting" {
 		t.Fatalf("%v %+v", sent, rc.Decision.Rows)
 	}
 	sent = nil

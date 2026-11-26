@@ -220,11 +220,11 @@ func TestBUG22ItTakesSeveralFailuresInARow(t *testing.T) {
 	fail := func(now time.Time) bool {
 		return take(t, b, now).Fail(Rest{Channel: true, Until: now.Add(time.Minute), After: 3})
 	}
-	if fail(t0) || fail(t0) {
+	if a, b := fail(t0), fail(t0); a || b {
 		t.Fatal("rested too early")
 	}
 	take(t, b, t0).Success(0)
-	if fail(t0) || fail(t0) || !fail(t0) {
+	if a, b, c := fail(t0), fail(t0), fail(t0); a || b || !c {
 		t.Fatal("three in a row after a success")
 	}
 	if !fail(t0.Add(time.Minute)) {
@@ -305,7 +305,7 @@ func TestBUG27TogetherIsNotInARow(t *testing.T) {
 	}
 	long := take(t, b, t0)
 	long.Answered() // still streaming
-	if fail(take(t, b, t0)) || fail(take(t, b, t0)) || !fail(take(t, b, t0)) {
+	if x, y, z := fail(take(t, b, t0)), fail(take(t, b, t0)), fail(take(t, b, t0)); x || y || !z {
 		t.Fatal("three in a row, each sent after the last was known")
 	}
 	long.Success(0)
@@ -317,16 +317,15 @@ func TestBUG27TogetherIsNotInARow(t *testing.T) {
 func TestEveryInterleaving(t *testing.T) {
 	const n = 3
 	type req struct {
-		l               *Lease
-		state           int // 0 not sent, 1 out, 2 answered, 3 over
-		probe           bool
-		sentAfter       int // longest chain of failures this request knew about when it was sent
-		epoch, provedAt int
+		l         *Lease
+		state     int // 0 not sent, 1 out, 2 answered, 3 over
+		probe     bool
+		sentAfter int // longest chain of failures this request knew about when it was sent
+		epoch     int
 	}
 	var histories int
 	// A history is a list of moves: r*8+m (request r: 0 send, 1 answered, 2 success, 3 fail, 4 cancel), 100 reload, 101 the rest passes.
-	var replay func(h []int) (next []int)
-	replay = func(h []int) (next []int) {
+	replay := func(h []int) (next []int) {
 		b := &Channel{}
 		now := t0
 		var rs [n]req

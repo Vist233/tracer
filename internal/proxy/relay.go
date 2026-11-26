@@ -117,7 +117,7 @@ func (r *relay) loop(body io.Reader) error {
 			if finished || r.rc.Outcome.FinishReason != "" {
 				return nil // some upstreams end without [DONE] after a finish reason
 			}
-			return streamCut
+			return errStreamCut
 		}
 		if errors.Is(err, protocol.ErrEventTooLarge) {
 			return &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream sent an event larger than 1 MB"}
@@ -190,7 +190,7 @@ func (r *relay) loop(body io.Reader) error {
 	}
 }
 
-var streamCut = errors.New("stream ended without [DONE]")
+var errStreamCut = errors.New("stream ended without [DONE]")
 
 // stopKeepAlive stops the keep-alive timer; afterwards only the relay writes. Idempotent.
 func (r *relay) stopKeepAlive() {

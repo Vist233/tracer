@@ -25,11 +25,10 @@ import (
 // ---- fake upstream ----
 
 type upstreamSeen struct {
-	mu        sync.Mutex
-	headers   []http.Header
-	bodies    []string
-	cancelled atomic.Int64
-	served    atomic.Int64
+	mu      sync.Mutex
+	headers []http.Header
+	bodies  []string
+	served  atomic.Int64
 }
 
 func (u *upstreamSeen) record(r *http.Request) string {

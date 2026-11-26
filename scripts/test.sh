@@ -35,6 +35,12 @@ step format      'test -z "$(gofmt -s -l .)" || { gofmt -s -l .; exit 1; }'
 step vet         'go vet ./... && go vet -tags e2e ./cmd/gateway && go vet -tags stress ./cmd/gateway && go vet -tags live ./cmd/gateway && (cd tools/mockllm && go vet ./...) && (cd tools/loadgen && go vet ./...)'
 step linux       'make linux'
 step static      'go test -count=1 ./internal/archtest'
+# staticcheck when installed (make tools): more misuse than vet finds; every module.
+if [ -x bin/tools/staticcheck ]; then
+  step staticcheck 'bin/tools/staticcheck ./... && (cd tools/mockllm && GOWORK=off ../../bin/tools/staticcheck ./...) && (cd tools/loadgen && GOWORK=off ../../bin/tools/staticcheck ./...) && (cd tools/storebench && GOWORK=off ../../bin/tools/staticcheck ./...)'
+else
+  echo "staticcheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"
+fi
 step unit-race   'go test -race -short ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...)'
 step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/gateway"
 step e2e         'scripts/e2e.sh'
@@ -62,6 +68,8 @@ else
   step repeatable  'make load SPEC=repeatability'
   for e in flaky limit failover overload burst; do step "experiment-$e" "make load SPEC=$e"; done
   step bench       'scripts/bench.sh release'
+  # Known vulnerabilities in the code paths we call (needs the network for the database of vulnerabilities).
+  if [ -x bin/tools/govulncheck ]; then step govulncheck 'bin/tools/govulncheck ./...'; else echo "govulncheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"; fi
   # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
   # stores when their containers run.
   step coverage    "LLMGW_PG_URL='postgres://postgres@127.0.0.1:15432/llmgw?sslmode=disable' go test -short -count=1 -coverprofile=$out/cover.out ./internal/... ./cmd/... >/dev/null && go tool cover -func=$out/cover.out | tail -1 && go test -short -count=1 -cover ./internal/... ./cmd/... 2>&1 | grep -o 'llmgateway/[a-z/]*.*coverage: [0-9.]*%' | sed 's/llmgateway\///; s/\t.*coverage:/ /'"

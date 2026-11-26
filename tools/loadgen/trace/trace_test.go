@@ -34,7 +34,7 @@ func TestSameSeedSameBytes(t *testing.T) {
 		}
 		return b.String()
 	}
-	if write(1) != write(1) {
+	if first, again := write(1), write(1); first != again {
 		t.Fatal("same seed, different trace")
 	}
 	if write(1) == write(2) {
