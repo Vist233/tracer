@@ -45,8 +45,8 @@ Order follows the request path. "Writes" = who writes the code (D-37: the AI wri
 | M6 | `control` | background loops: scrape vLLM `/metrics`, health checks, config reload; publish snapshots | AI | 3 | pending |
 | M7 | `router` | **the core**: one placement table, two predicted numbers per place, criteria in order, policy seam and decision record, admission queue (D-36, D-51, allocation.md) | AI | 3 | pending |
 | M8 | `auth` | key lookup by hash, account, key settings; in-memory snapshot | AI | 4 | built 2026-11-26 (v1, `walkthroughs/step-4.md`), owner approval pending |
-| M9–M10 | `budget` (merged limiter + billing, D-58) | RPM / TPM / concurrency + balance by escrow blocks; reserve worst, settle actual, flush batched | AI | 4 | designed (D-58, `step-4-accounts.md` §11), pending |
-| M11 | `store` | PostgreSQL schema, migrations, keys, prices, audit, leases, ledger, heartbeat; optional Redis source | AI | 4 | PG side built 2026-11-26 (v1 + v2a-1, `walkthroughs/step-4.md`), optional Redis pending, owner approval pending |
+| M9–M10 | `budget` (merged limiter + billing, D-58) | RPM / TPM / concurrency + balance by escrow blocks; reserve worst, settle actual, flush batched | AI | 4 | built 2026-11-26 (D-62, `step-4-accounts.md` §14, `walkthroughs/step-4.md` §5.4), owner approval pending |
+| M11 | `store` | PostgreSQL schema, migrations, keys, prices, audit, leases, ledger, heartbeat; optional Redis source | AI | 4 | built 2026-11-26: PostgreSQL (v1, v2a) and the optional Redis source (`redis.go`, `lua/`), owner approval pending |
 | M12 | `admin` + `gatewayctl` | admin REST API (also the agent interface, D-33), CLI, audit log | AI | 4 | built 2026-11-26 (v1, `walkthroughs/step-4.md`), owner approval pending |
 | M13 | `guard` | identity (key + IP), abuse signals and scores, banned words, content sampling, actions with reason codes (fair queuing lives in the router) | AI | 7 | pending |
 | M14 | `journal` | full record per request, async append-only segments, never lost, encrypted | AI | 8 | pending |

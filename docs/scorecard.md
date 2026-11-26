@@ -139,6 +139,14 @@ One key, 500 concurrent requests; then 10,000 keys with light load each.
 Error is checked by the billing accuracy checker: expected cost from the mock's exact token counts
 vs ledger total. Phase 4–5.
 
+**Measured (2026-11-26, laptop and `tools/storebench`; the design chose the third row, D-58/D-62):**
+
+| Way | One reservation | Under contention (one account, 64 callers) | Error |
+|---|---|---|---|
+| PostgreSQL row per request | 0.48 ms | 12.8 ms p50, 87 ms p99, ≈ 3,400/s | 0 |
+| Redis Lua per request | 0.18 ms | 1.5 ms p50 | lost on a Redis failover |
+| escrow (budget) | **1.19 µs** (`Take`+`Settle`, money) | in memory, one mutex per account; PostgreSQL once per block and once a second | 0 in every test: exactly 100 of 100, every answered request charged once through an outage; overspend bounded by open requests after a crash |
+
 ## 3. Scheduling (the design argument)
 
 Same mock backends (three, with prefill cost proportional to input tokens, as measured in

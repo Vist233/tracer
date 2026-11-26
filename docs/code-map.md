@@ -121,30 +121,15 @@ files next to the code they test. "Phase" = when the file is first written.
 | `stage.go` | the guard stage; observe vs enforce mode |
 | `sampler.go` | content monitoring: sample requests to the async classifier, apply verdicts later (phase 13) |
 
-### `internal/billing` (phases 4–5)
+### `internal/budget` (step 4 v2, built 2026-11-26; replaces the planned `billing` and `limiter`, D-58, D-62)
 
 | File | Encapsulates |
 |---|---|
-| `estimate.go` | `Estimator` knob: bytes ÷ 4 (baseline), tokenizer later; the estimate stage |
-| `price.go` | versioned prices (input, cached input, output; reasoning = output), cost of a usage |
-| `money.go` | integer money type (micro-units), no floating point in money |
-| `strategy.go` | `Strategy` interface (`Reserve`, `Settle`), contract tests shared by all strategies |
-| `rowlock.go` | strategy 1: conditional `UPDATE` in PostgreSQL |
-| `redislua.go` | strategy 2: reserve in Redis with Lua, ledger written asynchronously |
-| `lease.go` | strategy 3: per-instance credit lease in memory, batched refill and return |
-| `ledger.go` | append-only ledger entries, idempotency by request id, async batch writer |
-| `stage.go` | the billing stage: reserve, finalizer settles with real usage |
-| `cloudcost.go` | what we pay providers per request; spend counters per channel; budget checks used by the router |
-
-### `internal/limiter` (phase 4; IP and fair limits in 7)
-
-| File | Encapsulates |
-|---|---|
-| `limiter.go` | `Limiter` interface (`Reserve`, `Commit`), `Facts`, rate-limit headers |
-| `redis.go` | one Lua call for all limits: sliding window (RPM), token bucket (TPM), concurrency leases |
-| `local.go` | in-memory token buckets and windows (sharded mutexes): fallback and baseline |
-| `lease.go` | local-first variant: per-instance allowance from Redis, batched (O-21) |
-| `stage.go` | the limiter stage; finalizer commits real tokens and releases concurrency |
+| `bucket.go` | the token bucket (pure, time passed in, debts allowed) and the limiter: local, or blocks from a shared source |
+| `wallet.go` | one account's money in this process: lease, reserved, pending; available computed |
+| `budget.go` | `Take` (every limit and the worst case, all or nothing), `Ticket.Settle` (once), cost in micro-dollars, concurrency slots |
+| `stage.go` | the admit stage: input estimate, output cap on the request, settle registered with `OnFinish` |
+| `sync.go` | the ports `Bank` (PostgreSQL) and `Shared` (Redis), and the one loop: merged grants, flush, beat, give-backs, release of the dead, shutdown |
 
 ### `internal/router` (phase 3; affinity 3b; fair queuing 7)
 
@@ -204,10 +189,10 @@ Planned files change with allocation.md: one `policy.go` (table and order) inste
 
 | File | Encapsulates |
 |---|---|
-| `pg.go` | `pgx` pool setup, transaction helper |
-| `keys.go`, `accounts.go`, `prices.go`, `channels.go`, `ledger.go`, `audit.go`, `words.go` | hand-written SQL per table, small repository functions |
-| `migrate.go` | embedded migrations, version table, up/down |
-| `redis.go` | `go-redis` client, script loading (`SCRIPT LOAD`, `EVALSHA`) |
+| `store.go` | `pgx` pool, identity (instance, boot), embedded migrations under an advisory lock, the snapshot |
+| `admin.go` | accounts, keys, prices, audit: every write and its audit row in one transaction |
+| `money.go` | implements `budget.Bank`: grant (a quarter of the free money), flush, beat, wanted, give back, release the dead, credit; every statement under the ordered account lock |
+| `redis.go`, `lua/take.lua`, `lua/acquire.lua` | implements `budget.Shared` (optional): blocks from a token bucket, slots scored by their deadline |
 
 ### `internal/admin` (phase 6)
 

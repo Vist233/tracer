@@ -269,10 +269,23 @@ Definition from first principles → literature → cheapest test that can kill 
 
 ### 3.8 Why Redis and PostgreSQL, and how each is proven (D-58, P4-10)
 
-- **PostgreSQL is for not losing, not for speed.** Balances, keys, the ledger and the audit must survive a restart. Status: v1 (`store`, `auth`, `admin`, `gatewayctl`, A3 launch gate) and the `store` side of v2a (leases, ledger, heartbeat, wanted money, R1–R13 hardened) are built and tested on PostgreSQL 16 (Colab 3: `Who` 470 ns, 214 B/key; `Flush1000` 44–46 µs/entry). Next: `budget` wires them into the request path; proof: 500 users on one account with money for 100 give exactly 100 answers and a balance of exactly 0; after kill −9 the three equations hold.
-- **Redis is for several instances, not for many users.** With one gateway a bucket in memory is enough; with two, each would allow the whole limit. Proof: E8, two instances, 600 a minute: about 1,200 without Redis, at most 600 plus two blocks with it.
+- **PostgreSQL is for not losing, not for speed.** Balances, keys, the ledger and the audit must survive a restart. Built and tested: `store`, `auth`, `admin`, `gatewayctl`, the launch gate, and `budget` on top (2026-11-26): money for exactly 100 requests through two gateways gives exactly 100 answers and a balance of 0, in process and in Docker compose.
+- **Redis is for several instances, not for many users.** With one gateway a bucket in memory is enough; with two, each would allow the whole limit. Built (optional, `store.redis_env`): limits taken from Redis by blocks, so never more than the limit in total; concurrency slots that end at their request's deadline; Redis down → each gateway counts its own, nothing refused (1,864 of 1,864 answered with Redis stopped).
 - **Neither is on the request path.** Measured first: the gateway's own time is 0.12–0.18 ms, so one round trip per request would multiply the added latency. Escrow decides in memory and talks to the stores by blocks in the background; a block shrinks to one request when little is left, so it is exact at the edge. Proof: E1 with limits and money on and off (< 0.05 ms apart) and E7 (per-request writes, Redis balances, escrow side by side).
 - **The point for an interviewer**: knowing when a store is needed and showing it with a number, not that one was used.
+
+### 3.10 The budget in six rules (D-62), and what it costs
+
+Each unit is processed once; how long an error lives decides where state lives. Six rules then answer every failure without special cases: **numbered and repeatable** (every write keyed by an id), **every holding ends without its holder** (leases after a minute of silence, Redis slots at their request's deadline), **the store is the truth and memory a cache** (available = lease − reserved − pending, computed, never accumulated; every money statement returns the lease), **unknown falls to the safe side** (money unknown → 503, limits unknown → count here), **time from the owner of the state** (PostgreSQL `now()`, Redis `TIME`), **decide once, settle once, one writer** (a ticket per request; one loop per gateway talks to PostgreSQL).
+
+| Proof | Result |
+|---|---|
+| cost on the request path | `Take`+`Settle` 0.37 µs (limits), 1.19 µs (money); **+3.0–3.5 µs** per request end to end (target 50 µs) |
+| money for 100 requests, two gateways, 300 sent | exactly 100 answered, 200 refused with 402, balance 0 (in process and in containers) |
+| PostgreSQL stopped under load | served from leases at first, 503 after 30 s without a beat, served after the restart; 6,149 answered, 6,149 charged once |
+| reply lost after commit (a TCP proxy cuts it) | grant, flush and give-back repeated: the effect once, equations hold |
+| kill -9 of a gateway | the other serves at once (a block is a quarter of the free money, D-64); the dead one's lease returns in about 60 s |
+| tests that test | 23 of 23 deliberate damages caught; 10 defects found while building (BUG-47..56), each first a failing test |
 
 ### 3.9 Linux release benchmark & stress highlights (Colab 3, 2026-11-26)
 
