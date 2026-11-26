@@ -66,9 +66,10 @@ Built and tested since the last resume point:
 
 Verification of this state (written before a context compaction, 2026-11-26 night):
 - `make check` all ok on 978253c. `make deploy-test` passed (Docker compose: two gateway containers, money for exactly 100, kill -9, stores under load).
-- Local `make release` (started with `TRACER_DOCKER=1`, log in the session scratchpad) is still running. Everything ok so far except `stress`: every failed request was status 0 (client side, out of local sockets) while other tests ran on the same machine at the same time; the gateway had no error, nothing leaked; `TestStressAHold` (5,000 streams) passed. **Rerun `scripts/stress.sh plain` alone after the release ends.**
-- Colab 4 (`colab` session `lgw-rel4`, 8 vCPU, 50 GB, native PostgreSQL and Redis, Go 1.26.11, main at 978253c) is still running: ok so far (races, depth-11 interleavings, mutations, stores, large-race). Read its summary with `colab exec -s lgw-rel4 -f <scratchpad>/c4/peek.py`; when done, download `/content/release-logs.tgz`, write the results to docs/scorecard.md (a §1.6 like §1.5) and **stop the session** (`colab stop -s lgw-rel4`).
-- A session-only 12-minute check job was created; it dies with the session.
+- Local `make release` (started with `TRACER_DOCKER=1`) ran on the laptop while other tests ran at the same time. **Rerun `scripts/stress.sh plain` alone** for a clean local number (optional now that Colab passed it).
+- The local release ended FAILED on 4 steps (`stress` B/C, `experiment-overload`, `experiment-burst`), every failure a client-side status 0 (out of local sockets); `docker-stress` passed.
+- **Colab 4 done (978253c): `RELEASE-EXIT 0`, 48/48 steps**, including the four steps that failed locally, so those were the laptop. Results in docs/scorecard.md §1.6; logs in `bin/colab4/`.
+- **Colab 5 running** (same session `lgw-rel4`, main at 37a9235: fix-review4 merged, renamed to Tracer, `-coverpkg` coverage), checked every 12 minutes by another agent; when it ends its results go to scorecard §1.7 and the session is stopped.
 
 **Unmerged fixes:** branch `fix-review4` (worktree in the session scratchpad, commit bacaa4b): BUG-57..64 and BUG-67 from the second review agent, each with a test that failed first (BUG-63 not reproduced, hardened). Merge it into main **after the local release ends** (fast-forward), then run `make check`.
 

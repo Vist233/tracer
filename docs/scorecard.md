@@ -126,6 +126,49 @@ Environment: 8 vCPU Intel Xeon 2.20 GHz, 50 GB RAM, Linux amd64, Go 1.26.11, nat
 
 `LIVE=1 make live` passed 100% (43.3 s): BUG-31 verified (`reasoning_tokens = 0` by default on both stream and non-stream; `reasoning_effort: "low"` produces reasoning tokens), prefix cache hit observed (5,415 prompt → 5,376 cached), client cancel accounted cleanly, 0 secrets or prompts leaked in logs; BUG-42 (nested JSON error unwrapping) caught and fixed. Colab session `lgw-rel` stopped.
 
+### 1.6 Full Linux release run with budget and Redis (Colab 4 `lgw-rel4`, 2026-11-26, commit `978253c`)
+
+Environment: 8 vCPU Intel Xeon 2.20 GHz, 50 GB RAM, Linux amd64, Go 1.26.11, native PostgreSQL and Redis (`redis-server --maxmemory-policy noeviction`). Step 4 v2 (budget, optional Redis, scale-out), **before** the fix-review4 fixes (BUG-57..64, 67) and the rename to Tracer (module still `llmgateway`). **`RELEASE-EXIT 0`: 48 of 48 steps passed** (Docker steps skipped: no Docker on Colab; `live` not run). Logs: `bin/colab4/` (local, not committed).
+
+The local `make release` on the same commit (macOS, Docker, other tests at the same time) failed only `stress` B/C and `experiment-overload`/`burst`, every failure a client-side status 0 (out of local sockets); the same four steps pass here on a quiet Linux machine, and `docker-stress` passed locally. So those were the laptop, not the gateway.
+
+| Check | Result | Key numbers |
+|---|---|---|
+| `format`, `vet`, `linux`, `static`, `staticcheck`, `govulncheck` | 6/6 ok | 0 staticcheck warnings; **0 vulnerabilities** |
+| `unit-race`, `user-races`, `e2e`, `stores` (PG + Redis) | 4/4 ok | e2e flaky 240/300, heap +64.9 KB/stream; `TestRedisSlots`, `TestTwoBudgetsShareRedis` ok; the two outage tests skipped (they stop Docker containers: BUG-65) |
+| `races-cpu1/4/8` × 5 | 15/15 ok | 0 data races |
+| `interleavings` (depth 11) | ok | **10,697,813 histories**, 0 violations |
+| `mutations` | ok | **23/23 caught** (14 in §1.5, + 9 budget/escrow mutants) |
+| `users-long`, `large-race`, `corpus` | 3/3 ok | 0 leaks |
+| 60 s fuzzing (9 targets) | **9/9 ok** | BUG-43 fix confirmed on Linux |
+| `stress` plain | ok | Hold **5,000 streams**: 0 bad, heap +69.4 KB, **RSS +74.2 KB/stream**, probe TTFT p50 +0.41 ms; Overload 7,500 vs 5,000 cap → 2,500 refused, **p50 250 µs** (p99 16.5 ms); Chaos 2 min: **45,981 reqs**, 0 panics |
+| `stress` race | ok | Hold 1,500, 0 bad; Overload 800 refused (p50 510 µs); Chaos 5 min: **113,893 reqs, 0 race reports, 0 panics** |
+| Statement coverage (PG + Redis) | 87.4% total | `route` 100%, `capacity` 99.1%, `observe` 97.1%, `proxy` 94.5%, `admin` 92.0%, `budget` 86.8% (per package; §1.7 counts across packages with `-coverpkg`), `store` 72.1%, `cmd/gateway` 69.6% |
+
+Experiments (3 repeats, median; overload 2):
+
+| Experiment | Result | vs §1.5 |
+|---|---|---|
+| `repeatable` a / b | 100% / 100%, TTFT p50 166.60 vs 166.62 ms | within ±5% |
+| `flaky` one / two | **80.0% / 100.0%** (16,885/16,885) | same |
+| `limit` direct / gateway | 83.1% / 81.1%, **18.7% fewer upstream calls** (14,710 vs 18,089) | same |
+| `failover` one / two | **80.1% / 100.0%** (35,975/35,975), 1.101 sends/req | same |
+| `overload` cap500 at 200/s | peak open exactly 500, TTFT p99 71.31 ms vs 75.61 ms uncapped (1,030 open) | same |
+| `burst` 200 / 500/s | **100% / 100%** (47,779/47,779), overhead mean 0.10–0.11 ms | same |
+
+Microbenchmarks (same VM shape as §1.5, but a faster draw: compare ratios, not absolutes):
+
+| Benchmark | Colab 4 | Note |
+|---|---|---|
+| `ParseChat8K` vs `StdlibUnmarshal8K` | **29.7 µs, 688 B** vs 203.2 µs, 33.1 KB | **6.8× faster, 48× less memory** |
+| `Valid32KB` vs stdlib | **28.9 µs (1.10 GB/s)** vs 95.2 µs | 3.3× |
+| `Translate` 2 KB / 31 KB / 800 KB | 0.68 / 0.68 / 0.69 µs, 536 B | O(1) |
+| `TakeSettleLimits` / `TakeSettleMoney` | **0.94 µs** / **3.4 µs** (1,547 B, 26 allocs) | laptop 0.37 / 1.19 µs; still ≪ 50 µs target |
+| `RedisTake` (local Redis, Lua) | 54 µs | only once per block, never per request |
+| `Flush1000` (PG) | 32.2 µs/entry | background |
+| `Who` / `Decide10` / `ReserveSuccess` / `Run8K` | 0.36 / 0.22 / 0.21 / 2.8 µs | |
+| `Observe` / `CounterInc` | 19.8 / 7.45 ns, 0 allocs | |
+
 ## 2. Billing under concurrency (the hot-account problem)
 
 One key, 500 concurrent requests; then 10,000 keys with light load each.
