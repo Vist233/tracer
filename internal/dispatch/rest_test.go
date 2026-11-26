@@ -174,3 +174,29 @@ func TestBUG41ANewMappingStartsClean(t *testing.T) {
 		t.Fatal("the new upstream model rests for what the old one did")
 	}
 }
+
+// R5: "alone" was read from the table as it was before any attempt. When both places fail, the first rests
+// long because the second could take its traffic; but the second then also counted the first as open and rested
+// 30 s too, so nobody was tried for half a minute (BUG-30 defeated with two failing places). The last place
+// standing is alone: it rests a few seconds.
+func TestR5TheLastPlaceStandingIsAlone(t *testing.T) {
+	clk := clock.NewFake(t0)
+	s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+		return proxy.Failure{Status: http.StatusServiceUnavailable}, errUp
+	}, clk, "a", "b")
+	for range 20 {
+		runOne(t, s)
+		ra, _ := resting(s, "a", clk.Now())
+		rb, _ := resting(s, "b", clk.Now())
+		if ra && rb {
+			break
+		}
+		clk.Advance(2 * time.Second)
+	}
+	_, ua := resting(s, "a", clk.Now())
+	rb, ub := resting(s, "b", clk.Now())
+	if d := ub.Sub(clk.Now()); !rb || d > 7*time.Second {
+		t.Fatalf("b, the last place standing, rests %v (a rests %v): both closed for that long", d, ua.Sub(clk.Now()))
+	}
+	idle(t, s)
+}

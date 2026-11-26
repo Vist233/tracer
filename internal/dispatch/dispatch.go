@@ -226,18 +226,20 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 		ch := places[i]
 		lease, until := ch.cap.Reserve(model, s.clock.Now())
 		if lease == nil { // taken by someone else since the table was built
-			rows[i].Until = until
+			rows[i].Until, rows[i].Feasible = until, false
 			continue
 		}
 		rc.OnFinish(func(*reqctx.RequestContext) { lease.Cancel() }) // panic, cancel: give it back
 		body, perr := ch.Profile.Translate(rc.Req, ch.Models[model])
 		if perr != nil { // this place cannot take the request as it is; another may
 			lease.Cancel()
-			last = perr
+			last, rows[i].Feasible = perr, false
 			continue
 		}
 		sends++
-		alone := true // could another place have taken it? Then this one may rest longer.
+		// Could another place still take it? Then this one may rest longer. A place that failed in this
+		// request is no longer open (R5): the last place standing is alone.
+		alone := true
 		for j := range rows {
 			alone = alone && (j == i || !rows[j].Feasible)
 		}
@@ -246,7 +248,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			return err
 		}
 		last = err // nil when the place only said "later": refuse then answers with the time
-		rows[i].Until = until
+		rows[i].Until, rows[i].Feasible = until, false
 	}
 	return s.refuse(rows, last)
 }
