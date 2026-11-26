@@ -1,0 +1,245 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"llmgateway/internal/config"
+)
+
+// Money end to end (D-62): real gateways in front of a fake upstream, sharing one PostgreSQL schema.
+
+func withStoreNamed(url, instance string) func(*config.Config) {
+	return func(c *config.Config) {
+		withStore(url)(c)
+		c.Store.Instance = instance
+	}
+}
+
+func adminAPI(t *testing.T, addr string) func(method, path, body string) (int, map[string]any) {
+	return func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(method, "http://"+addr+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var v map[string]any
+		json.NewDecoder(resp.Body).Decode(&v)
+		return resp.StatusCode, v
+	}
+}
+
+// paidAccount makes an account with balance µ$, a price of 1 µ$ per output token with an output cap of 2 (the
+// fake upstream writes 2 tokens, so a request's worst case equals its cost) and a key. It returns the key.
+func paidAccount(t *testing.T, addr string, balance int64) string {
+	t.Helper()
+	adm := adminAPI(t, addr)
+	if code, v := adm("POST", "/admin/accounts", `{"name":"payer"}`); code != 201 {
+		t.Fatalf("account: %d %v", code, v)
+	}
+	if code, v := adm("POST", "/admin/accounts/1/credit", fmt.Sprintf(`{"amount_micro_usd":%d}`, balance)); code != 200 {
+		t.Fatalf("credit: %d %v", code, v)
+	}
+	if code, v := adm("POST", "/admin/prices", `{"model":"qwen3.6","input":0,"cached":0,"output":1000000,"max_output":2}`); code != 201 {
+		t.Fatalf("price: %d %v", code, v)
+	}
+	code, v := adm("POST", "/admin/keys", `{"account_id":1,"name":"payer"}`)
+	key, _ := v["key"].(string)
+	if code != 201 || key == "" {
+		t.Fatalf("key: %d %v", code, v)
+	}
+	return key
+}
+
+// totals reads balance, held and the sums that must equal them.
+func totals(t *testing.T, db *pgx.Conn) (balance, held, entries, leases int64) {
+	t.Helper()
+	err := db.QueryRow(context.Background(), `SELECT a.balance, a.held,
+  (SELECT coalesce(sum(amount),0)::bigint FROM entries WHERE account_id = a.id),
+  (SELECT coalesce(sum(amount),0)::bigint FROM leases WHERE account_id = a.id)
+FROM accounts a WHERE a.id = 1`).Scan(&balance, &held, &entries, &leases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if balance != entries || held != leases {
+		t.Fatalf("equations broken: balance %d entries %d held %d leases %d", balance, entries, held, leases)
+	}
+	return
+}
+
+// paid sends one request, retrying while the answer is "retry" (503: money held by the other gateway, given
+// back within a second), and returns the final status.
+func paid(addr, key string) int {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		code := call(addr, key, []byte(streamBody()))
+		if code != http.StatusServiceUnavailable || time.Now().After(deadline) {
+			return code
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// Money for exactly 100 requests, two gateways, 300 requests sent at once to both: exactly 100 answered, the
+// rest refused with 402, the balance ends at 0 and the three equations hold.
+func TestMoneySharedByTwoGatewaysWithTheDatabase(t *testing.T) {
+	url, db := pgSchema(t)
+	up := fakeUpstream(t, 0, 2)
+	a := start(t, up.URL, withStoreNamed(url, "gw-a"))
+	key := paidAccount(t, a.admin, 200)
+	b := start(t, up.URL, withStoreNamed(url, "gw-b")) // loads the key at start
+	time.Sleep(1200 * time.Millisecond)                // a's next key reload
+	var ok, refused, other atomic.Int64
+	var wg sync.WaitGroup
+	for i := range 300 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			g := a
+			if i%2 == 1 {
+				g = b
+			}
+			switch code := paid(g.public, key); code {
+			case 200:
+				ok.Add(1)
+			case 402:
+				refused.Add(1)
+			default:
+				other.Add(1)
+				t.Logf("status %d", code)
+			}
+		}()
+	}
+	wg.Wait()
+	time.Sleep(1500 * time.Millisecond) // the last flush
+	balance, held, _, _ := totals(t, db)
+	if ok.Load() != 100 || balance != 0 {
+		t.Fatalf("answered %d, refused %d, other %d, balance %d (held %d): money for exactly 100", ok.Load(), refused.Load(), other.Load(), balance, held)
+	}
+	a.stop()
+	b.stop()
+	if _, held, _, _ := totals(t, db); held != 0 {
+		t.Fatalf("held %d after both stopped: leases were not given back", held)
+	}
+}
+
+// kill -9: a gateway dies holding a lease without flushing; within a minute (plus a beat) another gateway gives
+// its lease back, and the three equations hold throughout. Real processes; about 80 s, so only in release.
+func TestKillNineWithTheDatabase(t *testing.T) {
+	if os.Getenv("LLMGW_SLOW") == "" {
+		t.Skip("slow (about 80 s): LLMGW_SLOW=1, in make release")
+	}
+	url, db := pgSchema(t)
+	up := fakeUpstream(t, 0, 2)
+	bin := filepath.Join(t.TempDir(), "gateway")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	run := func(instance string) (*exec.Cmd, string, string) {
+		cfg := config.Default()
+		cfg.Listen = config.Listen{Public: "127.0.0.1:0", Admin: "127.0.0.1:0", Ops: "127.0.0.1:0"}
+		cfg.Channels = []config.Channel{{ID: "fake", BaseURL: up.URL, Profile: json.RawMessage(`"openai"`), Models: map[string]string{"qwen3.6": "qwen3.6"}}}
+		cfg.Routing = map[string][]string{"qwen3.6": {"fake"}}
+		cfg.Store = config.Store{PostgresEnv: "LLMGW_PG_URL", Instance: instance, AdminEnv: "LLMGW_ADMIN"}
+		cfg.Timeouts.KeyReload = config.D(time.Second)
+		cfg.RequestLog.Dir = t.TempDir()
+		js, _ := json.Marshal(cfg)
+		path := filepath.Join(t.TempDir(), "cfg.json")
+		os.WriteFile(path, js, 0o600)
+		// Fixed ports for this test: the binary has no way to report them.
+		pub, adm := freePort(t), freePort(t)
+		js = []byte(strings.Replace(strings.Replace(string(js), `"public":"127.0.0.1:0"`, `"public":"`+pub+`"`, 1), `"admin":"127.0.0.1:0"`, `"admin":"`+adm+`"`, 1))
+		os.WriteFile(path, js, 0o600)
+		cmd := exec.Command(bin, "-config", path)
+		cmd.Env = append(os.Environ(), "LLMGW_PG_URL="+url, "LLMGW_ADMIN="+adminToken)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+		for i := 0; i < 100; i++ {
+			if resp, err := http.Get("http://" + pub + "/v1/models"); err == nil {
+				resp.Body.Close()
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return cmd, pub, adm
+	}
+	cmdA, pubA, admA := run("gw-a")
+	key := paidAccount(t, admA, 10_000)
+	for t1 := time.Now(); paid(pubA, key) != 200; time.Sleep(200 * time.Millisecond) { // the next key reload
+		if time.Since(t1) > 7*time.Second {
+			t.Fatal("the key never worked on a")
+		}
+	}
+	for range 10 {
+		if code := paid(pubA, key); code != 200 {
+			t.Fatalf("status %d", code)
+		}
+	}
+	_, held, _, _ := totals(t, db)
+	if held == 0 {
+		t.Fatal("a holds nothing")
+	}
+	cmdA.Process.Signal(syscall.SIGKILL) // no flush, no give-back
+	cmdA.Wait()
+	_, pubB, _ := run("gw-b")
+	// a took the whole balance as one block. Until it is declared dead (1 min of silence, R-b) its money is
+	// nobody's: b answers "retry" (503), never spends it (R-d). Then b's own grant gets it.
+	t0 := time.Now()
+	for {
+		code := call(pubB, key, []byte(streamBody()))
+		var aLeases int64
+		db.QueryRow(context.Background(), `SELECT coalesce(sum(amount),0)::bigint FROM leases WHERE instance = 'gw-a'`).Scan(&aLeases)
+		totals(t, db) // the equations hold at every moment
+		if code == 200 {
+			if aLeases != 0 {
+				t.Fatal("b answered while a still held the money")
+			}
+			t.Logf("b answered %v after the kill, once a's lease was given back", time.Since(t0).Round(time.Second))
+			break
+		}
+		if code != 503 {
+			t.Fatalf("b: status %d", code)
+		}
+		if time.Since(t0) > 100*time.Second {
+			t.Fatalf("a's lease %d still held after 100 s", aLeases)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func freePort(t *testing.T) string {
+	t.Helper()
+	l, err := netListen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	return addr
+}
+
+func netListen() (interface {
+	Addr() net.Addr
+	Close() error
+}, error) {
+	return net.Listen("tcp", "127.0.0.1:0")
+}

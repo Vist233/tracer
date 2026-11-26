@@ -54,8 +54,9 @@ redis_url="${LLMGW_REDIS_URL:-}"
 if [ -z "$redis_url" ] && docker inspect -f '{{.State.Running}}' llmgw-redis 2>/dev/null | grep -q true; then
   redis_url='redis://127.0.0.1:16379/0'
 fi
+slow=''; [ "$mode" = release ] && slow=1 # kill -9 with real processes, about 80 s
 if [ -n "$pg_url" ]; then
-  step stores    "LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -race -count=1 -v -run 'WithTheDatabase' ./cmd/gateway"
+  step stores    "LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && LLMGW_PG_URL='$pg_url' LLMGW_REDIS_URL='$redis_url' LLMGW_SLOW='$slow' go test -race -count=1 -timeout 600s -v -run 'WithTheDatabase|ShareRedis' ./cmd/gateway"
 else
   echo "llmgw-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
 fi
