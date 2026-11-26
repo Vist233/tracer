@@ -72,7 +72,7 @@ if [ "$mode" = check ]; then
 else
   # One process per repetition: the race detector's own memory grows with repetitions (bugs.md).
   for cpu in 1 4 8; do for rep in 1 2 3 4 5; do
-    step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/tracer"
+    step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./internal/budget && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -cpu $cpu -timeout 20m ./internal/store && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/tracer"
   done; done
   step interleavings "TRACER_DEPTH=11 go test -count=1 -v -timeout 30m -run EveryInterleaving ./internal/capacity"
   step mutations   'scripts/mutate.sh'
