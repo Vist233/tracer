@@ -261,7 +261,7 @@ Each needs a test that fails first (D-56). Most severe first; C = confirmed in c
 
 | # | Where | Defect | Fix |
 |---|---|---|---|
-| R1 (C) | `store/money.go` Grant, CTE `b` | a grant re-creates a dead process's `instances` row, so its next beat says "alive" and it spends a block already given back (BUG-38's revival, through Grant instead of Beat) | Grant reports whether it inserted the row (`RETURNING (xmax = 0)`); the caller drops all local blocks then |
+| R1 (C) | `store/money.go` Grant, CTE `b` | a grant re-creates a dead process's `instances` row, so its next beat says "alive" and it spends a block already given back (BUG-38's revival, through Grant instead of Beat) | **Fixed**: Grant returns `fresh` (`RETURNING xmax = 0`); the caller drops all local blocks then. Guard: `TestR1AGrantAfterDeathSaysFresh` (failed first) |
 | R2 (C) | `ReleaseDead` | the accounts to lock and the instances to delete are chosen in two statements at two times: an instance crossing the threshold in between is released without the ordered lock (deadlock possible) | pass the instances found first (or one cutoff time) into the delete |
 | R3 (C) | `cmd/gatewayctl` `account credit` | never sends an id, so a retry after a client timeout credits twice | generate an id (or `-id`), print it, send it |
 | R4 (C) | `Credit` | an id reused for another account or amount answers success and changes nothing; a Scan error ignored | on conflict compare account and amount, `ErrConflict` if they differ |

@@ -11,7 +11,7 @@ func TestBUG36ADeadMachinesLeaseComesBack(t *testing.T) {
 	s, url, acct := funded(t, 1000)
 	ctx := context.Background()
 	gone, _ := Open(ctx, url, "gw-gone")
-	if g, _, _ := gone.Grant(ctx, acct, 300, 1); g != 300 {
+	if g, _, _, _ := gone.Grant(ctx, acct, 300, 1); g != 300 {
 		t.Fatal("grant")
 	}
 	gone.Close() // the machine is gone for good: no flush, no give back, never starts again
@@ -57,5 +57,38 @@ func TestBUG36LiveProcessesKeepTheirLeases(t *testing.T) {
 	}
 	if tot := equations(t, s, acct); tot.Balance != 950 || tot.Held != 200 {
 		t.Fatalf("after a late flush: %+v", tot)
+	}
+}
+
+// R1: a grant re-created the instances row of a process declared dead, so its next beat said "alive" and it
+// went on spending local blocks whose money had been given back. A grant now says when it registered the
+// process afresh; the caller then drops every local block it had.
+func TestR1AGrantAfterDeathSaysFresh(t *testing.T) {
+	s, url, acct := funded(t, 1000)
+	ctx := context.Background()
+	cut, _ := Open(ctx, url, "gw-cut")
+	defer cut.Close()
+	other, _ := Open(ctx, url, "gw-other")
+	defer other.Close()
+	if g, _, fresh, err := cut.Grant(ctx, acct, 300, 1); err != nil || g != 300 || !fresh {
+		t.Fatalf("first grant: %d fresh=%v %v", g, fresh, err)
+	}
+	if g, _, fresh, err := cut.Grant(ctx, acct, 100, 1); err != nil || g != 100 || fresh {
+		t.Fatalf("second grant of a live process: %d fresh=%v %v", g, fresh, err)
+	}
+	exec(t, s, `UPDATE instances SET beat = now() - interval '61 seconds' WHERE instance = 'gw-cut'`)
+	if back, err := other.ReleaseDead(ctx, DeadAfter); err != nil || back != 400 {
+		t.Fatalf("back %d, %v", back, err)
+	}
+	// The cut-off process reconnects and asks for more before its next beat.
+	g, _, fresh, err := cut.Grant(ctx, acct, 100, 1)
+	if err != nil || g != 100 {
+		t.Fatalf("grant after death: %d %v", g, err)
+	}
+	if !fresh {
+		t.Fatal("a grant revived a dead process without saying so: its 400 of local blocks are not backed any more")
+	}
+	if tot := equations(t, s, acct); tot.Held != 100 {
+		t.Fatalf("%+v", tot)
 	}
 }

@@ -81,8 +81,10 @@ SELECT coalesce(sum(amount), 0)::bigint FROM u`, s.ID.Instance, s.ID.Boot, after
 // if at least min is available. It returns what was granted, and, when nothing was, how much other processes hold
 // of the account: money that may come free within a second (BUG-37), so "wait" is the right answer, not "no
 // money". A grant that fails marks the account as wanted; holders give back their unused part (Wanted). It also
-// beats: a lease never exists without a recent beat of its holder.
-func (s *Store) Grant(ctx context.Context, account, want, min int64) (got, elsewhere int64, err error) {
+// beats: a lease never exists without a recent beat of its holder. fresh says the grant registered this process
+// anew (its first grant, or it had been declared dead and its leases given back, R1): every local block taken
+// before is then not backed by money and must be dropped (budget does), keeping only this grant.
+func (s *Store) Grant(ctx context.Context, account, want, min int64) (got, elsewhere int64, fresh bool, err error) {
 	err = s.locked(ctx, []int64{account}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 WITH s AS (
@@ -92,18 +94,20 @@ a AS (UPDATE accounts SET held = held + s.g FROM s WHERE accounts.id = s.id RETU
 i AS (INSERT INTO leases (account_id, instance, boot, amount) SELECT $1, $4, $5, g FROM a
       ON CONFLICT (account_id, instance, boot) DO UPDATE SET amount = leases.amount + EXCLUDED.amount, updated_at = now()
       RETURNING 1),
-b AS (INSERT INTO instances (instance, boot) VALUES ($4, $5) ON CONFLICT (instance, boot) DO UPDATE SET beat = now() RETURNING 1),
+b AS (INSERT INTO instances (instance, boot) VALUES ($4, $5) ON CONFLICT (instance, boot) DO UPDATE SET beat = now()
+      RETURNING xmax = 0 AS fresh),
 w AS (UPDATE accounts SET wanted_at = now() WHERE id = $1 AND NOT frozen AND NOT EXISTS (SELECT 1 FROM s) RETURNING 1)
 SELECT coalesce((SELECT g FROM a), 0)::bigint,
        CASE WHEN EXISTS (SELECT 1 FROM s) THEN 0
             ELSE (SELECT coalesce(sum(amount), 0) FROM leases WHERE account_id = $1 AND NOT (instance = $4 AND boot = $5)) END::bigint,
-       (SELECT count(*) FROM i) + (SELECT count(*) FROM b) + (SELECT count(*) FROM w)`,
-			account, want, min, s.ID.Instance, s.ID.Boot).Scan(&got, &elsewhere, new(int64))
+       (SELECT fresh FROM b),
+       (SELECT count(*) FROM i) + (SELECT count(*) FROM w)`,
+			account, want, min, s.ID.Instance, s.ID.Boot).Scan(&got, &elsewhere, &fresh, new(int64))
 	})
 	if err != nil {
-		return 0, 0, fmt.Errorf("store: grant: %w", err)
+		return 0, 0, false, fmt.Errorf("store: grant: %w", err)
 	}
-	return got, elsewhere, nil
+	return got, elsewhere, fresh, nil
 }
 
 // Want is an account another process needs money from, and how much of it this process holds.

@@ -54,7 +54,7 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				g, _, err := st.Grant(ctx, acct, 100, 10)
+				g, _, _, err := st.Grant(ctx, acct, 100, 10)
 				if err != nil {
 					t.Error(err)
 				}
@@ -67,7 +67,7 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 	if got.Load() != 1000 || tot.Held != 1000 {
 		t.Fatalf("granted %d, %+v", got.Load(), tot)
 	}
-	if g, _, _ := s.Grant(ctx, acct, 100, 1); g != 0 {
+	if g, _, _, _ := s.Grant(ctx, acct, 100, 1); g != 0 {
 		t.Fatalf("granted %d from nothing", g)
 	}
 }
@@ -75,7 +75,7 @@ func TestGrantsNeverExceedTheBalance(t *testing.T) {
 func TestFlushTwiceIsOnceAndOverspendIsBookedExactly(t *testing.T) {
 	s, _, acct := funded(t, 1000)
 	ctx := context.Background()
-	if g, _, _ := s.Grant(ctx, acct, 500, 1); g != 500 {
+	if g, _, _, _ := s.Grant(ctx, acct, 500, 1); g != 500 {
 		t.Fatalf("granted %d", g)
 	}
 	batch := []Entry{{RequestID: "r1", AccountID: acct, Amount: -100}, {RequestID: "r2", AccountID: acct, Amount: -100}, {RequestID: "r3", AccountID: acct, Amount: -100}}
@@ -194,7 +194,7 @@ func TestMixedMoneyStatementsNeverDeadlock(t *testing.T) {
 				var err error
 				switch i % 4 {
 				case 0:
-					_, _, err = st.Grant(ctx, acct, 1000, 1)
+					_, _, _, err = st.Grant(ctx, acct, 1000, 1)
 				case 1:
 					_, err = st.Flush(ctx, []Entry{{RequestID: fmt.Sprintf("p%d-%d", p, i), AccountID: acct, Amount: -10}}, nil)
 				case 2:
@@ -221,10 +221,10 @@ func TestFrozenAndMissingAccountsGetNothing(t *testing.T) {
 	s, _, acct := funded(t, 1000)
 	ctx := context.Background()
 	exec(t, s, `UPDATE accounts SET frozen = true WHERE id = $1`, acct)
-	if g, _, err := s.Grant(ctx, acct, 100, 1); g != 0 || err != nil {
+	if g, _, _, err := s.Grant(ctx, acct, 100, 1); g != 0 || err != nil {
 		t.Fatalf("frozen: %d %v", g, err)
 	}
-	if g, _, err := s.Grant(ctx, 999, 100, 1); g != 0 || err != nil {
+	if g, _, _, err := s.Grant(ctx, 999, 100, 1); g != 0 || err != nil {
 		t.Fatalf("missing: %d %v", g, err)
 	}
 	if err := s.Credit(ctx, "t", 999, 5, "", ""); err == nil {
@@ -237,7 +237,7 @@ func BenchmarkGrant(b *testing.B) {
 	s, _, acct := funded(b, 1<<60)
 	ctx := context.Background()
 	for b.Loop() {
-		if g, _, err := s.Grant(ctx, acct, 1000, 1); err != nil || g != 1000 {
+		if g, _, _, err := s.Grant(ctx, acct, 1000, 1); err != nil || g != 1000 {
 			b.Fatal(g, err)
 		}
 	}
