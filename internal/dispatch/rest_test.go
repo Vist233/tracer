@@ -159,7 +159,7 @@ func TestBUG39AKeyIsLimitedToItsModelsAndChannels(t *testing.T) {
 func TestBUG41ANewMappingStartsClean(t *testing.T) {
 	clk := clock.NewFake(t0)
 	s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
-		return proxy.Failure{Status: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"3600"}}}, errUp
+		return proxy.Failure{Status: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"60"}}}, errUp
 	}, clk, "a")
 	runOne(t, s)
 	if r, _ := resting(s, "a", clk.Now()); !r {
@@ -199,4 +199,58 @@ func TestR5TheLastPlaceStandingIsAlone(t *testing.T) {
 		t.Fatalf("b, the last place standing, rests %v (a rests %v): both closed for that long", d, ua.Sub(clk.Now()))
 	}
 	idle(t, s)
+}
+
+// R6: changing a channel's model mapping reset the whole channel, dropping channel-wide auth/money rests and
+// other models' rests. Only the models whose mapping changed should be reset.
+func TestR6MappingChangeKeepsChannelAndOtherModels(t *testing.T) {
+	opts := proxy.UpstreamOptions{MaxIdleConns: 1, IdleConnTimeout: time.Second, ConnectTimeout: time.Second}
+
+	t.Run("channel auth rest survives mapping change", func(t *testing.T) {
+		clk := clock.NewFake(t0)
+		s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+			return proxy.Failure{Status: http.StatusUnauthorized}, errUp
+		}, clk, "a")
+		runOne(t, s)
+		if r, _ := resting(s, "a", clk.Now()); !r {
+			t.Fatal("not resting after 401")
+		}
+		sp := specs(t, "a")
+		sp[0].Models = map[string]string{"pub": "a/other-model"}
+		if err := s.Load(sp, map[string][]string{"pub": {"a"}}, opts); err != nil {
+			t.Fatal(err)
+		}
+		if r, _ := resting(s, "a", clk.Now()); !r {
+			t.Fatal("mapping change wiped channel-wide auth rest")
+		}
+	})
+
+	t.Run("unchanged model rest survives another models mapping change", func(t *testing.T) {
+		clk := clock.NewFake(t0)
+		s := New(func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+			return proxy.Failure{Status: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"60"}}}, errUp
+		}, route.Ordered, clk, func() float64 { return 0 }, NewMetrics(telemetry.NewRegistry()))
+		sp := specs(t, "a")
+		sp[0].Models = map[string]string{"pub": "a/pub", "other": "a/other"}
+		routing := map[string][]string{"pub": {"a"}, "other": {"a"}}
+		if err := s.Load(sp, routing, opts); err != nil {
+			t.Fatal(err)
+		}
+		runOne(t, s)
+		rcOther := request(t, `{"model":"other","messages":[{"role":"user","content":"hi"}]}`)
+		_ = s.Run(context.Background(), httptest.NewRecorder(), rcOther)
+		rcOther.Finish()
+
+		// Change only pub's mapping.
+		sp[0].Models = map[string]string{"pub": "a/pub-v2", "other": "a/other"}
+		if err := s.Load(sp, routing, opts); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := s.tab.Load().channels["a"].cap.Ready("pub", clk.Now()); !ok {
+			t.Fatal("changed model pub still resting")
+		}
+		if ok, _ := s.tab.Load().channels["a"].cap.Ready("other", clk.Now()); ok {
+			t.Fatal("unchanged model other lost its rest")
+		}
+	})
 }

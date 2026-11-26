@@ -81,6 +81,15 @@ func (c *Channel) model(name string) *place {
 	return p
 }
 
+// ResetModel drops the per-model state for name (e.g. its upstream model mapping changed, R6),
+// leaving channel-wide state and other models untouched. Any in-flight lease on the old place
+// finishes against it cleanly without affecting the fresh place.
+func (c *Channel) ResetModel(name string) {
+	c.mu.Lock()
+	delete(c.models, name)
+	c.mu.Unlock()
+}
+
 // Lease is one request's hold on a channel and a model. Its methods belong to the request's goroutine; ending
 // it twice is safe from any.
 type Lease struct {

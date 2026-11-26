@@ -111,11 +111,26 @@ func (*Stage) Name() string { return "proxy" } // the name metrics and logs have
 func (s *Stage) Load(specs []Spec, routing map[string][]string, o proxy.UpstreamOptions) error {
 	old := s.tab.Load()
 	t := &table{channels: map[string]*channel{}, order: map[string][]*channel{}}
+	var resetModels []func()
 	for _, sp := range specs {
 		if prev := old.channels[sp.ID]; prev != nil && prev.BaseURL == sp.BaseURL && prev.APIKey == sp.APIKey {
 			ch := &channel{Spec: sp, up: prev.up, cap: prev.cap}
-			if !sameProfile(prev.Profile, sp.Profile) || !maps.Equal(prev.Models, sp.Models) { // BUG-41
+			if !sameProfile(prev.Profile, sp.Profile) { // BUG-41
 				ch.cap = &capacity.Channel{}
+			} else if !maps.Equal(prev.Models, sp.Models) { // R6: reset only models whose mapping changed
+				capRef := prev.cap
+				for m, oldUp := range prev.Models {
+					if sp.Models[m] != oldUp {
+						m := m
+						resetModels = append(resetModels, func() { capRef.ResetModel(m) })
+					}
+				}
+				for m := range sp.Models {
+					if prev.Models[m] == "" {
+						m := m
+						resetModels = append(resetModels, func() { capRef.ResetModel(m) })
+					}
+				}
 			}
 			t.channels[sp.ID] = ch
 			continue
@@ -136,6 +151,9 @@ func (s *Stage) Load(specs []Spec, routing map[string][]string, o proxy.Upstream
 		}
 	}
 	t.models = slices.Sorted(maps.Keys(t.order))
+	for _, fn := range resetModels {
+		fn()
+	}
 	s.tab.Store(t)
 	for id, ch := range old.channels {
 		if now := t.channels[id]; now == nil || now.up != ch.up {
