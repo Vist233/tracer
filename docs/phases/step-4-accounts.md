@@ -266,6 +266,7 @@ Order: small defects first, then v1 complete, then `budget`, then the optional R
 | A1 | `failover` pass mark from the rule: a channel rests after failures over 5 s, so at 200/s for 60 s about 5–6 s of double sends is the design: 1 + 6 × 200 ÷ 12,000 = 1.10 → mark 1.12, the derivation beside it | the experiment passes on the fixed code (Colab 2 and local) | minutes |
 | A2 | record every run: Colab 1 (2505b56, done), Colab 2 (bdbea2c), local release, `check` and stress on the branch; stop Colab 2 | scorecard §1.3/§1.4 and bugs.md updated | an hour |
 | A3 | **Done (2026-11-26)**: v1 complete: (a) launch gate: a public address is allowed when the store is configured (`TestLaunchGateAllowsPublicWithStore`); (b) `/v1/models` needs a key and lists the key's models (BUG-40); (c) a key's models and granted channels are enforced (BUG-39) | three tests that failed first | half a day |
+| B0 | **D-62 details in §14** (six rules, failures, tests); write order: store returns leases → bucket → block → budget → stage → sync → wiring → Redis → scale-out → salt | | |
 | B1 | `budget/bucket.go`: token bucket, pure, clock passed in, debt allowed | every interleaving; mutations | |
 | B2 | `budget/wallet.go`: one account's lease in memory: reserve worst, settle actual, queue the charge; refuse when the last successful beat is older than 30 s | interleavings; mutations; stop-on-stale test | |
 | B3 | `budget/budget.go`: `Take` (key, key+model, money; all or nothing) and `Settle` (once); limits parsed at snapshot load (D-59 defaults) | user races; nothing left over | |
@@ -280,3 +281,96 @@ Order: small defects first, then v1 complete, then `budget`, then the optional R
 
 Online: after A3 + E1 for the owner alone; after B + F1 for invited people; after v3 for strangers.
 
+
+## 14. Budget, Redis, scale-out and salt in detail (D-62, 2026-11-26)
+
+Agreed with the owner before any code. Derived from two principles: **each unit is processed once**, and **how long an error lives decides where the state lives and what happens when it is unknown**.
+
+### 14.1 Six rules that answer every case below
+
+| Rule | Content | From |
+|---|---|---|
+| **R-a numbered, repeatable** | every unit has an id (request id, credit id); every write to a store is keyed by it, so doing it twice changes nothing | once: networks and crashes cause retries, so "once" is implemented as "repeat is harmless" |
+| **R-b every holding ends without its holder** | leases end after 1 min of silence; a concurrency slot ends at its request's own deadline (`stream_total` / `non_stream_total`, which the gateway enforces); local blocks stop being spent when the last successful beat is older than 30 s; tokens end by being spent | a process can vanish at any moment |
+| **R-c the store is the truth, memory a cache** | a wallet keeps three facts: the lease PostgreSQL says it holds, `reserved` (worst cases of open requests), `pending` (settled, not yet flushed). **available = lease − reserved − pending, computed, never accumulated**; every answer from PostgreSQL resets `lease` | one source per fact; accumulated counters drift, computed ones do not |
+| **R-d unknown falls to the safe side** | money unknown → refuse; limits unknown → count per instance; a lost reply counts as "taken" (only fewer admitted) and is given back later by id | a money error is forever, a limit error lasts one window |
+| **R-e time from the owner of the state** | leases and beats: PostgreSQL `now()`; buckets and slots: Redis `TIME`; durations inside a process: the monotonic clock. A gateway's wall clock never decides anything shared | clocks of several machines disagree |
+| **R-f decide once, settle once, one writer** | admission makes a ticket (price, buckets, worst case) that is never re-decided; only the one sync loop talks to PostgreSQL about money; requests touch only memory (a mutex per account) | once; one writer has no write conflicts |
+
+Consequences, simpler than the first plan: no generation numbers on wallets (dropping blocks after `fresh` or a failed beat is "lease := what PostgreSQL said"; old tickets only lower `reserved`); every money statement returns the lease it leaves (R-c covers lost replies); one fault proxy cuts a connection after the server committed and before the reply arrives, for PostgreSQL and Redis alike; slots need no renewal.
+
+### 14.2 Owner's decisions (D-62)
+
+| Question | Decision |
+|---|---|
+| per-key concurrency with several gateways | **global** when Redis is on: a sorted set per key, member = request id, score = the request's own deadline from Redis `TIME`; acquire is idempotent by id; per instance without Redis or while it is down. Only keys with a concurrency limit pay the Redis round trip (D-59: none by default) |
+| rpm / tpm with several gateways | **global** when Redis is on, by blocks from a Redis token bucket (one Lua script); never more than the limit in total, fewer by at most instances × block; the request path does not touch Redis unless a block runs out |
+| Redis down | count per instance; a call that fails or takes over 50 ms uses the local count and marks Redis down for 1 s; a metric and a log line |
+| cache salt | **no secret**: the first 8 hex characters of `sha256("llmgw:" + account id)`, always first in the prompt, so nobody controls the prefix; off for the owner's accounts |
+| deployment | none now; the deployment test is local Docker compose (D-61) |
+
+### 14.3 Along the flow: what can go wrong, the simplest answer, the test
+
+| Stage | Case | Answer | Test |
+|---|---|---|---|
+| admit | first request of an account in this process | the request asks the sync loop and waits up to 2 s; concurrent first requests of one account share **one** grant; timeout → 503 with Retry-After | 100 at once → one Grant |
+| admit | balance below the worst case (input + `max_tokens`) | 402, saying a lower `max_tokens` would pass (R-d) | unit |
+| admit | `max_tokens` missing or above the model's cap | set to / capped at the price row's `max_output` | unit |
+| admit | one request needs more tokens than the tpm limit | 400 with the reason, not a 429 to retry forever | unit |
+| admit | no price for the model | free, no wallet (D-59) | unit |
+| admit | limits taken, money refused | one `Take`: all or nothing | interleavings |
+| relay | retries over channels | one `Take` and one settle per request; attempts recorded apart | end to end |
+| settle | client gone or stream cut: no usage | estimated (D-43), settled once | end to end |
+| settle | panic, double call | settle runs from `OnFinish`, once | mutation |
+| settle | actual above reserved | debt, taken from the next block | unit |
+| settle | overflow | prices ≤ 1e10 micro-dollars per million (admin check), tokens ≤ 1e7; rounding up, once per request | boundary |
+| reload | price, key, account frozen, limits change mid-request | the ticket keeps what it was admitted with; the next request sees the new snapshot | unit |
+
+### 14.4 Middleware failures
+
+| Store | Case | Answer | Test |
+|---|---|---|---|
+| PostgreSQL | down at start | refuse to start (as now) | exists |
+| PostgreSQL | down while serving | last keys stay; local leases are spent while the beat is fresh; **after 30 s without a successful beat, paid requests are refused** (this alone bounds the unflushed queue to 30 s of traffic) | stop and start `llmgw-postgres` under load: refusals after 30 s, recovery, every charge written once, three equations |
+| PostgreSQL | slow | every statement has a timeout; a timed-out statement that committed changes nothing when repeated (R-a) | fault proxy with delay |
+| PostgreSQL | committed, reply lost | Flush: the repeat inserts nothing; Grant: a bigger lease in PostgreSQL (money held, never lost); give-backs return at most the lease; the returned lease resets memory (R-c) | fault proxy cuts after commit, for each statement |
+| Redis | down | local count, 1 s mark, metric | stop and start `llmgw-redis` under load |
+| Redis | back up | requests admitted locally are not in Redis: more admitted for at most their deadlines | measured in the same test, bound checked |
+| Redis | reply lost: block / slot acquire / release | taken (fewer admitted) / retried with the same id / retried, at worst ends at the deadline | fault proxy |
+| Redis | failover loses writes; eviction | self-healing limit errors; a warning at start unless `maxmemory-policy` is `noeviction` | documented; unit |
+| Redis | clocks | all expiry in Lua from `TIME` | two gateways with different fake clocks agree |
+| Redis | Lua and Go differ | the same random sequence through both | equivalence test |
+
+### 14.5 Our own errors
+
+| Bug | Guard |
+|---|---|
+| available kept by accumulation | mutation: accumulate instead of compute |
+| `fresh` / a failed beat ignored | mutation |
+| a lost reply treated as "not taken" | mutation |
+| the wall clock | static rule (exists) |
+| PostgreSQL touched outside the sync loop | static rules: money SQL only in `store` under `locked`; in `budget` only `sync.go` starts a goroutine |
+| settle twice or never | user races: nothing left after every request |
+| reservations leak | every test ends with `reserved == 0` |
+
+### 14.6 Shared state, the five questions
+
+| State | Writers | Protection |
+|---|---|---|
+| account wallet (lease, reserved, pending) | requests and the sync loop | one mutex per account, a few instructions; `lease` written only by the sync loop |
+| a key's bucket | requests and the sync loop (top-up) | one mutex per bucket |
+| concurrency slots | requests, in Redis | atomic Lua; no local copy |
+| unflushed queue | requests append, the loop takes | one mutex, the slice is swapped |
+
+### 14.7 Tests by gate
+
+| Gate | New |
+|---|---|
+| `check` | bucket and wallet with a fake clock; interleavings to depth 7; six mutations; user races; store tests with the fault proxy; Lua against Go (when `llmgw-redis` runs) |
+| `release` | interleavings to depth 11; PostgreSQL and Redis stopped and started under load; two gateways, money for 100 → exactly 100; kill −9 → equations, leases back within a minute; rolling restart |
+| experiments | E1 budget on vs off (< 0.05 ms); E7 three ways to charge; E8 two gateways: about 2× the limit without Redis, never above it with Redis |
+| deployment test | Docker compose: two gateways, PostgreSQL, Redis; the stop/start and shared-money runs again |
+
+### 14.8 Code
+
+`budget`: `bucket.go` (token bucket), `block.go` (one held amount spent locally, computed availability; the money wallet and the limit blocks), `budget.go` (`Take`, `Settle`), `stage.go` (admit stage), `sync.go` (the one loop: merged grants, flush, beat, give back, release the dead). `store`: money statements return the lease; `redis.go` and `limits.lua` (take a block; acquire or release a slot). A fault proxy for tests. No new module.

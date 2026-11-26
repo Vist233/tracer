@@ -126,6 +126,10 @@ a budget passed for an instant, a half reload): only invariants under many users
 | Redis budget | instances | one Lua script | a grant is all or nothing | Redis `TIME` | key, model, instance; slots void with the instance's heartbeat | — | no |
 | account row | instances, admin | conditional `UPDATE` in one statement | — | at commit | the account id | — | no |
 
+## Step 4 v2, designed first: budget, Redis, scale-out (D-62)
+
+The five questions for every new shared state and the six rules that replace special cases are in phases/step-4-accounts.md §14.1 and §14.6. In short: one mutex per account wallet and per bucket, held for a few instructions; `lease` written only by the sync loop; availability computed from three facts, never accumulated; slots live only in Redis (atomic Lua) with the request's own deadline as their end; time for shared decisions only from PostgreSQL `now()` and Redis `TIME`.
+
 ## Step 3.1, designed first (phases/step-3.1-channels.md §5)
 
 | Spot | Tool | Why |
