@@ -92,3 +92,36 @@ func TestR1AGrantAfterDeathSaysFresh(t *testing.T) {
 		t.Fatalf("%+v", tot)
 	}
 }
+
+// R2: the accounts to lock and the processes to delete were chosen by two statements at two times. A process
+// that fell silent in between was released without its accounts locked, out of the lock order (deadlock
+// possible). Now only the processes chosen with the locks are released; a later one waits for the next pass.
+func TestR2OnlyTheProcessesChosenWithTheLocksAreReleased(t *testing.T) {
+	s, url, acctA := funded(t, 1000)
+	ctx := context.Background()
+	acctB, _ := s.CreateAccount(ctx, "test", "b", false)
+	if err := s.Credit(ctx, "test", acctB, 1000, "start", ""); err != nil {
+		t.Fatal(err)
+	}
+	early, _ := Open(ctx, url, "gw-early")
+	defer early.Close()
+	late, _ := Open(ctx, url, "gw-late")
+	defer late.Close()
+	early.Grant(ctx, acctA, 300, 1)
+	late.Grant(ctx, acctB, 200, 1)
+	exec(t, s, `UPDATE instances SET beat = now() - interval '61 seconds' WHERE instance = 'gw-early'`)
+	d, err := s.chooseDead(ctx, DeadAfter)
+	if err != nil || len(d.instances) != 1 || len(d.accounts) != 1 || d.accounts[0] != acctA {
+		t.Fatalf("chosen %+v, %v", d, err)
+	}
+	exec(t, s, `UPDATE instances SET beat = now() - interval '61 seconds' WHERE instance = 'gw-late'`) // falls silent now
+	if back, err := s.release(ctx, d, DeadAfter); err != nil || back != 300 {
+		t.Fatalf("released %d (only gw-early's 300 was chosen, under account %d's lock), %v", back, acctA, err)
+	}
+	if tot := equations(t, s, acctB); tot.Held != 200 {
+		t.Fatalf("account B released without its lock: %+v", tot)
+	}
+	if back, _ := s.ReleaseDead(ctx, DeadAfter); back != 200 { // the next pass takes it, with its lock
+		t.Fatalf("next pass %d", back)
+	}
+}

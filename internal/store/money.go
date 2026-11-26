@@ -50,26 +50,53 @@ func (s *Store) Beat(ctx context.Context) (bool, error) {
 // ReleaseDead gives back the leases of every other process silent for longer than after, and forgets those
 // processes. Charges they had not flushed are lost; we pay them (P4-5). It returns how much money came back.
 func (s *Store) ReleaseDead(ctx context.Context, after time.Duration) (int64, error) {
-	var accounts []int64
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT l.account_id FROM leases l JOIN instances i ON i.instance = l.instance AND i.boot = l.boot
-WHERE i.beat < now() - make_interval(secs => $3) AND NOT (i.instance = $1 AND i.boot = $2)`, s.ID.Instance, s.ID.Boot, after.Seconds())
-	if err == nil {
-		accounts, err = pgx.CollectRows(rows, pgx.RowTo[int64])
-	}
+	d, err := s.chooseDead(ctx, after)
 	if err != nil {
-		return 0, fmt.Errorf("store: release dead: %w", err)
+		return 0, err
+	}
+	return s.release(ctx, d, after)
+}
+
+// dead is the processes chosen once for release and the accounts of their leases: the accounts to lock and the
+// processes to delete come from this one choice, so no process is released without its accounts locked (R2).
+type dead struct {
+	instances []string
+	boots     []int64
+	accounts  []int64
+}
+
+func (s *Store) chooseDead(ctx context.Context, after time.Duration) (dead, error) {
+	var d dead
+	err := s.pool.QueryRow(ctx, `
+WITH i AS (SELECT instance, boot FROM instances
+            WHERE beat < now() - make_interval(secs => $3) AND NOT (instance = $1 AND boot = $2))
+SELECT coalesce(array_agg(instance), '{}'), coalesce(array_agg(boot), '{}'),
+       coalesce((SELECT array_agg(DISTINCT l.account_id) FROM leases l JOIN i ON i.instance = l.instance AND i.boot = l.boot), '{}')
+FROM i`, s.ID.Instance, s.ID.Boot, after.Seconds()).Scan(&d.instances, &d.boots, &d.accounts)
+	if err != nil {
+		return dead{}, fmt.Errorf("store: release dead: %w", err)
+	}
+	return d, nil
+}
+
+// release deletes the chosen processes that are still silent (one that beat since is alive and kept) and gives
+// their leases back, under the locks of the accounts chosen with them.
+func (s *Store) release(ctx context.Context, d dead, after time.Duration) (int64, error) {
+	if len(d.instances) == 0 {
+		return 0, nil
 	}
 	var back int64
-	err = s.locked(ctx, accounts, func(tx pgx.Tx) error {
+	err := s.locked(ctx, d.accounts, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 WITH dead AS (
-  DELETE FROM instances WHERE beat < now() - make_interval(secs => $3) AND NOT (instance = $1 AND boot = $2)
-  RETURNING instance, boot),
+  DELETE FROM instances USING unnest($1::text[], $2::bigint[]) AS c(instance, boot)
+   WHERE instances.instance = c.instance AND instances.boot = c.boot AND beat < now() - make_interval(secs => $3)
+  RETURNING instances.instance, instances.boot),
 l AS (DELETE FROM leases USING dead WHERE leases.instance = dead.instance AND leases.boot = dead.boot
       RETURNING leases.account_id, leases.amount),
 s AS (SELECT account_id, sum(amount)::bigint AS amount FROM l GROUP BY account_id),
 u AS (UPDATE accounts SET held = held - s.amount FROM s WHERE accounts.id = s.account_id RETURNING s.amount)
-SELECT coalesce(sum(amount), 0)::bigint FROM u`, s.ID.Instance, s.ID.Boot, after.Seconds()).Scan(&back)
+SELECT coalesce(sum(amount), 0)::bigint FROM u`, d.instances, d.boots, after.Seconds()).Scan(&back)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("store: release dead: %w", err)
