@@ -71,6 +71,24 @@ func TestCancelledProbeLetsTheNextOneProbe(t *testing.T) {
 }
 
 func TestRestsNeverGetShorter(t *testing.T) {
+	// Both orders, one after the other: which goroutine runs first is the scheduler's choice, and on Linux it
+	// chose the order that hides a shortened rest every time (the mutant survived the release run, 2026-11-27).
+	for _, longFirst := range []bool{true, false} {
+		b := &Channel{}
+		l1, l2 := take(t, b, t0), take(t, b, t0)
+		long, short := func() { l1.Fail(Rest{Until: t0.Add(time.Hour)}) }, func() { l2.Fail(Rest{Until: t0.Add(time.Minute)}) }
+		if longFirst {
+			long()
+			short()
+		} else {
+			short()
+			long()
+		}
+		if _, until := b.Ready("m", t0); !until.Equal(t0.Add(time.Hour)) {
+			t.Fatalf("long first %v: rest until %v", longFirst, until)
+		}
+	}
+	// And at the same time, for the race detector.
 	for range 200 {
 		b := &Channel{}
 		l1, l2 := take(t, b, t0), take(t, b, t0)
