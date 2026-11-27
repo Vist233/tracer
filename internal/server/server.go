@@ -180,7 +180,7 @@ const cancelGrace = 2 * time.Second
 // streams finish until the drain deadline, then cancel the rest (which cancels their upstream
 // requests, so GPUs stop working for them), then close the private listeners.
 func (s *Server) Shutdown() error {
-	if s.draining.Swap(true) == false {
+	if !s.draining.Swap(true) {
 		close(s.stop)
 	}
 	drain := s.cfg.Timeouts.Drain.Std()

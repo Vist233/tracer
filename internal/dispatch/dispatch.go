@@ -366,14 +366,18 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			s.m.Queued.Inc()
 			s.m.waiting.Add(1)
 		}
-		timer := s.clock.NewTimer(until.Sub(s.clock.Now()))
+		waitFrom := s.clock.Now()
+		timer := s.clock.NewTimer(until.Sub(waitFrom))
 		select {
 		case <-timer.C():
 		case <-ctx.Done():
 			timer.Stop()
+			rc.Queued += s.clock.Since(waitFrom)
 			return s.refuse(rows, nil)
 		}
-		if !q.take(ctx, key) {
+		got := q.take(ctx, key)
+		rc.Queued += s.clock.Since(waitFrom)
+		if !got {
 			return s.refuse(rows, nil)
 		}
 		holding = true

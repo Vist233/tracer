@@ -1,0 +1,237 @@
+# Deploying Tracer
+
+How to run Tracer on a Linux server for real traffic: one or more gateway processes, PostgreSQL for keys and
+money, optionally Redis for limits shared between processes, behind a TLS-terminating proxy (for example
+Cloudflare). The README covers building and a local run; this file covers a server.
+
+## 1. What you need
+
+| Part | Version | Needed for |
+|---|---|---|
+| Linux, amd64 or arm64 | any current kernel | the gateway (`make linux` checks it builds and vets for both) |
+| Go | 1.26 | building only; the binaries are static |
+| PostgreSQL | 18 | client keys, accounts, prices, the ledger, the audit. Without it there are no keys and the gateway listens on loopback only |
+| Redis | 7 (optional) | limits and concurrency shared between several gateways; run it with `--maxmemory-policy noeviction` |
+| A TLS terminator | — | the gateway speaks plain HTTP/1.1 on its public port |
+
+Sizing, measured on 4 vCPU (2 physical cores, Xeon 2.2 GHz) with a 3.5 GB Go memory limit, streamed short
+requests against an instant upstream: 6,000 requests/s answered, about 0.1 ms of the gateway's own time per
+request, about 0.5 ms of CPU per request. Real traffic is bounded by the providers long before that; plan for
+memory per open stream (about 75 KB) and for open streams = request rate × average answer time.
+
+## 2. Build
+
+```bash
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o tracer ./cmd/tracer
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w' -o tracerctl ./cmd/tracerctl
+```
+
+Copy both to `/usr/local/bin/` on the server.
+
+## 3. Secrets
+
+Secrets never go in the config file. The config names them; they come from the environment or from files.
+
+| Secret | Config field | Example name |
+|---|---|---|
+| each provider's API key | `channels[].key_env` | `DEEPSEEK_API_KEY` |
+| PostgreSQL URL | `store.postgres_env` | `TRACER_PG_URL` |
+| Redis URL | `store.redis_env` | `TRACER_REDIS_URL` |
+| admin API token (24+ random bytes) | `store.admin_token_env` | `TRACER_ADMIN_TOKEN` |
+| journal key (32 bytes, 64 hex digits) | `journal.key_file`, or `journal.key_env` (default `TRACER_JOURNAL_KEY`) | a file of mode 0400 |
+
+Put the environment variables in a root-owned file read by systemd, mode 0600:
+
+```bash
+sudo install -d -m 0750 /etc/tracer
+sudo install -m 0600 /dev/null /etc/tracer/env
+sudoedit /etc/tracer/env
+# DEEPSEEK_API_KEY=...
+# TRACER_PG_URL=postgres://tracer:...@127.0.0.1:5432/tracer?sslmode=disable
+# TRACER_REDIS_URL=redis://127.0.0.1:6379/0
+# TRACER_ADMIN_TOKEN=...
+openssl rand -hex 32 | sudo tee /etc/tracer/journal.key >/dev/null && sudo chmod 0400 /etc/tracer/journal.key
+```
+
+## 4. Configuration
+
+Start from `configs/tracer.example.json`. A server config adds `store`, the journal and the instance name:
+
+```json
+{
+  "listen": {"public": "0.0.0.0:8080", "admin": "127.0.0.1:8081", "ops": "127.0.0.1:9090"},
+  "trusted_proxies": ["... the ranges of your TLS proxy (Cloudflare publishes its ranges) ..."],
+  "limits": {"max_context_tokens": 1000000, "max_open_requests": 10000, "body_budget_bytes": 268435456, "max_sched_delay": "20ms"},
+  "request_log": {"dir": "/var/log/tracer"},
+  "journal": {"dir": "/var/lib/tracer/journal", "key_file": "/etc/tracer/journal.key", "keep_days": 30},
+  "queue": {"max_wait": "10s", "per_key": 8, "per_model": 1000},
+  "store": {"postgres_env": "TRACER_PG_URL", "redis_env": "TRACER_REDIS_URL", "admin_token_env": "TRACER_ADMIN_TOKEN", "instance": "gw1"},
+  "channels": [
+    {"id": "deepseek", "base_url": "https://api.deepseek.com", "key_env": "DEEPSEEK_API_KEY", "profile": "openai",
+     "models": {"deepseek-flash": "deepseek-flash"}}
+  ],
+  "routing": {"deepseek-flash": ["deepseek"]}
+}
+```
+
+Rules the gateway enforces at start (it refuses to start otherwise):
+
+- admin and ops listen on loopback only; reach them over SSH or from the same host;
+- without `store` there are no keys, so the public listener must be loopback;
+- `instance` must be unique per process when several share one database (leases are per process).
+
+Several channels in one route fail over in order: put two providers of the same model in one route and a refusal
+of the first (rate limit, outage) is answered by the second before the client sees it.
+
+A channel profile is `"openai"` (plain OpenAI chat), a built-in name (`"commandcode"`, `"opencode-go"`) or an object
+(see `internal/provider/profiles/`). Only a profile can let a client header through (`forward_headers`, `x-` names
+that cannot carry a credential); everything else the client sends in headers stays at the gateway.
+
+## 5. PostgreSQL and Redis
+
+```bash
+sudo -u postgres createuser tracer --pwprompt
+sudo -u postgres createdb tracer -O tracer
+```
+
+The gateway applies its migrations at start (in a transaction, under an advisory lock, so several gateways can
+start together). Back up the database as you would any ledger (`pg_dump` daily, WAL archiving for point-in-time
+recovery): balances are the sum of the `entries` table, which is append-only.
+
+Redis needs no setup beyond `maxmemory-policy noeviction`. If Redis is down, each gateway counts limits on its own
+and refuses nothing; when it returns, limits are shared again.
+
+## 6. The service
+
+```ini
+# /etc/systemd/system/tracer.service
+[Unit]
+Description=Tracer LLM gateway
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=tracer
+Group=tracer
+EnvironmentFile=/etc/tracer/env
+ExecStart=/usr/local/bin/tracer -config /etc/tracer/tracer.json
+ExecReload=/bin/kill -HUP $MAINPID
+KillSignal=SIGTERM
+TimeoutStopSec=45
+Restart=on-failure
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/tracer /var/lib/tracer
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo useradd --system --home /var/lib/tracer --shell /usr/sbin/nologin tracer
+sudo install -d -o tracer -g tracer -m 0750 /var/log/tracer /var/lib/tracer
+sudo install -d -o tracer -g tracer -m 0700 /var/lib/tracer/journal
+sudo chown root:tracer /etc/tracer/journal.key && sudo chmod 0440 /etc/tracer/journal.key
+sudo systemctl daemon-reload && sudo systemctl enable --now tracer
+```
+
+Why these values: `TimeoutStopSec=45` covers the 30 s drain plus the final cancel; `LimitNOFILE` covers two
+sockets per stream plus pooled connections; SIGTERM starts the drain; a listener that fails exits the process so
+systemd restarts it.
+
+Kernel settings for high connection rates:
+
+```bash
+sudo sysctl -w net.core.somaxconn=4096
+sudo sysctl -w net.ipv4.ip_local_port_range='20000 65000'   # many upstream connections
+```
+
+## 7. First accounts and keys
+
+On the server (tracerctl reads `TRACER_ADMIN_TOKEN` and talks to the admin listener on loopback):
+
+```bash
+set -a; . /etc/tracer/env; set +a
+tracerctl account add alice
+tracerctl account credit 1 5000000                           # $5, in micro-dollars; prints a credit id
+tracerctl price add deepseek-flash 280000 28000 1100000 8192 # input, cached, output per million tokens; max output
+tracerctl key add 1 laptop -limits '{"rpm":60,"tpm":100000,"concurrency":5}'
+```
+
+The key is shown once. A model without a price is free (nothing is charged for it): set a price for every model
+before strangers get keys.
+
+## 8. In front: TLS and the client IP
+
+The gateway trusts `CF-Connecting-IP` only from `trusted_proxies`. With Cloudflare: proxy the hostname, set the
+origin to port 8080 (or use a Cloudflare Tunnel and listen on loopback), keep `trusted_proxies` equal to
+Cloudflare's published ranges and refresh them when they change. Long answers are kept alive: streams get SSE
+comments before the first token and non-stream answers get JSON-legal spaces after 30 s, so a proxy's idle
+timeout (100 s at Cloudflare) does not cut them.
+
+## 9. Several gateways
+
+Run the same config on each host with a different `store.instance`. They share money exactly through PostgreSQL
+(each holds a lease of an account's free balance and settles every second) and limits through Redis. Put them
+behind the proxy's load balancer, with `/readyz` on the ops port as the health check (it turns 503 as soon as a
+drain starts).
+
+Rolling restart: `systemctl restart tracer` on one host at a time. A stopping gateway answers `/readyz` with 503,
+finishes open streams (up to 30 s), gives its leases back and exits; the others keep serving. A gateway that dies
+without stopping (kill -9, power loss) has its leases given back by the others after a minute.
+
+## 10. Reload
+
+`systemctl reload tracer` (SIGHUP) reads the config again: channels, profiles and routing change at once; running
+requests finish on the channel they started on; requests waiting in the queue use the new table at their next
+try; a bad file changes nothing and is logged. Listeners, limits, the journal and the log directory need a restart.
+
+## 11. Watching it
+
+The ops listener (`127.0.0.1:9090`) serves `/healthz`, `/readyz` and `/metrics` (Prometheus text). The ones to
+alert on:
+
+| Metric | Meaning | Alert when |
+|---|---|---|
+| `tracer_open_requests` | requests in progress | near `max_open_requests` |
+| `tracer_shed_total` | requests refused because the process was out of CPU | rising: add CPU or gateways |
+| `tracer_sched_wait_p99_seconds` | how long goroutines wait for a CPU | above 10 ms for minutes |
+| `tracer_no_place_total` | requests refused because every channel rested | rising: providers are limiting you; add a channel |
+| `tracer_queue_waiting`, `tracer_queue_full_total` | the fair queue | full count rising |
+| `tracer_budget_*` | the money loop | errors or a stale lease |
+| `tracer_journal_dropped_total`, `tracer_journal_write_errors_total` | the journal | any increase: the disk is slow or failing |
+| `tracer_request_log_write_errors_total` | the request log | any increase |
+
+Logs: one JSON line per request in `/var/log/tracer` (no prompts, no answers; kept 14 days, compressed daily).
+The journal in `/var/lib/tracer/journal` has everything, encrypted; read it with
+`tracerctl journal read -key-file /etc/tracer/journal.key SEGMENT...`. Segments older than `keep_days` are deleted.
+
+## 12. Overload
+
+The gateway protects itself in three ways, all answering 503 with `Retry-After` instead of slowing everyone down:
+open requests above `max_open_requests`; request bodies in memory above `body_budget_bytes`; and the CPU guard,
+which refuses new requests while goroutines wait for a CPU longer than `max_sched_delay` (20 ms at the 99th
+percentile, two 100 ms periods in a row). Clients should retry 503 after `Retry-After`. Set `max_sched_delay` to
+`"0s"` to turn the CPU guard off.
+
+## 13. Checklist before opening to clients
+
+- [ ] `make check` passes on the commit you deploy; `make deploy-test` passes (two gateways in Docker compose).
+- [ ] Secrets only in `/etc/tracer/env` and the key file; config file has no secret.
+- [ ] Admin and ops on loopback; the public port reachable only from the TLS proxy.
+- [ ] `trusted_proxies` matches the proxy's current ranges.
+- [ ] Prices set for every public model; a test key answers and is charged (`tracerctl` entries).
+- [ ] Backups of PostgreSQL scheduled and one restore tried.
+- [ ] Alerts on the metrics of section 11.
+- [ ] A rolling restart tried under light load: no failed request, leases back.
+
+## 14. Docker
+
+`deploy/compose.yaml` runs two gateways, PostgreSQL, Redis and a mock upstream on one host; `make deploy-test`
+builds it and tests money for exactly 100 requests across both gateways, kill -9 of one, and PostgreSQL and Redis
+stopped under load. Use it as the template for a container deployment: give each gateway its own `instance`,
+pass secrets as environment variables from your orchestrator's secret store, and mount the journal directory on
+a local volume.

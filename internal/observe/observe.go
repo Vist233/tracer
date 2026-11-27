@@ -128,7 +128,7 @@ func (r *Recorder) Done(rc *reqctx.RequestContext) {
 	if d, ok := m.TPOT(int(o.Usage.CompletionTokens)); ok {
 		r.tpot.Observe(d)
 	}
-	if d, ok := overhead(m); ok {
+	if d, ok := overhead(m, rc.Queued); ok {
 		r.overhead.Observe(d)
 	}
 	if d, ok := m.Between(reqctx.UpGetConn, reqctx.UpConn); ok {
@@ -161,13 +161,16 @@ func (r *Recorder) Done(rc *reqctx.RequestContext) {
 // overhead is the gateway's own time on the way in (body read → asking for an upstream connection) and
 // on the way out (first event in hand → first byte to the client). Connecting and waiting for the
 // upstream are not in it (BUG-19): connecting has its own histogram.
-func overhead(m *reqctx.Marks) (time.Duration, bool) {
-	in, ok1 := m.Between(reqctx.BodyRead, reqctx.UpGetConn)
+// overhead is the gateway's own time: from the body read to the first send upstream, less the time waiting in
+// the queue, plus from the upstream's first event to the client's first byte. Time spent on upstream attempts
+// that failed (a 429 failed over) and in the queue is the providers' and the queue's, not the gateway's.
+func overhead(m *reqctx.Marks, queued time.Duration) (time.Duration, bool) {
+	in, ok1 := m.Between(reqctx.BodyRead, reqctx.UpSend)
 	out, ok2 := m.Between(reqctx.UpEvent, reqctx.ClFirst)
 	if !ok1 || !ok2 {
 		return 0, false
 	}
-	return in + out, true
+	return max(in-queued, 0) + out, true
 }
 
 func statusClass(s int) string {
@@ -232,8 +235,9 @@ func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
 	ms("ttfb", d, ok)
 	d, ok = m.TPOT(int(o.Usage.CompletionTokens))
 	ms("tpot", d, ok)
-	d, ok = overhead(m)
+	d, ok = overhead(m, rc.Queued)
 	ms("overhead", d, ok)
+	ms("queue", rc.Queued, rc.Queued > 0)
 	d, ok = m.Between(reqctx.UpGetConn, reqctx.UpConn)
 	ms("connect", d, ok)
 	d, ok = m.Between(reqctx.Recv, reqctx.Done)

@@ -60,8 +60,11 @@ type RequestContext struct {
 	UserAgent string
 	// Header is the client's request headers, read only. Nothing from it goes upstream except the names in
 	// Forward, which dispatch sets for each attempt from the channel's profile.
-	Header    http.Header
-	Forward   []string
+	Header  http.Header
+	Forward []string
+	// Queued is the time the request waited in the fair queue (dispatch adds each wait). It is not the
+	// gateway's own work: the overhead leaves it out and the log shows it as ms.queue.
+	Queued    time.Duration
 	OnBody    func(rc *RequestContext, body []byte)
 	Capture   int
 	Answer    []byte

@@ -128,7 +128,9 @@ func (s *call) run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reques
 // trace records when the connection was obtained and whether it came from the pool.
 func (s *call) trace(rc *reqctx.RequestContext) *httptrace.ClientTrace {
 	return &httptrace.ClientTrace{GetConn: func(string) {
-		rc.Marks.Set(reqctx.UpGetConn, s.Clock.Now())
+		now := s.Clock.Now()
+		rc.Marks.SetOnce(reqctx.UpSend, now)
+		rc.Marks.Set(reqctx.UpGetConn, now)
 	}, GotConn: func(info httptrace.GotConnInfo) {
 		rc.Marks.Set(reqctx.UpConn, s.Clock.Now())
 		if info.Reused {

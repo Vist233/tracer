@@ -62,6 +62,7 @@ func TestFullRequestLineAndMetrics(t *testing.T) {
 	at := func(m reqctx.Mark, ms int) { rc.Marks.Set(m, t0.Add(time.Duration(ms)*time.Millisecond)) }
 	at(reqctx.Recv, 0)
 	at(reqctx.BodyRead, 1)
+	at(reqctx.UpSend, 2)
 	at(reqctx.UpGetConn, 2)
 	at(reqctx.UpEvent, 100)
 	at(reqctx.ClFirst, 101)
@@ -108,5 +109,24 @@ func TestTheLogLineHasNoBodyOrAnswer(t *testing.T) {
 		if (f.Type.Kind() == reflect.String || f.Type == reflect.TypeOf([]byte(nil))) && !allowedText[name] {
 			t.Errorf("new text field %q in the log line: check it cannot carry the body or the answer, then list it here", name)
 		}
+	}
+}
+
+// The gateway's own time leaves out the providers' and the queue's: a request that waited 2 s in the queue, had
+// a first attempt refused after 300 ms and was answered by the second, spent 0.3 ms of its own.
+func TestOverheadLeavesOutFailedAttemptsAndTheQueue(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	m := reqctx.Marks{Start: t0}
+	at := func(k reqctx.Mark, d time.Duration) { m.Set(k, t0.Add(d)) }
+	at(reqctx.BodyRead, time.Millisecond)
+	m.SetOnce(reqctx.UpSend, t0.Add(time.Millisecond+100*time.Microsecond+2*time.Second)) // after the queue
+	at(reqctx.UpGetConn, time.Millisecond+100*time.Microsecond+2*time.Second)
+	m.SetOnce(reqctx.UpSend, t0.Add(2400*time.Millisecond)) // the second attempt does not move it
+	at(reqctx.UpGetConn, 2400*time.Millisecond)
+	at(reqctx.UpEvent, 3*time.Second)
+	at(reqctx.ClFirst, 3*time.Second+200*time.Microsecond)
+	d, ok := overhead(&m, 2*time.Second)
+	if !ok || d != 300*time.Microsecond {
+		t.Fatalf("overhead %v %v, want 300µs", d, ok)
 	}
 }

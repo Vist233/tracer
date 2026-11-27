@@ -13,7 +13,8 @@ const (
 	Limited               // limits and reservation done
 	Routed                // decision made
 	Admitted              // left the admission queue
-	UpGetConn             // upstream connection asked for
+	UpSend                // the first attempt asked for an upstream connection (later attempts do not move it)
+	UpGetConn             // upstream connection asked for (the last attempt)
 	UpConn                // upstream connection ready
 	UpFirst               // response headers from upstream
 	UpEvent               // first event (or the whole non-stream answer) in hand
@@ -27,7 +28,7 @@ const (
 )
 
 var markNames = [NumMarks]string{"recv", "body_read", "parsed", "authed", "limited", "routed",
-	"admitted", "up_get_conn", "up_conn", "up_first", "up_event", "up_content", "cl_first", "cl_content", "up_last", "cl_last", "done"}
+	"admitted", "up_send", "up_get_conn", "up_conn", "up_first", "up_event", "up_content", "cl_first", "cl_content", "up_last", "cl_last", "done"}
 
 func (m Mark) String() string {
 	if m < NumMarks {
@@ -50,6 +51,13 @@ func (m *Marks) Set(k Mark, now time.Time) {
 		d = 1
 	}
 	m.at[k] = d
+}
+
+// SetOnce records m at now unless it was reached already.
+func (m *Marks) SetOnce(k Mark, now time.Time) {
+	if m.at[k] == 0 {
+		m.Set(k, now)
+	}
 }
 
 // Get returns the offset of k and whether it was reached.
