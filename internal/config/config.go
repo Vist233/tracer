@@ -143,6 +143,10 @@ type Limits struct {
 	MaxOpenRequests int64 `json:"max_open_requests"`
 	// BodyBudgetBytes caps the bytes of request bodies held in memory at once, over all requests.
 	BodyBudgetBytes int64 `json:"body_budget_bytes"`
+	// MaxSchedDelay: when the 99th percentile of the time a goroutine waits for a CPU exceeds it, new requests
+	// are refused with 503 until it is below half (BUG-87: CPU overload queues work before the open-request cap
+	// can see it). 0 turns the guard off.
+	MaxSchedDelay Duration `json:"max_sched_delay"`
 }
 
 // BytesPerTokenBound is the upper bound of JSON body bytes per token: about 4 bytes of text per
@@ -173,6 +177,7 @@ func Default() Config {
 			MaxContextTokens: 1_000_000,
 			MaxHeaderBytes:   64 << 10,
 			MaxOpenRequests:  10_000,
+			MaxSchedDelay:    D(20 * time.Millisecond),
 			BodyBudgetBytes:  256 << 20,
 		},
 		Estimate:   Estimate{ReserveBytesPerToken: 3.8, SettleBytesPerToken: 4},

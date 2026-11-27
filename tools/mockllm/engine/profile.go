@@ -94,7 +94,17 @@ var Paced = Profile{
 	BlockSize:        16,
 }
 
+// Delay60 is Instant with 60 ms before every answer: a fixed upstream delay, as other gateways' benchmarks use
+// (a mock that answers at once measures only the HTTP stacks; real providers take at least tens of ms).
+var Delay60 = func() Profile {
+	p := Instant
+	p.Name = "delay60"
+	p.RequestOverhead = 60 * time.Millisecond
+	return p
+}()
+
 var profiles = map[string]Profile{
+	Delay60.Name:     Delay60,
 	A100_35B.Name:    A100_35B,
 	RTX4090_35B.Name: RTX4090_35B,
 	Instant.Name:     Instant,

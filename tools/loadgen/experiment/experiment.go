@@ -25,15 +25,20 @@ type Spec struct {
 	Name     string        `json:"name"`
 	Mock     Mock          `json:"mock"`
 	Workload workload.Spec `json:"workload"`
-	Rates    []float64     `json:"rates"`
-	Repeats  int           `json:"repeats"`
-	WarmupS  float64       `json:"warmup_s"`
-	TTFTms   float64       `json:"target_ttft_ms"` // 0: default targets
-	TPOTms   float64       `json:"target_tpot_ms"`
-	MaxLagMS float64       `json:"max_lag_ms"`
-	Variants []Variant     `json:"variants"`
-	Capacity *Capacity     `json:"capacity,omitempty"` // search instead of fixed rates
-	KeepRaw  bool          `json:"keep_raw,omitempty"`
+	Rates    []float64     `json:"rates"` // requests per second; with closed, the number of virtual users
+	// Closed runs a closed loop (virtual users, as k6 or Locust) instead of the open loop: for numbers that
+	// compare with other gateways' published benchmarks.
+	Closed bool `json:"closed,omitempty"`
+	// NonStream sends non-stream requests.
+	NonStream bool      `json:"non_stream,omitempty"`
+	Repeats   int       `json:"repeats"`
+	WarmupS   float64   `json:"warmup_s"`
+	TTFTms    float64   `json:"target_ttft_ms"` // 0: default targets
+	TPOTms    float64   `json:"target_tpot_ms"`
+	MaxLagMS  float64   `json:"max_lag_ms"`
+	Variants  []Variant `json:"variants"`
+	Capacity  *Capacity `json:"capacity,omitempty"` // search instead of fixed rates
+	KeepRaw   bool      `json:"keep_raw,omitempty"`
 	// Expect makes the experiment a test: per variant, over all its runs.
 	Expect    map[string]Expect `json:"expect,omitempty"`
 	CooldownS float64           `json:"cooldown_s,omitempty"` // pause between runs (default 1)
@@ -138,6 +143,8 @@ func (s Spec) Validate() error {
 		return f.AtS < 0 || f.AtS >= s.Workload.DurationS || f.Backend < 0 || f.Backend >= max(s.Mock.Backends, 1) || f.Set == nil
 	}):
 		return errors.New("mock.faults: at_s must be inside the workload, backend must exist, set is required")
+	case s.Closed && s.Capacity != nil:
+		return errors.New("closed takes a list of virtual users in rates, not a capacity search")
 	case s.Capacity == nil && len(s.Rates) == 0:
 		return errors.New("rates or capacity is required")
 	case s.Capacity != nil && (len(s.Variants) != 1 || !(s.Capacity.Lo > 0) || !(s.Capacity.Hi > s.Capacity.Lo) || s.Capacity.Steps < 1 || !(s.Capacity.Good > 0)):

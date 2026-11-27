@@ -8,12 +8,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"loadgen/trace"
@@ -62,6 +65,8 @@ type Options struct {
 	// Keys are real client keys (a gateway with a store); trace key i uses Keys[i mod len]. Empty: "load-key-i",
 	// for a gateway without keys.
 	Keys []string
+	// NonStream sends "stream": false and reads one JSON answer (TTFT is then the whole answer's time).
+	NonStream bool
 }
 
 // bearer is the key a trace key index sends.
@@ -99,7 +104,7 @@ func Run(ctx context.Context, t *trace.Trace, o Options) []Result {
 		sent++
 		go func() {
 			defer func() { done <- struct{}{} }()
-			one(ctx, c, t, o, start, i, &results[i])
+			one(ctx, c, t, o, start.Add(t.Requests[i].At()), i, &results[i])
 		}()
 	}
 	for range sent {
@@ -126,10 +131,12 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func one(ctx context.Context, c *http.Client, t *trace.Trace, o Options, start time.Time, i int, res *Result) {
-	r := t.Requests[i]
+func one(ctx context.Context, c *http.Client, t *trace.Trace, o Options, plan time.Time, i int, res *Result) {
+	r := t.Requests[i%len(t.Requests)]
 	body := Body(r, o.Model, t.Header.BlockTokens, t.Header.Seed<<32^uint64(i)<<1|1)
-	plan := start.Add(r.At())
+	if o.NonStream {
+		body = nonStreamBody(body)
+	}
 	since := func() int64 { return time.Since(plan).Microseconds() }
 	ctx, cancel := context.WithDeadline(ctx, plan.Add(o.Timeout))
 	defer cancel()
@@ -161,6 +168,10 @@ func one(ctx context.Context, c *http.Client, t *trace.Trace, o Options, start t
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 			res.Class = Refused
 		}
+		return
+	}
+	if o.NonStream {
+		whole(resp.Body, o, r, since, res)
 		return
 	}
 	var first, last int64
@@ -232,4 +243,83 @@ func Body(r trace.Request, model string, blockTokens int, unique uint64) []byte 
 	b = append(b, `"}],"stream":true,"stream_options":{"include_usage":true},"max_tokens":`...)
 	b = strconv.AppendInt(b, int64(r.Out), 10)
 	return append(b, '}')
+}
+
+// nonStreamBody turns a streamed request body into a non-stream one.
+func nonStreamBody(b []byte) []byte {
+	return bytes.Replace(b, []byte(`"stream":true,"stream_options":{"include_usage":true}`), []byte(`"stream":false`), 1)
+}
+
+// whole reads a non-stream answer: one JSON object with the message and the usage.
+func whole(body io.Reader, o Options, r trace.Request, since func() int64, res *Result) {
+	var v struct {
+		Choices []struct {
+			Message struct{ Content string } `json:"message"`
+		} `json:"choices"`
+		Usage *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			Details          struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
+	}
+	err := json.NewDecoder(body).Decode(&v)
+	res.TotalUS = since()
+	res.TTFTUS = res.TotalUS
+	switch {
+	case err != nil:
+		res.Class, res.Detail = errClass(err)
+	case v.Usage == nil || len(v.Choices) == 0:
+		res.Class, res.Detail = Wrong, "no usage or no choice"
+	default:
+		res.GotIn, res.GotOut, res.Cached = v.Usage.PromptTokens, v.Usage.CompletionTokens, v.Usage.Details.CachedTokens
+		if o.CheckLength && res.GotOut != r.Out {
+			res.Class, res.Detail = Wrong, fmt.Sprintf("usage %d, want %d", res.GotOut, r.Out)
+		} else {
+			res.Class = OK
+		}
+	}
+}
+
+// RunClosed is the closed loop other gateways' benchmarks use (k6 or Locust virtual users): vus clients, each
+// sending the next request as soon as its last answer ended, for d. Requests are taken from the trace in order
+// and cycled; AtUS is the actual send time and LagUS 0 (a closed loop has no plan to be late for). Its weakness is
+// that a slow server slows the clients and hides its queue (coordinated omission): use it to compare with
+// published numbers, and the open loop (Run) for our own judgement.
+func RunClosed(ctx context.Context, t *trace.Trace, o Options, vus int, d time.Duration) []Result {
+	if o.Timeout == 0 {
+		o.Timeout = 5 * time.Minute
+	}
+	dl := &net.Dialer{Timeout: 10 * time.Second}
+	tr := &http.Transport{DialContext: dl.DialContext, MaxIdleConnsPerHost: 1 << 16, IdleConnTimeout: time.Minute,
+		DisableCompression: true}
+	defer tr.CloseIdleConnections()
+	c := &http.Client{Transport: tr}
+	start := time.Now()
+	end := start.Add(d)
+	var next atomic.Int64
+	per := make([][]Result, vus) // each client appends only to its own slice
+	var wg sync.WaitGroup
+	for k := range vus {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil && time.Now().Before(end) {
+				i := int(next.Add(1) - 1)
+				plan := time.Now()
+				res := Result{Index: i, AtUS: plan.Sub(start).Microseconds(), Class: NetErr}
+				r := t.Requests[i%len(t.Requests)]
+				res.In, res.Out = r.In, r.Out
+				one(ctx, c, t, o, plan, i, &res)
+				per[k] = append(per[k], res)
+			}
+		}()
+	}
+	wg.Wait()
+	var out []Result
+	for _, rs := range per {
+		out = append(out, rs...)
+	}
+	return out
 }

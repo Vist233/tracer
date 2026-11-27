@@ -15,7 +15,9 @@ package main
 // shows by name.
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -34,6 +36,7 @@ import (
 	"time"
 
 	"github.com/Vist233/tracer/internal/config"
+	"github.com/Vist233/tracer/internal/journal"
 )
 
 type moneyGW struct {
@@ -114,12 +117,13 @@ func TestStressDMoney(t *testing.T) {
 		cfg.Timeouts.KeyReload = config.D(time.Second)
 		cfg.Limits.MaxOpenRequests = 20_000
 		cfg.RequestLog.Dir = filepath.Join(dir, g.instance)
+		cfg.Journal.Dir = filepath.Join(dir, "journal") // both gateways, and gw2's two boots, share it
 		js, _ := json.Marshal(cfg)
 		g.config = filepath.Join(dir, g.instance+".json")
 		if err := os.WriteFile(g.config, js, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		g.env = []string{"TRACER_PG_URL=" + url, "TRACER_REDIS_URL=" + redisURL, "TRACER_ADMIN=" + adminToken}
+		g.env = []string{"TRACER_PG_URL=" + url, "TRACER_REDIS_URL=" + redisURL, "TRACER_ADMIN=" + adminToken, "TRACER_JOURNAL_KEY=" + stressJournalKey}
 		g.start(t, bin)
 		gws[i] = g
 	}
@@ -153,9 +157,18 @@ func TestStressDMoney(t *testing.T) {
 		want(201)(adm("POST", "/admin/keys", `{"account_id":2,"name":"big"}`))["key"].(string),
 		want(201)(adm("POST", "/admin/keys", `{"account_id":2,"name":"limited","limits":{"rpm":1200,"tpm":60000,"concurrency":8}}`))["key"].(string),
 	}
+	var waits int64 // requests sent while the keys load: the journal records them too
 	for _, g := range gws {
 		for _, k := range keys {
-			waitStatus(t, g.pub, k, 200, 10*time.Second)
+			for t0 := time.Now(); ; time.Sleep(5 * time.Millisecond) {
+				waits++
+				if call(g.pub, k, []byte(streamBody())) == 200 {
+					break
+				}
+				if time.Since(t0) > 10*time.Second {
+					t.Fatalf("key not served by %s after 10 s", g.instance)
+				}
+			}
 		}
 	}
 	initial := map[int64]int64{}
@@ -226,6 +239,10 @@ func TestStressDMoney(t *testing.T) {
 		t.Logf("%s: %s", g.instance, moneyMetrics(t, g.ops))
 	}
 	time.Sleep(2 * time.Second) // the last flush
+	var journalDropped float64
+	for _, g := range gws {
+		journalDropped += metricValue(t, g.ops, "tracer_journal_dropped_total")
+	}
 	for _, g := range gws {
 		if err := g.stop(); err != nil {
 			t.Errorf("%s exit: %v", g.instance, err)
@@ -295,6 +312,73 @@ func TestStressDMoney(t *testing.T) {
 	if bad.Load() > 0 {
 		t.Errorf("%d unexpected answers", bad.Load())
 	}
+
+	// The journal under load, two processes and a restart in one directory: every answer part has its request
+	// part, no id twice; between the answered and the sent; no prompt on disk.
+	key, _ := hex.DecodeString(stressJournalKey)
+	segs, _ := filepath.Glob(filepath.Join(dir, "journal", "*.seg"))
+	reqs, answers := map[string]int{}, map[string]int{}
+	lineOf := map[string]json.RawMessage{}
+	for _, name := range segs {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), secretPrompt) {
+			t.Errorf("%s: a prompt in plaintext", filepath.Base(name))
+		}
+		if _, err := journal.Read(bytes.NewReader(b), key, func(rec []byte) error {
+			var v struct {
+				Type, ID string
+				Line     json.RawMessage
+			}
+			json.Unmarshal(rec, &v)
+			if v.Type == "request" {
+				reqs[v.ID]++
+			} else {
+				answers[v.ID]++
+				lineOf[v.ID] = v.Line
+			}
+			return nil
+		}); err != nil {
+			t.Errorf("%s: %v", filepath.Base(name), err)
+		}
+	}
+	// A wrong key is refused before the body is read (nothing to record but the answer): the 401s of
+	// waitStatus while the keys load. Every other answer part has exactly one request part.
+	twice, noBody, paired := 0, 0, 0
+	for id, n := range answers {
+		var l struct {
+			Status    int    `json:"status"`
+			ErrorCode string `json:"error_code"`
+		}
+		json.Unmarshal(lineOf[id], &l)
+		switch {
+		case n == 1 && reqs[id] == 0 && l.Status == 401:
+			noBody++
+		case n != 1 || reqs[id] != 1:
+			twice++
+			t.Logf("journal: id %s with %d answer and %d request parts, status %d %s", id, n, reqs[id], l.Status, l.ErrorCode)
+		default:
+			paired++
+		}
+	}
+	for id := range reqs {
+		if answers[id] == 0 {
+			twice++
+		}
+	}
+	t.Logf("journal: %d segments, %d pairs, %d refused keys without a body, %d unpaired or twice, %d dropped", len(segs), paired, noBody, twice, int(journalDropped))
+	if journalDropped == 0 && (twice > 0 || int64(paired) < answered || int64(paired+noBody) > sent.Load()+waits) {
+		t.Errorf("journal: %d pairs and %d without a body (%d unpaired or twice) for %d answered of %d sent (+%d while keys loaded)", paired, noBody, twice, answered, sent.Load(), waits)
+	}
+}
+
+const stressJournalKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func metricValue(t *testing.T, ops, name string) float64 {
+	v, _ := strconv.ParseFloat(metric(t, ops, name), 64)
+	return v
 }
 
 // moneyCall sends one request of a random kind and says whether it was a whole stream (usage and [DONE] seen).

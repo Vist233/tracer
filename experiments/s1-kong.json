@@ -1,0 +1,38 @@
+{
+  "name": "S1 (Kong's method): closed loop, virtual users, 1,000 prompt tokens, non-stream, instant upstream; rates are virtual users",
+  "mock": {
+    "profile": "instant"
+  },
+  "repeats": 1,
+  "warmup_s": 10,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 90,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 1000,
+    "fixed_out": 16
+  },
+  "rates": [
+    50,
+    100,
+    200,
+    400
+  ],
+  "target_ttft_ms": 1000,
+  "target_tpot_ms": 220,
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ],
+  "closed": true,
+  "non_stream": true
+}

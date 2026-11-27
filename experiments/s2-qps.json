@@ -1,0 +1,40 @@
+{
+  "name": "S2 (TensorZero's method): open loop at fixed rates, non-stream short requests, instant upstream",
+  "mock": {
+    "profile": "instant"
+  },
+  "repeats": 1,
+  "warmup_s": 5,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 30,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 64,
+    "fixed_out": 16
+  },
+  "rates": [
+    1000,
+    2000,
+    4000,
+    6000,
+    8000,
+    10000,
+    12000
+  ],
+  "target_ttft_ms": 1000,
+  "target_tpot_ms": 220,
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ],
+  "non_stream": true
+}

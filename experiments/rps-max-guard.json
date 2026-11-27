@@ -1,0 +1,39 @@
+{
+  "name": "Pure ceiling with the overload guard (BUG-87): short streamed requests against an instant upstream, open loop, 2,000 to 12,000 per second (gateway alone on 4 vCPU = 2 cores, 3.5 GB; client and mock on 8 vCPU)",
+  "mock": {
+    "profile": "instant"
+  },
+  "repeats": 1,
+  "rates": [
+    2000,
+    4000,
+    5000,
+    6000,
+    8000,
+    10000,
+    12000
+  ],
+  "warmup_s": 5,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 30,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 64,
+    "fixed_out": 16
+  },
+  "target_ttft_ms": 1000,
+  "target_tpot_ms": 220,
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ]
+}

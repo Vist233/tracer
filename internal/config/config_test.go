@@ -186,8 +186,8 @@ func TestSettingsAreFew(t *testing.T) {
 		}
 	}
 	walk(v, "")
-	if n != 28 { // 15, store (4: D-58, D-62), journal (6) and queue (3: D-60)
-		t.Fatalf("%d settings, the list has 28: %s", n, b)
+	if n != 29 { // 15, store (4: D-58, D-62), journal (6), queue (3: D-60), max_sched_delay (BUG-87)
+		t.Fatalf("%d settings, the list has 29: %s", n, b)
 	}
 }
 

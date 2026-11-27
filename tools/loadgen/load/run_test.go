@@ -218,3 +218,56 @@ func TestKeysMapTraceKeysOntoRealKeys(t *testing.T) {
 		}
 	}
 }
+
+// A non-stream server: one JSON object. The runner sends "stream": false and reads the usage.
+func TestNonStream(t *testing.T) {
+	var streamed atomic.Int64
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Stream    bool
+			MaxTokens int `json:"max_tokens"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		if q.Stream {
+			streamed.Add(1)
+		}
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":10,"completion_tokens":%d}}`, q.MaxTokens)
+	}))
+	t.Cleanup(s.Close)
+	rs := Run(context.Background(), uniform(t, 50, 1, 16, 5), Options{URL: s.URL, Model: "m", CheckLength: true, NonStream: true})
+	for _, r := range rs {
+		if r.Class != OK || r.GotOut != 5 || r.TTFTUS == 0 || r.TTFTUS != r.TotalUS {
+			t.Fatalf("%+v", r)
+		}
+	}
+	if streamed.Load() != 0 {
+		t.Fatalf("%d requests asked for a stream", streamed.Load())
+	}
+}
+
+// The closed loop keeps exactly vus requests in flight and stops after the duration.
+func TestClosedLoop(t *testing.T) {
+	var open, most atomic.Int64
+	s := serve(t, func(*http.Request, reqBody) {
+		n := open.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		time.Sleep(5 * time.Millisecond)
+		open.Add(-1)
+	})
+	start := time.Now()
+	rs := RunClosed(context.Background(), uniform(t, 10, 1, 16, 3), Options{URL: s.URL, Model: "m", CheckLength: true}, 4, 300*time.Millisecond)
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("ran %v for 300 ms", d)
+	}
+	if most.Load() != 4 || len(rs) < 40 {
+		t.Fatalf("at most %d at once, %d requests", most.Load(), len(rs))
+	}
+	seen := map[int]bool{}
+	for _, r := range rs {
+		if r.Class != OK || seen[r.Index] {
+			t.Fatalf("%+v (index seen before: %v)", r, seen[r.Index])
+		}
+		seen[r.Index] = true
+	}
+}

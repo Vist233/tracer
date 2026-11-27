@@ -78,7 +78,7 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 	if err := ready(ctx, mockAdmin+"/mock/stats"); err != nil {
 		return run, nil, fmt.Errorf("mock: %w", err)
 	}
-	opt := load.Options{URL: mockURL, Model: "qwen3.6", CheckLength: true}
+	opt := load.Options{URL: mockURL, Model: "qwen3.6", CheckLength: true, NonStream: s.NonStream}
 	var gw *exec.Cmd
 	samples := make(chan Usage, 1)
 	watch, endWatch := context.WithCancel(ctx)
@@ -101,7 +101,11 @@ func (p Procs) Exec(ctx context.Context, s Spec, v Variant, rate float64, repeat
 	faults, endFaults := context.WithCancel(ctx)
 	faulted := make(chan error, 1)
 	go func() { faulted <- inject(faults, s.Mock.Faults) }()
-	raw = load.Run(ctx, t, opt)
+	if s.Closed {
+		raw = load.RunClosed(ctx, t, opt, int(rate), secs(s.Workload.DurationS))
+	} else {
+		raw = load.Run(ctx, t, opt)
+	}
 	endFaults()
 	if err := <-faulted; err != nil {
 		return run, nil, err

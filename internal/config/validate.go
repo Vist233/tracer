@@ -83,6 +83,9 @@ func (c *Config) Validate() error {
 	if l.MaxOpenRequests <= 0 {
 		bad("limits.max_open_requests", "must be positive")
 	}
+	if l.MaxSchedDelay < 0 {
+		bad("limits.max_sched_delay", "must not be negative (0 turns the guard off)")
+	}
 	if l.BodyBudgetBytes < l.MaxBodyBytes {
 		bad("limits.body_budget_bytes", "smaller than max_body_bytes (%d < %d): the largest request could never be admitted", l.BodyBudgetBytes, l.MaxBodyBytes)
 	}

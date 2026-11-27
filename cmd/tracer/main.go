@@ -161,6 +161,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 	}
 	reg.GaugeFunc("tracer_open_requests", "Requests in progress.", func() float64 { return float64(srv.OpenRequests()) })
 	reg.GaugeFunc("tracer_body_bytes", "Request-body bytes held in memory (budget D-41).", func() float64 { return float64(srv.BodyBytes()) })
+	reg.GaugeFunc("tracer_sched_wait_p99_seconds", "99th percentile of the time a goroutine waited for a CPU, last sample (overload guard, BUG-87).", func() float64 { _, p, _ := srv.Overload(); return p.Seconds() })
+	reg.GaugeFunc("tracer_shed_total", "Requests refused because the process was out of CPU (overload guard, BUG-87).", func() float64 { _, _, n := srv.Overload(); return float64(n) })
 	reg.GaugeFunc("tracer_places_resting", "Places (a channel, or a model on one) resting after refusals now.", func() float64 {
 		return float64(resting(d, clk.Now()))
 	})

@@ -1,0 +1,35 @@
+{
+  "name": "S4 (third-party comparisons): 10 concurrent clients, non-stream, instant upstream; rate is clients",
+  "mock": {
+    "profile": "instant"
+  },
+  "repeats": 1,
+  "warmup_s": 5,
+  "workload": {
+    "workload": "fixed",
+    "arrivals": "poisson",
+    "duration_s": 40,
+    "seed": 1,
+    "max_tokens": 0,
+    "keys": 100,
+    "ips": 100,
+    "fixed_in": 64,
+    "fixed_out": 16
+  },
+  "rates": [
+    10
+  ],
+  "target_ttft_ms": 1000,
+  "target_tpot_ms": 220,
+  "variants": [
+    {
+      "name": "direct",
+      "direct": true
+    },
+    {
+      "name": "gateway"
+    }
+  ],
+  "closed": true,
+  "non_stream": true
+}

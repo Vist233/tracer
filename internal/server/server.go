@@ -55,6 +55,8 @@ type Server struct {
 
 	open     atomic.Int64
 	draining atomic.Bool
+	guard    *guard // nil: off
+	stop     chan struct{}
 
 	baseCtx    context.Context
 	cancelBase context.CancelFunc
@@ -81,7 +83,10 @@ func New(opt Options) (*Server, error) {
 		opt.OnDone = func(*reqctx.RequestContext) {}
 	}
 	cfg := opt.Config
-	s := &Server{opt: opt, cfg: cfg, serveErr: make(chan error, 3)}
+	s := &Server{opt: opt, cfg: cfg, serveErr: make(chan error, 3), stop: make(chan struct{})}
+	if d := cfg.Limits.MaxSchedDelay.Std(); d > 0 {
+		s.guard = &guard{limit: d}
+	}
 	s.budget.limit = cfg.Limits.BodyBudgetBytes
 	for _, c := range cfg.TrustedProxies {
 		p, err := netip.ParsePrefix(c)
@@ -139,6 +144,21 @@ func (s *Server) Start() error {
 			}
 		}()
 	}
+	if s.guard != nil {
+		go func() { // the overload guard (BUG-87), stopped by Shutdown
+			t := time.NewTicker(guardPeriod)
+			defer t.Stop()
+			s.guard.sample() // the baseline
+			for {
+				select {
+				case <-t.C:
+					s.guard.sample()
+				case <-s.stop:
+					return
+				}
+			}
+		}()
+	}
 	s.opt.Logger.Info("listening", "public", s.lnPublic.Addr().String(),
 		"admin", s.lnAdmin.Addr().String(), "ops", s.lnOps.Addr().String())
 	return nil
@@ -160,7 +180,9 @@ const cancelGrace = 2 * time.Second
 // streams finish until the drain deadline, then cancel the rest (which cancels their upstream
 // requests, so GPUs stop working for them), then close the private listeners.
 func (s *Server) Shutdown() error {
-	s.draining.Store(true)
+	if s.draining.Swap(true) == false {
+		close(s.stop)
+	}
 	drain := s.cfg.Timeouts.Drain.Std()
 	s.opt.Logger.Info("draining", "open_requests", s.open.Load(), "deadline", drain)
 
@@ -185,6 +207,15 @@ func (s *Server) Shutdown() error {
 
 // OpenRequests returns the number of requests in progress.
 func (s *Server) OpenRequests() int64 { return s.open.Load() }
+
+// Overload reports the overload guard's state: refusing now, the last sampled 99th-percentile CPU wait, and the
+// requests it refused (all zero when the guard is off).
+func (s *Server) Overload() (shedding bool, schedP99 time.Duration, shed int64) {
+	if s.guard == nil {
+		return false, 0, 0
+	}
+	return s.guard.shedding.Load(), time.Duration(s.guard.p99.Load()), s.guard.shed.Load()
+}
 
 // BodyBytes returns the request-body bytes currently held in memory.
 func (s *Server) BodyBytes() int64 { return s.budget.used.Load() }

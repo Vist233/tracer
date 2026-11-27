@@ -56,6 +56,11 @@ func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
 		protocol.WriteError(w, protocol.Overloaded("server is shutting down", 1))
 		return
 	}
+	if s.guard != nil && s.guard.shedding.Load() { // out of CPU: refuse before any work (BUG-87)
+		s.guard.shed.Add(1)
+		protocol.WriteError(w, protocol.Overloaded("server is out of CPU", 1))
+		return
+	}
 	if !casAdd(&s.open, 1, s.cfg.Limits.MaxOpenRequests) { // CAS: no false refusals at the cap (BUG-10)
 		protocol.WriteError(w, protocol.Overloaded("too many open requests", 1))
 		return
@@ -66,6 +71,7 @@ func (s *Server) servePublic(w http.ResponseWriter, r *http.Request) {
 	rc.Marks.Set(reqctx.Recv, now)
 	rc.ClientIP = clientIP(r, s.trusted)
 	rc.UserAgent = r.UserAgent()
+	rc.Header = r.Header
 	if s.opt.OnStart != nil {
 		s.opt.OnStart(rc)
 	}
