@@ -111,7 +111,7 @@ type Listen struct {
 	Ops    string `json:"ops"`   // loopback only
 }
 
-// Timeouts are per phase of a request (phase-1.md P1-2).
+// Timeouts are per phase of a request.
 type Timeouts struct {
 	ClientHeader    Duration `json:"client_header"`
 	ClientBody      Duration `json:"client_body"`

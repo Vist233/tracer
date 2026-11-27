@@ -1,4 +1,4 @@
--- Escrow (D-58, step-4-accounts.md §10-§11): a process holds a block of an account's money (a lease) and charges
+-- Escrow (D-58): a process holds a block of an account's money (a lease) and charges
 -- requests against it in memory; accounts.held covers every lease, so the sum of leases never exceeds a balance.
 CREATE TABLE leases (
     account_id bigint  NOT NULL REFERENCES accounts,

@@ -187,7 +187,7 @@ func TestAModelOnlyOnPlanChannelsIsNotFoundWithoutTheGrant(t *testing.T) {
 }
 
 // BUG-41: a reload that changed only a channel's model mapping kept its state: a rest learned about the old
-// upstream model held back the new one (question 3 of concurrency.md §1, like BUG-24).
+// upstream model held back the new one (like BUG-24).
 func TestBUG41ANewMappingStartsClean(t *testing.T) {
 	clk := clock.NewFake(t0)
 	s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {

@@ -1,7 +1,7 @@
 // Package auth answers one question before a request's body is read: whose key is this? It keeps the usable
 // keys in an immutable table that a background reload replaces whole, so the request path takes no lock and
 // does no I/O. Only SHA-256 hashes are kept: 256 random bits leave nothing to guess, so a slow password hash
-// would buy nothing (step-4-accounts.md §5).
+// would buy nothing.
 package auth
 
 import (

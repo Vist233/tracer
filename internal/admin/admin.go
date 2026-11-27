@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -32,7 +33,7 @@ type Channel struct {
 
 // Place is the capacity state of a channel or of one model on it (named by the channel's own model). A place
 // whose rest is over keeps RestUntil until a probe succeeds; it is resting only while RestUntil is ahead. The
-// capacity package also keeps a spent counter, left out: nothing fills it (execution-plan.md §7); the money
+// capacity package also keeps a spent counter, left out: nothing fills it; the money
 // spent per model is in GET /admin/usage.
 type Place struct {
 	Model     string     `json:"model"` // "" = the whole channel
@@ -105,6 +106,10 @@ func read(w http.ResponseWriter, r *http.Request, v any) bool {
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		fail(w, http.StatusBadRequest, "bad JSON: "+err.Error())
+		return false
+	}
+	if _, err := d.Token(); err != io.EOF {
+		fail(w, http.StatusBadRequest, "bad JSON: unexpected data after JSON object")
 		return false
 	}
 	return true
@@ -264,7 +269,7 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 	if !read(w, r, &in) {
 		return
 	}
-	if in.AccountID == 0 {
+	if in.AccountID <= 0 {
 		fail(w, http.StatusBadRequest, "account_id is required")
 		return
 	}
@@ -289,14 +294,9 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) keys(w http.ResponseWriter, r *http.Request) {
-	var account int64
-	if s := r.URL.Query().Get("account_id"); s != "" {
-		v, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			fail(w, http.StatusBadRequest, "account_id must be a number")
-			return
-		}
-		account = v
+	account, ok := number(w, r, "account_id", 0, 1, math.MaxInt64)
+	if !ok {
+		return
 	}
 	out, err := a.st.Keys(r.Context(), account)
 	if err != nil {

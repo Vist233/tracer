@@ -163,7 +163,7 @@ func TestMakefileParses(t *testing.T) {
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("make not installed")
 	}
-	cmd := exec.Command("make", "-n", "test", "race", "bench", "corpus", "fuzz", "full", "e2e")
+	cmd := exec.Command("make", "-n", "quick", "check", "release", "test", "race", "linux", "bench", "corpus", "fuzz", "full", "it", "e2e", "stress", "stress-money", "docker-test", "docker-stress", "deploy-test", "live", "live-load", "load")
 	cmd.Dir = "../.."
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("make -n failed: %v\n%s", err, out)

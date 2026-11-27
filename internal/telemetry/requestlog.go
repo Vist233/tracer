@@ -177,13 +177,17 @@ func (l *RequestLog) prune() {
 // maxBatch is the most written at once; a longer line is written alone, still whole.
 const maxBatch = 64 << 10
 
-// dayOf is the date in a log file name, "" if it has none.
+// dayOf is the date in a log file name, "" if it has none (BUG-95).
 func dayOf(name string) string {
 	const p = "requests-"
 	if !strings.HasPrefix(name, p) || len(name) < len(p)+10 {
 		return ""
 	}
-	return name[len(p) : len(p)+10]
+	d := name[len(p) : len(p)+10]
+	if _, err := time.Parse("2006-01-02", d); err != nil {
+		return ""
+	}
+	return d
 }
 
 // compressOld gzips, in the background, every plain day file at least two days older than today, and any

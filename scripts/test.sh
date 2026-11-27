@@ -24,7 +24,7 @@ note() { # one fact from the log, where there is one
 # The user-race tests, by name, so a new one named TestUsers... or ...Race... joins by itself.
 users='Users|Race|Chaos|Stress|Probe|Reload|Concurrent|Leak|Shutdown'
 fuzz() { # seconds
-  for t in jsonscan:FuzzValid jsonscan:FuzzKeys jsonscan:FuzzUnescape protocol:FuzzParseChat protocol:FuzzSSE protocol:FuzzClassifyChunk protocol:FuzzEdit provider:FuzzClassify provider:FuzzTranslate; do
+  for t in jsonscan:FuzzValid jsonscan:FuzzKeys jsonscan:FuzzUnescape protocol:FuzzParseChat protocol:FuzzSSE protocol:FuzzClassifyChunk protocol:FuzzEdit provider:FuzzClassify provider:FuzzTranslate journal:FuzzRead; do
     # "context deadline exceeded" with no failing input is the Go tool stopping late, not a finding.
     step "fuzz-${t#*:}" "go test -run '^\$' -fuzz '^${t#*:}\$' -fuzztime ${1}s ./internal/${t%:*} >$out/f.tmp 2>&1; r=\$?; cat $out/f.tmp; [ \$r = 0 ] || { grep -q 'context deadline exceeded' $out/f.tmp && ! grep -qE 'Failing input|panic' $out/f.tmp; }"
   done
@@ -41,7 +41,7 @@ if [ -x bin/tools/staticcheck ]; then
 else
   echo "staticcheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"
 fi
-step unit-race   'go test -race -short ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...)'
+step unit-race   'TRACER_PG_URL="" TRACER_REDIS_URL="" go test -race -short ./... && (cd tools/mockllm && go test -race -short ./...) && (cd tools/loadgen && go test -race -short ./...)'
 step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/tracer"
 step interleave  'go test -count=1 -run EveryInterleavingOfMoney ./internal/budget' # depth 6, 1.5 million histories, about 30 s
 step e2e         'scripts/e2e.sh'
@@ -73,7 +73,7 @@ if [ "$mode" = check ]; then
 else
   # One process per repetition: the race detector's own memory grows with repetitions.
   for cpu in 1 4 8; do for rep in 1 2 3 4 5; do
-    step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./internal/budget && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -cpu $cpu -timeout 20m ./internal/store && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/tracer"
+    step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./internal/budget ./internal/journal ./internal/auth && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -cpu $cpu -timeout 20m ./internal/store ./internal/admin && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/tracer"
   done; done
   step interleavings "TRACER_DEPTH=11 go test -count=1 -v -timeout 30m -run EveryInterleaving ./internal/capacity && TRACER_DEPTH=8 go test -count=1 -v -timeout 60m -run EveryInterleavingOfMoney ./internal/budget"
   step mutations   'scripts/mutate.sh'
@@ -91,7 +91,7 @@ else
   step bench       'scripts/bench.sh release'
   # Known vulnerabilities in the code paths we call (needs the network for the database of vulnerabilities).
   if [ -x bin/tools/govulncheck ]; then step govulncheck 'bin/tools/govulncheck ./...'; else echo "govulncheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"; fi
-  # Coverage, reported per package, no threshold: it shows branches nobody tests (testing.md §4). With the
+  # Coverage, reported per package, no threshold: it shows branches nobody tests. With the
   # stores when available.
   step coverage    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -short -count=1 -coverpkg=./internal/...,./cmd/... -coverprofile=$out/cover.out ./internal/... ./cmd/... >$out/cover-test.log 2>&1 || { cat $out/cover-test.log; exit 1; }; go tool cover -func=$out/cover.out | tail -1"
   if docker info >/dev/null 2>&1; then

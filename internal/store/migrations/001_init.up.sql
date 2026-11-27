@@ -1,5 +1,5 @@
 -- Money is in micro-dollars (bigint), never floating point. The database refuses nonsense on its own: a bug in
--- Go must not become money (step-4-accounts.md §3).
+-- Go must not become money.
 CREATE TABLE accounts (
     id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name       text        NOT NULL UNIQUE,

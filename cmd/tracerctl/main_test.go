@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,5 +164,118 @@ func TestJournalRead(t *testing.T) {
 	}
 	if err := journalCmd([]string{"write"}, env, &out, &errOut); err == nil {
 		t.Fatal("an unknown journal command was accepted")
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, io.ErrShortWrite }
+
+// BUG-92: journal read must accept -key-file after the segment path (like BUG-45), surface write/flush errors,
+// audit must validate its numeric limit, and account add must reject unknown extra arguments.
+func TestBUG92TracerctlPeripheralValidation(t *testing.T) {
+	dir := t.TempDir()
+	hexKey := strings.Repeat("0d", 32)
+	key, _ := hex.DecodeString(hexKey)
+	keyFile := filepath.Join(dir, "j.key")
+	if err := os.WriteFile(keyFile, []byte(hexKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.New(journal.Options{Dir: dir, Key: key, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Write([]byte(`{"type":"request","id":"x"}`))
+	j.Close(time.Second)
+	names, _ := filepath.Glob(filepath.Join(dir, "*.seg"))
+
+	// Flag after positional segment argument.
+	var out, errOut bytes.Buffer
+	if err := journalCmd([]string{"read", names[0], "-key-file", keyFile}, func(string) string { return "" }, &out, &errOut); err != nil {
+		t.Fatalf("journal read with trailing -key-file failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"id":"x"`) {
+		t.Fatalf("unexpected output %q", out.String())
+	}
+	// Write/flush error must not exit nil.
+	if err := journalCmd([]string{"read", "-key-file", keyFile, names[0]}, func(string) string { return "" }, failWriter{}, &errOut); err == nil {
+		t.Fatal("journalCmd ignored stdout write/flush error")
+	}
+	// audit validates numeric limit.
+	for _, bad := range []string{"audit abc", "audit 10&foo=bar", "audit 0", "audit -5", "audit 10 extra"} {
+		if _, _, _, _, err := request(strings.Fields(bad)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	// account add rejects unknown extra arg (typo for owner).
+	for _, bad := range []string{"account add alice ownr", "account add alice owner extra"} {
+		if _, _, _, _, err := request(strings.Fields(bad)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestPeripheralCLIEdgeCases(t *testing.T) {
+	// Key add flags: expires, channels, invalid limits, invalid expires; key list all; audit default.
+	method, path, body, _, err := request(strings.Fields("key add 1 bot -channels c1,c2 -expires 2030-01-02T03:04:05Z"))
+	if err != nil || method != "POST" || path != "/admin/keys" || !strings.Contains(string(body), `"channels":["c1","c2"]`) || !strings.Contains(string(body), `"expires_at":"2030-01-02T03:04:05Z"`) {
+		t.Fatalf("key add with expires/channels: %s %s %s %v", method, path, body, err)
+	}
+	if method, path, _, _, err := request(strings.Fields("key list")); err != nil || method != "GET" || path != "/admin/keys" {
+		t.Fatalf("key list all: %s %s %v", method, path, err)
+	}
+	if method, path, _, _, err := request(strings.Fields("audit")); err != nil || method != "GET" || path != "/admin/audit?limit=100" {
+		t.Fatalf("audit default: %s %s %v", method, path, err)
+	}
+	for _, bad := range []string{
+		"key add 1 -limits not-json",
+		"key add 1 -expires not-a-date",
+		"key list abc",
+		"key revoke abc",
+	} {
+		if _, _, _, _, err := request(strings.Fields(bad)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+
+	// Journal CLI edge cases: torn frame warning on errOut, missing file, bad key file, no segments.
+	dir := t.TempDir()
+	hexKey := strings.Repeat("0e", 32)
+	key, _ := hex.DecodeString(hexKey)
+	j, err := journal.New(journal.Options{Dir: dir, Key: key, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Write([]byte(`{"type":"request","id":"ok1"}`))
+	j.Close(time.Second)
+	names, _ := filepath.Glob(filepath.Join(dir, "*.seg"))
+	f, err := os.OpenFile(names[0], os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write([]byte{0, 0, 0, 50, 1, 2, 3, 4, 9}) // truncated trailing frame
+	f.Close()
+
+	env := func(n string) string {
+		if n == "TRACER_JOURNAL_KEY" {
+			return hexKey
+		}
+		return ""
+	}
+	var out, errOut bytes.Buffer
+	if err := journalCmd([]string{"read", names[0]}, env, &out, &errOut); err != nil {
+		t.Fatalf("torn segment read failed: %v", err)
+	}
+	if !strings.Contains(out.String(), `"id":"ok1"`) || !strings.Contains(errOut.String(), "torn") {
+		t.Fatalf("out=%q errOut=%q", out.String(), errOut.String())
+	}
+	if err := journalCmd([]string{"read"}, env, &out, &errOut); err == nil {
+		t.Fatal("journal read without segment accepted")
+	}
+	if err := journalCmd([]string{"read", filepath.Join(dir, "missing.seg")}, env, &out, &errOut); err == nil {
+		t.Fatal("missing segment accepted")
+	}
+	if err := journalCmd([]string{"read", "-key-file", filepath.Join(dir, "nope.key"), names[0]}, env, &out, &errOut); err == nil {
+		t.Fatal("missing key-file accepted")
 	}
 }

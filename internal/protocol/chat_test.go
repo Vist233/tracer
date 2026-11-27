@@ -141,7 +141,7 @@ func benchChatBody(kb int) []byte {
 	return b
 }
 
-// BenchmarkParseChat8K: an 8K-token request (about 32 KB). Budget: 50 µs (execution-plan 1.3).
+// BenchmarkParseChat8K: an 8K-token request (about 32 KB). Budget: 50 µs.
 func BenchmarkParseChat8K(b *testing.B) {
 	data := benchChatBody(32)
 	b.SetBytes(int64(len(data)))

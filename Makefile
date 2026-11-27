@@ -33,14 +33,14 @@ vet:
 
 unit:
 	$(GO) test -race -short ./...
-	cd tools/mockllm && $(GO) test -race ./...
-	cd tools/loadgen && $(GO) test -race ./...
+	cd tools/mockllm && $(GO) test -race -short ./...
+	cd tools/loadgen && $(GO) test -race -short ./...
 
 ## race: the concurrency-heavy packages again and again under the race detector, on 1, 4 and 8
 ## CPUs (different thread counts reshuffle scheduling and expose timing-dependent races)
 RACECOUNT ?= 5
 race:
-	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./internal/budget ./internal/store ./cmd/tracer
+	$(GO) test -race -count=$(RACECOUNT) -cpu 1,4,8 -timeout 30m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./internal/budget ./internal/journal ./internal/auth ./internal/store ./internal/admin ./cmd/tracer
 
 ## linux: the deployment target builds and vets cleanly for Linux (amd64 and arm64)
 linux:
@@ -70,13 +70,20 @@ fuzz:
 	$(GO) test -run '^$$' -fuzz '^FuzzClassify$$' -fuzztime $(FUZZTIME) ./internal/provider
 	$(GO) test -run '^$$' -fuzz '^FuzzTranslate$$' -fuzztime $(FUZZTIME) ./internal/provider
 	$(GO) test -run '^$$' -fuzz '^FuzzSSE$$' -fuzztime $(FUZZTIME) ./internal/protocol
+	$(GO) test -run '^$$' -fuzz '^FuzzRead$$' -fuzztime $(FUZZTIME) ./internal/journal
 
 ## full: the release / end-of-module check: everything above, all modules together
 full: test linux race fuzz corpus e2e
 	scripts/bench.sh $(NAME)
 
+## it: integration tests with PostgreSQL and Redis (requires make stores or TRACER_PG_URL/TRACER_REDIS_URL)
 it:
-	@echo "make it: integration tests with PostgreSQL and Redis arrive in step 4.1"; exit 1
+	TRACER_PG_URL=$${TRACER_PG_URL:-postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable} \
+	TRACER_REDIS_URL=$${TRACER_REDIS_URL:-redis://127.0.0.1:16379/0} \
+	$(GO) test -race -count=1 -v ./internal/store ./internal/admin
+	TRACER_PG_URL=$${TRACER_PG_URL:-postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable} \
+	TRACER_REDIS_URL=$${TRACER_REDIS_URL:-redis://127.0.0.1:16379/0} \
+	$(GO) test -race -count=1 -v -run 'WithTheDatabase|ShareRedis' ./cmd/tracer
 
 ## e2e: real gateway + mockllm binaries over TCP (ports 18100-18190)
 e2e:

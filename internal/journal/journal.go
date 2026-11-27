@@ -83,6 +83,9 @@ func New(o Options) (*Journal, error) {
 	if len(o.Key) != 32 {
 		return nil, errors.New("journal: the key must be 32 bytes")
 	}
+	if o.Now == nil {
+		return nil, errors.New("journal: Now clock is required")
+	}
 	if o.QueueBytes <= 0 {
 		o.QueueBytes = 64 << 20
 	}
@@ -290,8 +293,13 @@ func (j *Journal) prune() {
 	sort.Strings(names)
 	for _, name := range names {
 		base := strings.TrimSuffix(filepath.Base(name), ".seg")
-		if i := strings.LastIndexByte(base, '-'); i >= 0 && base[i+1:] < cut {
-			_ = os.Remove(name)
+		if i := strings.LastIndexByte(base, '-'); i >= 0 {
+			hour := base[i+1:]
+			if len(hour) == 10 {
+				if _, err := time.Parse("2006010215", hour); err == nil && hour < cut {
+					_ = os.Remove(name)
+				}
+			}
 		}
 	}
 }

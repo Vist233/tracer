@@ -118,6 +118,9 @@ func (j *Journal) loadKey(getenv func(string) string) error {
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
+		if j.KeyFile != "" {
+			return fmt.Errorf("config: %s: the journal key must be 64 hex digits", from)
+		}
 		j.Off = "no key (journal.key_file, or the environment variable " + j.KeyEnv + ")"
 		return nil
 	}

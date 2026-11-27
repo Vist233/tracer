@@ -76,7 +76,10 @@ func run(args []string, token string, out, errOut io.Writer) error {
 		return err
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
 	var pretty bytes.Buffer
 	if json.Indent(&pretty, b, "", "  ") == nil {
 		b = pretty.Bytes()
@@ -101,7 +104,7 @@ func request(a []string) (method, path string, body []byte, note string, err err
 	enc := func(v any) []byte { b, _ := json.Marshal(v); return b }
 	switch at(0) + " " + at(1) {
 	case "account add":
-		if at(2) == "" {
+		if at(2) == "" || len(a) > 4 || (len(a) == 4 && a[3] != "owner") {
 			return "", "", nil, "", errors.New("account add NAME [owner]")
 		}
 		return "POST", "/admin/accounts", enc(map[string]any{"name": at(2), "owner": at(3) == "owner"}), "", nil
@@ -211,8 +214,14 @@ func request(a []string) (method, path string, body []byte, note string, err err
 		return "GET", "/admin/channels", nil, "", nil
 	}
 	if at(0) == "audit" {
+		if len(a) > 2 {
+			return "", "", nil, "", errors.New("audit [N]")
+		}
 		n := "100"
 		if at(1) != "" {
+			if v, err := num(at(1)); err != nil || v < 1 {
+				return "", "", nil, "", errors.New("audit [N]")
+			}
 			n = at(1)
 		}
 		return "GET", "/admin/audit?limit=" + n, nil, "", nil
@@ -262,7 +271,8 @@ func journalCmd(args []string, getenv func(string) string, out, errOut io.Writer
 	}
 	fs := flag.NewFlagSet("journal read", flag.ContinueOnError)
 	keyFile := fs.String("key-file", "", "file with the key (64 hex digits); default: TRACER_JOURNAL_KEY")
-	if err := fs.Parse(args[1:]); err != nil {
+	files, err := parse(fs, args[1:])
+	if err != nil {
 		return err
 	}
 	text := getenv("TRACER_JOURNAL_KEY")
@@ -277,18 +287,19 @@ func journalCmd(args []string, getenv func(string) string, out, errOut io.Writer
 	if err != nil || len(key) != 32 {
 		return errors.New("the journal key must be 64 hex digits (-key-file or TRACER_JOURNAL_KEY)")
 	}
-	if fs.NArg() == 0 {
+	if len(files) == 0 {
 		return errors.New("no segment named")
 	}
 	w := bufio.NewWriter(out)
-	defer w.Flush()
-	for _, name := range fs.Args() {
+	for _, name := range files {
 		f, err := os.Open(name)
 		if err != nil {
 			return err
 		}
 		torn, err := journal.Read(f, key, func(rec []byte) error {
-			w.Write(rec)
+			if _, err := w.Write(rec); err != nil {
+				return err
+			}
 			return w.WriteByte('\n')
 		})
 		f.Close()
@@ -299,5 +310,5 @@ func journalCmd(args []string, getenv func(string) string, out, errOut io.Writer
 			fmt.Fprintf(errOut, "%s: the last frame was torn (a crash while writing); the records before it are printed\n", name)
 		}
 	}
-	return nil
+	return w.Flush()
 }

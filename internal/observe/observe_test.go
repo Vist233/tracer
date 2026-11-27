@@ -129,4 +129,59 @@ func TestOverheadLeavesOutFailedAttemptsAndTheQueue(t *testing.T) {
 	if !ok || d != 300*time.Microsecond {
 		t.Fatalf("overhead %v %v, want 300µs", d, ok)
 	}
+	// Queued larger than in clamps to 0 rather than going negative.
+	if d, ok := overhead(&m, 10*time.Second); !ok || d != 200*time.Microsecond {
+		t.Fatalf("overhead clamped %v %v, want 200µs", d, ok)
+	}
+}
+
+type memJournal struct{ recs [][]byte }
+
+func (m *memJournal) Write(rec []byte) bool {
+	cp := append([]byte(nil), rec...)
+	m.recs = append(m.recs, cp)
+	return true
+}
+
+func TestJournalBodyAndAnswerCapture(t *testing.T) {
+	r, _ := newRec(t)
+	t0 := time.Now()
+	rc := reqctx.New("req-1", t0)
+	// No-op when journal is nil.
+	r.Body(rc, []byte(`{"hi":1}`))
+
+	mj := &memJournal{}
+	r.UseJournal(mj)
+	rc.ClientIP = netip.MustParseAddr("198.51.100.4")
+	rc.UserAgent = "test-agent"
+	rc.Who = &reqctx.Principal{KeyID: 11, AccountID: 22}
+	rc.Capture = 4
+	rc.OnBody = r.Body
+	rc.SetBody([]byte(`{"messages":[]}`), func() {})
+	rc.Keep([]byte("hello world"))
+	rc.Queued = 250 * time.Millisecond
+	rc.Outcome = reqctx.Outcome{Status: 200}
+	r.Done(rc)
+
+	if len(mj.recs) != 2 {
+		t.Fatalf("journal records = %d, want 2", len(mj.recs))
+	}
+	var reqRec map[string]any
+	if err := json.Unmarshal(mj.recs[0], &reqRec); err != nil {
+		t.Fatal(err)
+	}
+	if reqRec["type"] != "request" || reqRec["client_ip"] != "198.51.100.4" || reqRec["key_id"] != 11.0 || reqRec["account_id"] != 22.0 {
+		t.Fatalf("request record: %s", mj.recs[0])
+	}
+	var ansRec map[string]any
+	if err := json.Unmarshal(mj.recs[1], &ansRec); err != nil {
+		t.Fatal(err)
+	}
+	if ansRec["type"] != "answer" || ansRec["answer"] != "hell" || ansRec["answer_cut"] != true {
+		t.Fatalf("answer record: %s", mj.recs[1])
+	}
+	line := string(r.line(rc))
+	if !strings.Contains(line, `"queue":250`) {
+		t.Fatalf("missing queue ms in log line: %s", line)
+	}
 }

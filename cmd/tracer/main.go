@@ -1,4 +1,4 @@
-// Command gateway is the composition root (design.md P6): it reads the configuration, builds every
+// Command gateway is the composition root: it reads the configuration, builds every
 // module, puts the stages in order, starts the listeners, and shuts everything down in order.
 // It contains wiring only; no request logic lives here.
 package main

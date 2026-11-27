@@ -40,3 +40,12 @@ func TestParseLimitsReadsAndRefuses(t *testing.T) {
 		}
 	}
 }
+
+// BUG-89: ParseLimits stopped after the first JSON value and ignored trailing data.
+func TestBUG89ParseLimitsRejectsTrailingData(t *testing.T) {
+	for _, in := range []string{`{"rpm":10}}`, `{"rpm":10}{"rpm":20}`, `{"rpm":10} trailing`, `null {}`} {
+		if _, err := ParseLimits([]byte(in)); err == nil {
+			t.Errorf("ParseLimits accepted trailing data: %s", in)
+		}
+	}
+}

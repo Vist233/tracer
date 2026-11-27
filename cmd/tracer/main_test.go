@@ -40,6 +40,10 @@ func start(t *testing.T, upstreamURL string, tweak func(*config.Config)) *gw {
 	cfg.Channels = []config.Channel{{ID: "fake", BaseURL: upstreamURL, Profile: json.RawMessage(`"openai"`), Models: map[string]string{"qwen3.6": "qwen3.6"}}}
 	cfg.Routing = map[string][]string{"qwen3.6": {"fake"}}
 	cfg.Timeouts.Drain = config.D(2 * time.Second)
+	// Disable the process-wide CPU scheduler overload guard in tests by default: under -race on shared CI
+	// runners, parallel test packages can push /sched/latencies past 20 ms and return spurious 503s (BUG-88).
+	// Tests of the guard itself opt in via tweak.
+	cfg.Limits.MaxSchedDelay = 0
 	g := &gw{logDir: t.TempDir(), reload: make(chan func() (config.Config, error))}
 	cfg.RequestLog.Dir = g.logDir
 	if tweak != nil {

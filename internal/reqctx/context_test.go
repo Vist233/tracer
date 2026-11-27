@@ -1,6 +1,7 @@
 package reqctx
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -53,5 +54,52 @@ func TestMarksAndDerived(t *testing.T) {
 	}
 	if Done.String() != "done" || NumMarks.String() != "unknown" {
 		t.Fatal("mark names")
+	}
+}
+
+func TestResponseStartedWhoKeepAndReleaseBody(t *testing.T) {
+	rc := New("id", time.Now())
+	if rc.Response.Started() {
+		t.Fatal("fresh response reported started")
+	}
+	rc.Response.Status = 200
+	if !rc.Response.Started() {
+		t.Fatal("response with status 200 not started")
+	}
+	if WhoFrom(context.Background()) != nil {
+		t.Fatal("empty context had principal")
+	}
+	p := &Principal{KeyID: 7, AccountID: 3}
+	if got := WhoFrom(WithWho(context.Background(), p)); got != p {
+		t.Fatalf("WhoFrom = %v, want %v", got, p)
+	}
+	// Keep is a no-op when Capture <= 0.
+	rc.Keep([]byte("ignored"))
+	if len(rc.Answer) != 0 || rc.AnswerCut {
+		t.Fatalf("Keep with Capture=0 stored %q cut=%v", rc.Answer, rc.AnswerCut)
+	}
+	rc.Capture = 5
+	rc.Keep([]byte("abc"))
+	rc.Keep([]byte("de"))
+	if string(rc.Answer) != "abcde" || rc.AnswerCut {
+		t.Fatalf("exact boundary: %q cut=%v", rc.Answer, rc.AnswerCut)
+	}
+	rc.Keep([]byte("f"))
+	if string(rc.Answer) != "abcde" || !rc.AnswerCut {
+		t.Fatalf("overflow: %q cut=%v", rc.Answer, rc.AnswerCut)
+	}
+	// SetBody + ReleaseBody invokes OnBody and release exactly once.
+	var onBodyCalls, releaseCalls int
+	rc.OnBody = func(_ *RequestContext, b []byte) {
+		onBodyCalls++
+		if string(b) != "payload" {
+			t.Errorf("OnBody got %q", b)
+		}
+	}
+	rc.SetBody([]byte("payload"), func() { releaseCalls++ })
+	rc.ReleaseBody()
+	rc.ReleaseBody()
+	if onBodyCalls != 1 || releaseCalls != 1 || rc.Body != nil {
+		t.Fatalf("onBody=%d release=%d body=%v", onBodyCalls, releaseCalls, rc.Body)
 	}
 }

@@ -13,7 +13,7 @@ import (
 // ErrClientGone reports that the client closed its connection: there is nobody to answer.
 var ErrClientGone = errors.New("client gone")
 
-// Stable error codes (phase-1.md P1-1). Clients and dashboards may depend on them; never rename.
+// Stable error codes. Clients and dashboards may depend on them; never rename.
 const (
 	CodeInvalidRequest      = "invalid_request"
 	CodeNotFound            = "not_found"

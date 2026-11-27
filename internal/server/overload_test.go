@@ -108,3 +108,80 @@ func TestGuardSeesASaturatedCPU(t *testing.T) {
 		t.Fatalf("idle again: p99 wait %v, still shedding", time.Duration(g.p99.Load()))
 	}
 }
+
+func TestPeripheralServerMethodsAndAccessors(t *testing.T) {
+	// New validation errors.
+	if _, err := New(Options{Config: testConfig()}); err == nil {
+		t.Fatal("New accepted nil Chat")
+	}
+	badCfg := testConfig()
+	badCfg.TrustedProxies = []string{"not-a-cidr"}
+	if _, err := New(Options{Config: badCfg, Chat: echo}); err == nil {
+		t.Fatal("New accepted invalid TrustedProxies")
+	}
+
+	// Guard off: Overload() returns all zeros; Shutdown() twice is idempotent; nil Admin/Models return 404;
+	// wrong HTTP methods return 405 with Allow header.
+	cfg := testConfig()
+	cfg.Limits.MaxSchedDelay = 0
+	s, err := New(Options{Config: cfg, Chat: echo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shedding, p99, shed := s.Overload(); shedding || p99 != 0 || shed != 0 {
+		t.Fatalf("guard off Overload() = %v %v %d", shedding, p99, shed)
+	}
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pub, adm, _ := s.Addrs()
+
+	resp, err := http.Get("http://" + adm + "/admin/accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("nil Admin status = %d, want 404", resp.StatusCode)
+	}
+
+	resp, err = http.Get("http://" + pub + pathModels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("nil Models status = %d, want 404", resp.StatusCode)
+	}
+
+	resp, err = http.Get("http://" + pub + pathChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 405 || resp.Header.Get("Allow") != http.MethodPost {
+		t.Fatalf("GET chat: %d Allow=%q", resp.StatusCode, resp.Header.Get("Allow"))
+	}
+
+	resp, err = http.Post("http://"+pub+pathModels, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 405 || resp.Header.Get("Allow") != http.MethodGet {
+		t.Fatalf("POST models: %d Allow=%q", resp.StatusCode, resp.Header.Get("Allow"))
+	}
+
+	// trackingWriter.Unwrap exposes the underlying ResponseWriter.
+	tw := &trackingWriter{ResponseWriter: nil, rc: reqctx.New("id", time.Now())}
+	if tw.Unwrap() != nil {
+		t.Fatal("Unwrap mismatch")
+	}
+
+	if err := s.Shutdown(); err != nil {
+		t.Fatalf("first Shutdown: %v", err)
+	}
+	if err := s.Shutdown(); err != nil {
+		t.Fatalf("second Shutdown: %v", err)
+	}
+}

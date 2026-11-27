@@ -40,7 +40,7 @@ type RequestContext struct {
 	ID       string     // gateway-generated, time-ordered 128-bit hex: trace, idempotency and ledger key
 	ClientID string     // the client's x-request-id, echoed as x-client-request-id
 	ClientIP netip.Addr // CF-Connecting-IP when the peer is a trusted proxy, else the peer
-	Variant  string     // experiment variant id (design.md P7)
+	Variant  string     // experiment variant id
 	Who      *Principal // the key's owner, set before the body is read; nil when the gateway has no keys
 
 	Marks     Marks

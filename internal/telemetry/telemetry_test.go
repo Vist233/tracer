@@ -295,3 +295,31 @@ func TestConcurrentLabelCreation(t *testing.T) {
 		t.Fatalf("%d series exposed, want 50 (a duplicate series would mean a lost race)", n)
 	}
 }
+
+// BUG-95: dayOf took any 10 bytes after "requests-" without validating YYYY-MM-DD, so prune and compressOld
+// deleted or renamed non-date files like requests-0000-backup.jsonl.
+func TestBUG95DayOfValidatesDate(t *testing.T) {
+	if got := dayOf("requests-2026-11-27.jsonl"); got != "2026-11-27" {
+		t.Fatalf("valid date: got %q", got)
+	}
+	for _, bad := range []string{"requests-0000-backup.jsonl", "requests-2026-13-99.jsonl", "requests-short.jsonl", "other-2026-11-27.jsonl"} {
+		if got := dayOf(bad); got != "" {
+			t.Errorf("dayOf(%q) = %q, want empty", bad, got)
+		}
+	}
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "requests-0000-backup.jsonl")
+	if err := os.WriteFile(keep, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	l, err := NewRequestLog(dir, 16, 14, func() time.Time { return now }, NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write([]byte(`{"ok":true}`))
+	l.Close()
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("non-date file was pruned or renamed: %v", err)
+	}
+}

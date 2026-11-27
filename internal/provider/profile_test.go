@@ -24,7 +24,7 @@ func translate(t testing.TB, p *Profile, extra string) (string, *protocol.Error)
 	return string(b.Bytes()), perr
 }
 
-// The measured table (step-3.1 brief §1.1), as request bodies.
+// Measured provider rules, as request bodies.
 func TestCommandCodeRequests(t *testing.T) {
 	p := builtin(t, "commandcode")
 	head := `{"model":"up/model","messages":[{"role":"user","content":"x"}]`
@@ -256,5 +256,33 @@ func TestForwardHeaders(t *testing.T) {
 	q, err := Parse(json.RawMessage(`{"id":"mine","extends":"opencode-go","forward_headers":["x-other"]}`))
 	if err != nil || strings.Join(q.Forward, ",") != "x-opencode-session,x-other" {
 		t.Fatalf("extends: %+v %v", q, err)
+	}
+}
+
+// BUG-89: Parse stopped after the first JSON value and ignored trailing data.
+func TestBUG89ProfileRejectsTrailingData(t *testing.T) {
+	for _, raw := range []string{`{"id":"p"}}`, `{"id":"p"}{"id":"q"}`, `{"id":"p"} junk`} {
+		if _, err := Parse(json.RawMessage(raw)); err == nil {
+			t.Errorf("Parse accepted trailing data: %s", raw)
+		}
+	}
+}
+
+// BUG-93: sameValue compared raw client JSON bytes against compacted r.When, so whitespace inside objects or
+// arrays bypassed profile "when" rules.
+func TestBUG93SameValueIgnoresWhitespace(t *testing.T) {
+	p, err := Parse([]byte(`{"id":"x","request":[
+		{"member":"thinking","when":{"type": "disabled"},"refuse":"no disabled"},
+		{"member":"arr","when":[1, 2],"set":[3,4]}
+	]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, perr := translate(t, p, `,"thinking": { "type": "disabled" }`); perr == nil || perr.Status != 400 {
+		t.Fatalf("whitespace inside object bypassed when rule: %v", perr)
+	}
+	got, perr := translate(t, p, `,"arr": [ 1 , 2 ]`)
+	if perr != nil || !strings.Contains(got, "[3,4]") || strings.Contains(got, "[ 1") {
+		t.Fatalf("whitespace inside array bypassed when rule: %s %v", got, perr)
 	}
 }

@@ -239,3 +239,92 @@ func TestJournalKey(t *testing.T) {
 		t.Fatalf("queue off: %v", err)
 	}
 }
+
+// BUG-94: an explicitly named journal.key_file that is empty or whitespace must fail Load instead of silently
+// turning the journal off.
+func TestBUG94EmptyJournalKeyFileIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.key")
+	if err := os.WriteFile(empty, []byte("   \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "c.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"journal":{"dir":"`+dir+`","key_file":"`+empty+`"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(cfgPath, noEnv); err == nil {
+		t.Fatal("empty journal.key_file was silently ignored")
+	}
+}
+
+func TestPeripheralConfigValidation(t *testing.T) {
+	// Duration MarshalJSON round-trip.
+	b, err := json.Marshal(D(1500 * time.Millisecond))
+	if err != nil || string(b) != `"1.5s"` {
+		t.Fatalf("MarshalJSON: %s %v", b, err)
+	}
+	var d Duration
+	if err := json.Unmarshal(b, &d); err != nil || d.Std() != 1500*time.Millisecond {
+		t.Fatalf("UnmarshalJSON: %v %v", d, err)
+	}
+	if err := json.Unmarshal([]byte(`123`), &d); err == nil {
+		t.Fatal("numeric duration accepted")
+	}
+
+	dir := t.TempDir()
+	hexKey := strings.Repeat("cd", 32)
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// Custom journal.key_env works.
+	c, err := Load(write("jenv.json", `{"journal":{"dir":"`+dir+`","key_env":"CUSTOM_JKEY"}}`), func(k string) string {
+		if k == "CUSTOM_JKEY" {
+			return hexKey
+		}
+		return ""
+	})
+	if err != nil || len(c.Journal.Key) != 32 {
+		t.Fatalf("custom key_env: %v %d", err, len(c.Journal.Key))
+	}
+
+	// Programmatic Validate() edge cases.
+	for name, mutate := range map[string]func(*Config){
+		"negative max_sched_delay":  func(c *Config) { c.Limits.MaxSchedDelay = D(-time.Millisecond) },
+		"first_token > stream":      func(c *Config) { c.Timeouts.FirstToken = c.Timeouts.StreamTotal + D(time.Second) },
+		"keep_alive >= cloudflare":  func(c *Config) { c.Timeouts.KeepAliveAfter = D(100 * time.Second) },
+		"negative journal keepdays": func(c *Config) { c.Journal.Dir = dir; c.Journal.KeepDays = -1 },
+		"zero journal queue":        func(c *Config) { c.Journal.Dir = dir; c.Journal.QueueBytes = 0 },
+		"queue max_wait negative":   func(c *Config) { c.Queue.MaxWait = D(-time.Second) },
+		"queue max_wait > 10m":      func(c *Config) { c.Queue.MaxWait = D(11 * time.Minute) },
+		"queue per_model < per_key": func(c *Config) { c.Queue.PerKey = 10; c.Queue.PerModel = 5 },
+		"redis without postgres":    func(c *Config) { c.Store.RedisEnv = "R"; c.Store.RedisURL = "redis://127.0.0.1:6379/0" },
+		"empty redis url": func(c *Config) {
+			c.Store.PostgresEnv = "P"
+			c.Store.PostgresURL = "pg"
+			c.Store.Instance = "gw"
+			c.Store.RedisEnv = "R"
+		},
+		"missing store instance": func(c *Config) { c.Store.PostgresEnv = "P"; c.Store.PostgresURL = "pg" },
+		"short admin token": func(c *Config) {
+			c.Store.PostgresEnv = "P"
+			c.Store.PostgresURL = "pg"
+			c.Store.Instance = "gw"
+			c.Store.AdminEnv = "A"
+			c.Store.AdminToken = "short"
+		},
+		"bad estimate divisors":  func(c *Config) { c.Estimate.ReserveBytesPerToken = 5; c.Estimate.SettleBytesPerToken = 4 },
+		"bad request log":        func(c *Config) { c.RequestLog.QueueSize = 0 },
+		"small max header bytes": func(c *Config) { c.Limits.MaxHeaderBytes = 1024 },
+	} {
+		cfg := Default()
+		cfg.Derive()
+		mutate(&cfg)
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("%s: Validate accepted invalid config", name)
+		}
+	}
+}

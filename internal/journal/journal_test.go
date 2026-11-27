@@ -384,3 +384,48 @@ func TestFilesArePrivate(t *testing.T) {
 		t.Fatalf("segment %v", fs.Mode().Perm())
 	}
 }
+
+// BUG-91: New with Now==nil must return an error (not panic); prune must ignore non-timestamp journal-*.seg
+// files; Read must reject corrupt frame lengths in the middle of a segment and non-32-byte keys.
+func TestBUG91JournalSafetyAndCorruption(t *testing.T) {
+	if _, err := New(Options{Dir: t.TempDir(), Key: testKey}); err == nil {
+		t.Fatal("New accepted nil Now without error")
+	}
+
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "journal-manual-1.seg")
+	old := filepath.Join(dir, "journal-gw-1-"+t0.Add(-40*24*time.Hour).Format("2006010215")+".seg")
+	os.WriteFile(keep, []byte("keep"), 0o600)
+	os.WriteFile(old, nil, 0o600)
+	j, _ := open(t, dir, Options{KeepDays: 30, SyncEvery: time.Millisecond})
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := os.Stat(old); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("old segment not pruned")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	j.Close(time.Second)
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("non-timestamp file was deleted by prune: %v", err)
+	}
+
+	a, _ := seal(j.aead, []byte("{\"id\":\"a\"}\n"))
+	b, _ := seal(j.aead, []byte("{\"id\":\"b\"}\n"))
+	// Corrupt length of frame 1 to 0 while frame 2 follows: must be an error, not silent torn=true.
+	badZero := append([]byte{0, 0, 0, 0, 0, 0, 0, 0}, b...)
+	if torn, err := Read(bytes.NewReader(badZero), testKey, func([]byte) error { return nil }); err == nil {
+		t.Fatalf("zero-length frame followed by data returned torn=%v err=nil", torn)
+	}
+	badHuge := append([]byte{0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0}, b...)
+	if torn, err := Read(bytes.NewReader(badHuge), testKey, func([]byte) error { return nil }); err == nil {
+		t.Fatalf("oversized frame length followed by data returned torn=%v err=nil", torn)
+	}
+	// Non-32-byte key (16-byte AES-128) must be rejected by Read, matching New.
+	if _, err := Read(bytes.NewReader(a), bytes.Repeat([]byte{7}, 16), func([]byte) error { return nil }); err == nil {
+		t.Fatal("Read accepted 16-byte key")
+	}
+}

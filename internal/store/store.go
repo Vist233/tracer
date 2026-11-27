@@ -1,6 +1,6 @@
 // Package store is every conversation with outside state: PostgreSQL always, Redis when configured (step v2b).
 // It offers a few named operations and hides the driver, SQL, migrations and retries. Nothing in it is on the
-// request path: the gateway reads snapshots and writes in the background (D-58, step-4-accounts.md §11).
+// request path: the gateway reads snapshots and writes in the background (D-58).
 package store
 
 import (

@@ -562,3 +562,27 @@ func TestChannels(t *testing.T) {
 		t.Fatalf("without a token: %d", code)
 	}
 }
+
+// BUG-89 & BUG-90: trailing JSON data in admin request bodies must be refused, and account_id <= 0 on key
+// listing/creation must be refused with 400 (not treated as "all accounts").
+func TestBUG89And90AdminTrailingJSONAndAccountIDBounds(t *testing.T) {
+	srv, _, _ := setup(t)
+	do(t, srv, "POST", "/admin/accounts", token, `{"name":"a"}`)
+	do(t, srv, "POST", "/admin/keys", token, `{"account_id":1,"name":"k1"}`)
+	for _, c := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"POST", "/admin/accounts", `{"name":"b"}{"name":"c"}`, 400},
+		{"POST", "/admin/accounts", `{"name":"b"}}`, 400},
+		{"POST", "/admin/accounts/1/credit", `{"amount_micro_usd":10}{"amount_micro_usd":999}`, 400},
+		{"POST", "/admin/keys", `{"account_id":1}{"account_id":2}`, 400},
+		{"POST", "/admin/keys", `{"account_id":-1}`, 400},
+		{"GET", "/admin/keys?account_id=0", ``, 400},
+		{"GET", "/admin/keys?account_id=-1", ``, 400},
+	} {
+		if code, body := do(t, srv, c.method, c.path, token, c.body); code != c.want {
+			t.Errorf("%s %s %s: %d, want %d (%.100s)", c.method, c.path, c.body, code, c.want, body)
+		}
+	}
+}

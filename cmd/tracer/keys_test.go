@@ -139,18 +139,23 @@ func TestKeysWithTheDatabase(t *testing.T) {
 	var wg sync.WaitGroup
 	var refused atomic.Int64
 	var unsent, wrong atomic.Int64
+	var otherMu sync.Mutex
+	otherCodes := map[int]int{}
 	for range 10 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for range 100 {
-				switch call(g.public, newKey(), body) {
+				switch code := call(g.public, newKey(), body); code {
 				case 401:
 					refused.Add(1)
 				case 0:
 					unsent.Add(1)
 				default:
 					wrong.Add(1)
+					otherMu.Lock()
+					otherCodes[code]++
+					otherMu.Unlock()
 				}
 			}
 		}()
@@ -158,7 +163,7 @@ func TestKeysWithTheDatabase(t *testing.T) {
 	wg.Wait()
 	close(stop)
 	if wrong.Load() != 0 || refused.Load() < 800 || peak.Load() != 0 {
-		t.Fatalf("refused %d, answered otherwise %d, not sent %d (last error %v); body budget used: %v", refused.Load(), wrong.Load(), unsent.Load(), lastErr.Load(), peak.Load() != 0)
+		t.Fatalf("refused %d, answered otherwise %d %v, not sent %d (last error %v); body budget used: %v", refused.Load(), wrong.Load(), otherCodes, unsent.Load(), lastErr.Load(), peak.Load() != 0)
 	}
 	t.Logf("%d wrong keys with 1 MB bodies refused in %v (%v each, 10 clients), %d not sent by the client; body memory used: none", refused.Load(), time.Since(t0).Round(time.Millisecond), (time.Since(t0) / 1000).Round(time.Microsecond), unsent.Load())
 }
@@ -260,7 +265,7 @@ func TestBUG40ModelsNeedAKeyAndShowTheKeysModels(t *testing.T) {
 }
 
 // The admin API shows the running channels (never their address or key) and /metrics counts resting places:
-// before, a rest was visible only in the request log (execution-plan.md §7).
+// before, a rest was visible only in the request log.
 func TestAdminChannelsAndRestingPlacesWithTheDatabase(t *testing.T) {
 	url, _ := pgSchema(t)
 	var refuse atomic.Bool

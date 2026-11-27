@@ -260,12 +260,23 @@ func TestRealTimeMatchesVirtualTime(t *testing.T) {
 		jobs <- struct{}{}
 	}
 	close(jobs)
-	var wg sync.WaitGroup
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: conc}}
+	defer client.CloseIdleConnections()
+	var ready, wg sync.WaitGroup
+	ready.Add(conc)
+	goCh := make(chan struct{})
 	for range conc {
 		wg.Go(func() {
+			ready.Done()
+			<-goCh
 			for range jobs {
 				start := time.Now()
-				resp := post(t, context.Background(), srv.URL, body)
+				req, _ := http.NewRequestWithContext(context.Background(), "POST", srv.URL+"/v1/chat/completions", strings.NewReader(body))
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Error(err)
+					return
+				}
 				sc := bufio.NewScanner(resp.Body)
 				var first, last time.Time
 				n := 0
@@ -286,6 +297,8 @@ func TestRealTimeMatchesVirtualTime(t *testing.T) {
 			}
 		})
 	}
+	ready.Wait()
+	close(goCh)
 	wg.Wait()
 	gotTTFT, gotTPOT := calib.Percentile(ttft, 50), calib.Percentile(tpot, 50)
 	t.Logf("TTFT p50 real %.0f virtual %.0f ms; TPOT p50 real %.2f virtual %.2f ms",

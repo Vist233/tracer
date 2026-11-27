@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -103,6 +104,9 @@ func parse(b []byte, depth int) (*Profile, error) {
 	d.DisallowUnknownFields()
 	if err := d.Decode(&p); err != nil {
 		return nil, fmt.Errorf("profile: %w", err)
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, fmt.Errorf("profile: unexpected data after profile object")
 	}
 	if p.ID == "" {
 		return nil, fmt.Errorf("profile: id is required")
@@ -376,12 +380,21 @@ func (r *Rule) apply(c *protocol.Chat, e *protocol.Editor) *protocol.Error {
 }
 
 // sameValue compares a value as written with a compact one. Strings are compared decoded, so an escaped
-// spelling cannot walk around a rule.
+// spelling cannot walk around a rule; objects and arrays are compacted so whitespace cannot either (BUG-93).
 func sameValue(v, want []byte) bool {
-	if len(v) > 1 && v[0] == '"' && len(want) > 1 && want[0] == '"' && bytes.IndexByte(v, '\\') >= 0 {
+	if len(v) > 1 && v[0] == '"' && len(want) > 1 && want[0] == '"' && (bytes.IndexByte(v, '\\') >= 0 || bytes.IndexByte(want, '\\') >= 0) {
 		d, err := jsonscan.Unescape(nil, v[1:len(v)-1])
 		w, err2 := jsonscan.Unescape(nil, want[1:len(want)-1])
 		return err == nil && err2 == nil && bytes.Equal(d, w)
 	}
-	return bytes.Equal(v, want)
+	if bytes.Equal(v, want) {
+		return true
+	}
+	if len(v) > 0 && (v[0] == '{' || v[0] == '[') {
+		var b bytes.Buffer
+		if json.Compact(&b, v) == nil {
+			return bytes.Equal(b.Bytes(), want)
+		}
+	}
+	return false
 }
