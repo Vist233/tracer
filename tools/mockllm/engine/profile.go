@@ -42,7 +42,7 @@ func (p Profile) Validate() error {
 }
 
 // A100_35B is fitted to the Colab A100 40 GB measurements of Qwen3.6-35B-A3B AWQ 4-bit, FP8 KV,
-// vLLM 0.33.0, 32K context, no prefix caching (inference-serving/docs/results.md, 2026-11-22).
+// vLLM 0.33.0, 32K context, no prefix caching (measured 2026-11-22).
 // Parameters come from cmd/calibrate -fit; see tools/mockllm/README.md for the fit table.
 var A100_35B = Profile{
 	Name:                  "a100-35b",

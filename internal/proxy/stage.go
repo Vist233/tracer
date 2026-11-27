@@ -102,7 +102,7 @@ func (s *call) run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reques
 	if chat.Stream {
 		total = s.T.StreamTotal
 	}
-	// The cancellation tree (step-1.6-proxy.md §3): every cause cancels upCtx.
+	// The cancellation tree: every cause cancels upCtx.
 	tctx, cancelTotal := context.WithTimeoutCause(ctx, total, errTotal)
 	defer cancelTotal()
 	upCtx, cancel := context.WithCancelCause(tctx)

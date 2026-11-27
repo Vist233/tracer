@@ -15,7 +15,7 @@ import (
 // looks at production code only (no _test.go files) and names the few places allowed to break it.
 
 // goroutineOwners lists every file that may start a goroutine, with who stops it. A new entry is a
-// decision: the request path starts none (D-43, walkthroughs/concurrency.md).
+// decision: the request path starts none (D-43).
 var goroutineOwners = map[string]string{
 	"internal/server/server.go":        "listeners, stopped by Shutdown",
 	"internal/telemetry/requestlog.go": "log writer and compression, stopped by Close",

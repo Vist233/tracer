@@ -1,5 +1,5 @@
 // Package calib replays the A100 benchmark matrix against the engine in virtual time and compares
-// the result with the measured values (inference-serving/docs/results.md, 2026-11-22).
+// the result with the measured values (2026-11-22).
 //
 // The load pattern copies `vllm bench serve` with --max-concurrency C and infinite request rate:
 // C requests start at once; whenever one finishes, the next starts, until N have been sent.

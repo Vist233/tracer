@@ -104,4 +104,4 @@ Known deviations:
 3. **Overload** (short × 128): TTFT p99 is too low because the model admits without the bursty
    queueing the real server showed.
 
-Recalibrate with the same command once the 4090 matrix runs (`inference-serving/docs/tuning-plan.md` T1).
+Recalibrate with the same command once the 4090 matrix runs.

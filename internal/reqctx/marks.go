@@ -2,7 +2,7 @@ package reqctx
 
 import "time"
 
-// Mark names a moment in a request's life (controls.md §8).
+// Mark names a moment in a request's life.
 type Mark uint8
 
 const (

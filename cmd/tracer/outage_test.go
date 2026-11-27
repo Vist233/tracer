@@ -18,7 +18,7 @@ import (
 	"github.com/Vist233/tracer/internal/config"
 )
 
-// Stores stopped and started under load (phases/step-4-accounts.md §14.4). They stop the own containers
+// Stores stopped and started under load. They stop the own containers
 // tracer-postgres and tracer-redis, so they run only when asked: TRACER_SLOW=1 and TRACER_DOCKER=1 (make release).
 
 func docker(t *testing.T, args ...string) {

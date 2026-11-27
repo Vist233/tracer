@@ -1,4 +1,4 @@
-# Test infrastructure (blueprint.md §3.3). Targets that belong to later steps fail loudly
+# Test infrastructure. Targets that belong to later steps fail loudly
 # instead of pretending to pass.
 GO ?= go
 

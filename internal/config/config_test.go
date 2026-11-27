@@ -156,7 +156,7 @@ func TestLaunchGateAllowsPublicWithStore(t *testing.T) {
 	}
 }
 
-// The settings an owner can write. A new one needs a decision (allocation.md §6), so this list must
+// The settings an owner can write. A new one needs a decision, so this list must
 // be changed on purpose.
 func TestSettingsAreFew(t *testing.T) {
 	cfg := Default()

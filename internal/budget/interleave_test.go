@@ -1,6 +1,6 @@
 package budget
 
-// Every interleaving of the money protocol (D-62, phases/step-4-accounts.md §14), as TestEveryInterleaving does
+// Every interleaving of the money protocol (D-62), as TestEveryInterleaving does
 // for capacity.
 //
 // Where can order matter? A wallet changes only under its lock, and only the loop talks to PostgreSQL (R-f), with

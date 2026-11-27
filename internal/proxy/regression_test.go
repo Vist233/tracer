@@ -1,7 +1,7 @@
 package proxy
 
-// Regression and corner-case tests. Each BUG-n test reproduces the defect recorded in docs/bugs.md
-// and fails on the code before its fix.
+// Regression and corner-case tests. Each BUG-n test reproduces a defect found earlier and fails
+// on the code before its fix.
 
 import (
 	"encoding/json"

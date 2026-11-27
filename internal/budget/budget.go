@@ -1,5 +1,5 @@
 // Package budget decides whether a request may go and whether it can pay, in memory, and settles it once
-// (D-58, D-62; phases/step-4-accounts.md §14). Limits and money are one admission: Take takes every budget or
+// (D-58, D-62). Limits and money are one admission: Take takes every budget or
 // none and returns a ticket; the ticket's Settle gives back what was not used and queues the charge. Stores are
 // touched only in the background (the sync loop, for money in PostgreSQL) and, when configured, by limits that
 // take blocks from a shared source (Redis). The rules that answer every failure are R-a to R-f of §14.1.

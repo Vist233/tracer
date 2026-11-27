@@ -1,5 +1,5 @@
 // Package route decides in which order the places that serve a model are tried. It is the seam for the
-// allocation algorithm (docs/allocation.md): pure functions over a table, no I/O, no state.
+// allocation algorithm: pure functions over a table, no I/O, no state.
 package route
 
 import "time"

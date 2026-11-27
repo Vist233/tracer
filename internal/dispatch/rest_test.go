@@ -17,7 +17,7 @@ import (
 )
 
 // When a place rests, seen from the outside: requests one after another against a fake provider and a fake
-// clock. Each test failed before its fix (bugs.md).
+// clock. Each test failed before its fix.
 
 var errUp = &protocol.Error{Status: http.StatusBadGateway, Code: protocol.CodeUpstream, Message: "upstream error"}
 

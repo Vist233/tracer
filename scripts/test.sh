@@ -71,7 +71,7 @@ fi
 if [ "$mode" = check ]; then
   fuzz 3
 else
-  # One process per repetition: the race detector's own memory grows with repetitions (bugs.md).
+  # One process per repetition: the race detector's own memory grows with repetitions.
   for cpu in 1 4 8; do for rep in 1 2 3 4 5; do
     step "races-cpu$cpu-$rep" "go test -race -count=1 -cpu $cpu -timeout 20m ./internal/server ./internal/proxy ./internal/dispatch ./internal/capacity ./internal/telemetry ./internal/pipeline ./internal/reqctx ./internal/observe ./internal/budget && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -cpu $cpu -timeout 20m ./internal/store && go test -race -count=1 -cpu $cpu -timeout 20m ./cmd/tracer"
   done; done

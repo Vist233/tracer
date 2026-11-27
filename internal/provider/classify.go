@@ -343,8 +343,8 @@ func seconds(s float64) time.Duration {
 
 func millis(ms float64) time.Duration { return seconds(ms / 1000) }
 
-// Rests used when the provider names no time. Constants on purpose (allocation.md §6); the reasoning is in
-// phases/step-3.1-channels.md §1.3 (Magpie) and §3.1.
+// Rests used when the provider names no time. Constants on purpose: a setting would need a fact the
+// gateway cannot observe.
 var moneyLadder = [...]time.Duration{30 * time.Minute, 2 * time.Hour, 8 * time.Hour, 24 * time.Hour, 72 * time.Hour, 168 * time.Hour}
 
 // RestUntil is how long what the verdict names must rest. fails counts the failures in a row before this

@@ -13,8 +13,8 @@ import (
 
 // cutter is a TCP proxy in front of PostgreSQL that, when armed with a marker, lets the client's message that
 // contains it through and cuts the connection at the server's first byte after it: the server did the work
-// (for a COMMIT: committed) and the client never hears it. This is the "committed, reply lost" case of
-// phases/step-4-accounts.md §14.4, which a lock timeout or a killed backend cannot produce.
+// (for a COMMIT: committed) and the client never hears it. This is the "committed, reply lost" case,
+// which a lock timeout or a killed backend cannot produce.
 type cutter struct {
 	ln     net.Listener
 	target string

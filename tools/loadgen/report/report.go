@@ -18,7 +18,7 @@ type Targets struct {
 	TTFT, TPOT time.Duration
 }
 
-// Default targets: first-principles.md §2 (30 tokens/s floor).
+// Default targets: a 30 tokens/s floor.
 var Default = Targets{TTFT: 2 * time.Second, TPOT: 33 * time.Millisecond}
 
 // Options select what is counted.

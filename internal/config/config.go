@@ -13,7 +13,7 @@ import (
 )
 
 // Config is the whole static configuration. A field is in the file only if it is a fact about the
-// outside the gateway cannot observe, or a preference only the owner has (allocation.md §6);
+// outside the gateway cannot observe, or a preference only the owner has;
 // everything tagged `json:"-"` is a constant with its reason in Default.
 type Config struct {
 	Listen         Listen              `json:"listen"`

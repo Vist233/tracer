@@ -1,6 +1,6 @@
 // Package reqctx defines the one record a request carries through the gateway: ids, timestamps,
 // and the facts each stage adds. Stages communicate only through it, so they never import each
-// other (module-design.md §2–3).
+// other.
 //
 // Invariants:
 //   - a RequestContext is owned by its request's goroutine and never shared, so it has no locks;
