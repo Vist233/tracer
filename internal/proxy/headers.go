@@ -24,6 +24,27 @@ func setUpstreamHeaders(h http.Header, requestID, apiKey string, stream bool, le
 	}
 }
 
+// forwardHeaders copies the client headers a channel's profile names (rc.Forward), as received. A value longer
+// than 256 bytes or with anything but visible ASCII and spaces is not sent: a stable session id needs neither.
+func forwardHeaders(h, client http.Header, names []string) {
+	for _, name := range names {
+		v := client.Get(name)
+		if v == "" || len(v) > 256 {
+			continue
+		}
+		ok := true
+		for i := 0; i < len(v); i++ {
+			if v[i] < 0x20 || v[i] > 0x7e {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			h.Set(name, v)
+		}
+	}
+}
+
 // setStreamHeaders writes the response headers of a stream (wire-contract.md §2).
 func setStreamHeaders(h http.Header) {
 	h.Set("Content-Type", "text/event-stream")

@@ -231,3 +231,30 @@ func TestBUG81AClampNeverRaisesTheCap(t *testing.T) {
 		}
 	}
 }
+
+// forward_headers is the one door in the header whitelist (D-43): only x- names that cannot carry a credential.
+func TestForwardHeaders(t *testing.T) {
+	for name, want := range map[string]bool{
+		"x-opencode-session": true, "X-Session-Id": true, "x-trace": true,
+		"authorization": false, "cookie": false, "x-api-key": false, "x-auth-user": false, "x-access-token": false,
+		"x-forwarded-for": false, "x-real-ip": false, "x-request-id": false, "x-secret-thing": false, "session": false,
+		"x-bad name": false, "x-": true,
+	} {
+		if got := ForwardableHeader(name); got != want {
+			t.Errorf("%q: %v, want %v", name, got, want)
+		}
+	}
+	for _, raw := range []string{`{"id":"p","forward_headers":["authorization"]}`, `{"id":"p","forward_headers":["x-api-key"]}`, `{"id":"p","forward_headers":["x-forwarded-for"]}`} {
+		if _, err := Parse(json.RawMessage(raw)); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
+	}
+	p, err := Parse(json.RawMessage(`"opencode-go"`))
+	if err != nil || len(p.Forward) != 1 || p.Forward[0] != "x-opencode-session" {
+		t.Fatalf("opencode-go: %+v %v", p, err)
+	}
+	q, err := Parse(json.RawMessage(`{"id":"mine","extends":"opencode-go","forward_headers":["x-other"]}`))
+	if err != nil || strings.Join(q.Forward, ",") != "x-opencode-session,x-other" {
+		t.Fatalf("extends: %+v %v", q, err)
+	}
+}

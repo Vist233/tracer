@@ -117,6 +117,7 @@ func (s *call) run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reques
 	req.ContentLength = int64(body.Len())
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(body.Reader()), nil }
 	setUpstreamHeaders(req.Header, rc.ID, s.up.APIKey, chat.Stream, body.Len())
+	forwardHeaders(req.Header, rc.Header, rc.Forward)
 
 	if chat.Stream {
 		return s.stream(ctx, upCtx, cancel, w, rc, req, len(rc.Body), total)

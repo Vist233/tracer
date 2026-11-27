@@ -15,6 +15,7 @@ package reqctx
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 	"time"
 
@@ -57,6 +58,10 @@ type RequestContext struct {
 	// The journal (nil and 0 when it is off): OnBody receives the body when it is released; the proxy keeps what
 	// it sends in Answer, up to Capture bytes (AnswerCut when more was sent).
 	UserAgent string
+	// Header is the client's request headers, read only. Nothing from it goes upstream except the names in
+	// Forward, which dispatch sets for each attempt from the channel's profile.
+	Header    http.Header
+	Forward   []string
 	OnBody    func(rc *RequestContext, body []byte)
 	Capture   int
 	Answer    []byte

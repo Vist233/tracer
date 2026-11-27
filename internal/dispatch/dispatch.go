@@ -327,6 +327,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 				continue
 			}
 			sends++
+			rc.Forward = ch.Profile.Forward // the client headers this channel needs (D-43: a profile names them)
 			// Could another place still take it? Then this one may rest longer. A place that failed in this
 			// request is no longer open (R5): the last place standing is alone.
 			alone := true

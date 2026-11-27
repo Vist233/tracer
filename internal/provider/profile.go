@@ -22,6 +22,30 @@ type Profile struct {
 	Extends string      `json:"extends,omitempty"` // a built-in profile whose rules come first
 	Request []Rule      `json:"request,omitempty"`
 	Errors  []ErrorRule `json:"errors,omitempty"`
+	// Forward names client request headers this channel needs and that are passed on as received (for example
+	// OpenCode Go's per-conversation x-opencode-session). Everything else stays a whitelist (D-43): a name must
+	// start with "x-" and must not look like a credential or a proxy's header (see ForwardableHeader).
+	Forward []string `json:"forward_headers,omitempty"`
+}
+
+// ForwardableHeader reports whether a client header may be named in forward_headers: "x-" names only, never
+// one that could carry a credential or that the gateway or a proxy sets itself.
+func ForwardableHeader(name string) bool {
+	n := strings.ToLower(name)
+	if !strings.HasPrefix(n, "x-") || len(n) > 64 || n == "x-request-id" || n == "x-real-ip" || strings.HasPrefix(n, "x-forwarded-") {
+		return false
+	}
+	for _, c := range n {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	for _, bad := range []string{"key", "token", "auth", "secret", "cookie", "password", "credential", "signature"} {
+		if strings.Contains(n, bad) {
+			return false
+		}
+	}
+	return true
 }
 
 // Rule is one change of one top-level member. Exactly one action.
@@ -93,6 +117,11 @@ func parse(b []byte, depth int) (*Profile, error) {
 			return nil, fmt.Errorf("profile %s: errors[%d]: %w", p.ID, i, err)
 		}
 	}
+	for _, h := range p.Forward {
+		if !ForwardableHeader(h) {
+			return nil, fmt.Errorf("profile %s: forward_headers: %q may not be forwarded (an x- name that cannot carry a credential)", p.ID, h)
+		}
+	}
 	if p.Extends != "" {
 		if depth > 0 {
 			return nil, fmt.Errorf("profile %s: extends one level only", p.ID)
@@ -107,6 +136,7 @@ func parse(b []byte, depth int) (*Profile, error) {
 		}
 		p.Request = append(bp.Request, p.Request...)
 		p.Errors = append(bp.Errors, p.Errors...)
+		p.Forward = append(bp.Forward, p.Forward...)
 	}
 	// A bad rule must fail here, not on a client's request: run one request through it.
 	c, perr := protocol.ParseChat([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"stream":true}`))

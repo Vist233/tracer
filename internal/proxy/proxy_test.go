@@ -692,3 +692,19 @@ func TestNonStreamAnswerCutHalfWay(t *testing.T) {
 		t.Fatal("a cut answer was reported as started: no other place could be tried")
 	}
 }
+
+// Only the named headers are copied, and only values a session id needs: visible ASCII, at most 256 bytes.
+func TestForwardHeadersCopiesOnlyNamedSaneValues(t *testing.T) {
+	client := http.Header{}
+	client.Set("X-Opencode-Session", "conv-1")
+	client.Set("X-Long", strings.Repeat("a", 257))
+	client.Set("X-Ctl", "a\x01b")
+	client.Set("X-Utf", "é")
+	client.Set("X-Not-Named", "v")
+	h := http.Header{}
+	forwardHeaders(h, client, []string{"x-opencode-session", "x-long", "x-ctl", "x-utf", "x-missing"})
+	if len(h) != 1 || h.Get("X-Opencode-Session") != "conv-1" {
+		t.Fatalf("forwarded %v", h)
+	}
+	forwardHeaders(h, nil, []string{"x-opencode-session"}) // no client headers (tests, internal calls)
+}
