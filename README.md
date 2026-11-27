@@ -1,5 +1,7 @@
 # Tracer
 
+English | [简体中文](README.zh-CN.md)
+
 Tracer is a self-hosted, OpenAI-compatible LLM gateway written in Go. It puts several model providers behind one
 endpoint and one key per client, fails over between them, and charges each client exactly the tokens it used.
 It adds about 0.1 ms to a request.
