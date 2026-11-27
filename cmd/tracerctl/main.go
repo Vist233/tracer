@@ -258,7 +258,7 @@ func split(s string) []string {
 // journalCmd reads journal segments and prints their records as JSON lines, for replay and analysis.
 func journalCmd(args []string, getenv func(string) string, out, errOut io.Writer) error {
 	if len(args) == 0 || args[0] != "read" {
-		return errors.New("journal read [-key-file F] SEGMENT...")
+		return errors.New("usage: journal read [-key-file F] SEGMENT")
 	}
 	fs := flag.NewFlagSet("journal read", flag.ContinueOnError)
 	keyFile := fs.String("key-file", "", "file with the key (64 hex digits); default: TRACER_JOURNAL_KEY")

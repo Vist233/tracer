@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,26 @@ func TestFullRequestLineAndMetrics(t *testing.T) {
 	for _, want := range []string{`tracer_tokens_total{kind="completion",source="upstream"} 101`, "tracer_ttft_seconds_count 1", `tracer_stage_seconds_count{stage="parse"} 1`} {
 		if !strings.Contains(e, want) {
 			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+// The plaintext request log never carries what the user wrote or what came back (D-43): only the encrypted
+// journal has the body and the answer. A new field that could hold text from the request or the answer fails here.
+func TestTheLogLineHasNoBodyOrAnswer(t *testing.T) {
+	allowedText := map[string]bool{"time": true, "id": true, "client_id": true, "client_ip": true, "model": true,
+		"error_code": true, "ended_in": true, "upstream": true, "usage_source": true, "finish_reason": true}
+	typ := reflect.TypeOf(logLine{})
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		for _, bad := range []string{"body", "answer", "message", "content", "prompt_text", "text"} {
+			if strings.Contains(name, bad) {
+				t.Errorf("log field %q looks like it carries user text", name)
+			}
+		}
+		if (f.Type.Kind() == reflect.String || f.Type == reflect.TypeOf([]byte(nil))) && !allowedText[name] {
+			t.Errorf("new text field %q in the log line: check it cannot carry the body or the answer, then list it here", name)
 		}
 	}
 }

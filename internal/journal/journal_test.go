@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -261,4 +263,124 @@ func FuzzRead(f *testing.F) {
 	f.Fuzz(func(t *testing.T, b []byte) {
 		_, _ = Read(bytes.NewReader(b), testKey, func([]byte) error { return nil })
 	})
+}
+
+// Writes from many goroutines while Close runs: no panic (no send on a closed channel), and every call is
+// accounted for exactly once: written + dropped = calls; the queued bytes come back to zero.
+func TestWritesRaceClose(t *testing.T) {
+	for round := range 20 {
+		dir := t.TempDir()
+		j, reg := open(t, dir, Options{SyncEvery: time.Millisecond, QueueBytes: 4000})
+		var calls atomic.Int64
+		var wg sync.WaitGroup
+		for g := range 50 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range 40 {
+					j.Write([]byte(fmt.Sprintf(`{"g":%d,"i":%d}`, g, i)))
+					calls.Add(1)
+				}
+			}()
+		}
+		time.Sleep(time.Duration(round%5) * 100 * time.Microsecond)
+		j.Close(5 * time.Second)
+		wg.Wait()
+		written, dropped := counter(reg, "tracer_journal_records_total"), counter(reg, "tracer_journal_dropped_total")
+		var w, d int64
+		fmt.Sscan(written, &w)
+		fmt.Sscan(dropped, &d)
+		if w+d != calls.Load() || j.queued.Load() != 0 {
+			t.Fatalf("round %d: written %d + dropped %d != calls %d; queued bytes %d", round, w, d, calls.Load(), j.queued.Load())
+		}
+		if got, _ := readAll(t, dir, testKey); int64(len(got)) != w {
+			t.Fatalf("round %d: %d records on disk, %d counted written", round, len(got), w)
+		}
+	}
+}
+
+// A disk that hangs (a dead network mount): Write still never blocks, and Close returns within its deadline
+// instead of holding the shutdown.
+func TestAHungDiskHoldsNeitherWriteNorClose(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	j, reg := open(t, t.TempDir(), Options{SyncEvery: time.Millisecond, QueueBytes: 1000,
+		writeFile: func(*os.File, []byte) error { <-release; return nil }})
+	j.Write([]byte(`{"id":1}`))
+	time.Sleep(20 * time.Millisecond) // the writer is now stuck in the write
+	start := time.Now()
+	for range 10_000 {
+		j.Write([]byte(`{"id":2}`))
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("writes blocked behind the disk: %v", d)
+	}
+	start = time.Now()
+	j.Close(100 * time.Millisecond)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Close waited %v for a hung disk", d)
+	}
+	if counter(reg, "tracer_journal_dropped_total") == "0" {
+		t.Fatal("nothing counted dropped")
+	}
+}
+
+// A slow disk: Write stays fast while every frame takes long to write.
+func TestASlowDiskDoesNotSlowWrite(t *testing.T) {
+	j, _ := open(t, t.TempDir(), Options{SyncEvery: time.Millisecond,
+		writeFile: func(f *os.File, b []byte) error { time.Sleep(50 * time.Millisecond); _, err := f.Write(b); return err }})
+	var worst time.Duration
+	for i := range 2000 {
+		s := time.Now()
+		j.Write([]byte(fmt.Sprintf(`{"i":%d}`, i)))
+		worst = max(worst, time.Since(s))
+	}
+	j.Close(5 * time.Second)
+	if worst > 50*time.Millisecond {
+		t.Fatalf("one Write took %v behind a slow disk", worst)
+	}
+}
+
+// Records written across an hour boundary go to two segments, none lost at the switch.
+func TestASegmentPerHour(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	now := time.Date(2026, 11, 27, 9, 59, 59, 0, time.UTC)
+	j, _ := open(t, dir, Options{SyncEvery: time.Millisecond, Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
+	for i := range 100 {
+		if i == 50 {
+			time.Sleep(20 * time.Millisecond) // the first half is synced in the first hour
+			mu.Lock()
+			now = now.Add(2 * time.Second)
+			mu.Unlock()
+		}
+		j.Write([]byte(fmt.Sprintf(`{"i":%d}`, i)))
+	}
+	j.Close(5 * time.Second)
+	names, _ := filepath.Glob(filepath.Join(dir, "*.seg"))
+	got, _ := readAll(t, dir, testKey)
+	if len(names) != 2 || !strings.HasSuffix(names[0], "2026112709.seg") || !strings.HasSuffix(names[1], "2026112710.seg") || len(got) != 100 {
+		t.Fatalf("segments %v, %d records", names, len(got))
+	}
+	for i, r := range got {
+		if r != fmt.Sprintf(`{"i":%d}`, i) {
+			t.Fatalf("record %d is %s", i, r)
+		}
+	}
+}
+
+// Segments and their directory are private: strangers' prompts.
+func TestFilesArePrivate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "j")
+	j, _ := open(t, dir, Options{SyncEvery: time.Millisecond})
+	j.Write([]byte(`{"id":1}`))
+	j.Close(time.Second)
+	st, _ := os.Stat(dir)
+	names, _ := filepath.Glob(filepath.Join(dir, "*.seg"))
+	if st.Mode().Perm() != 0o700 || len(names) != 1 {
+		t.Fatalf("dir %v, %v", st.Mode().Perm(), names)
+	}
+	if fs, _ := os.Stat(names[0]); fs.Mode().Perm() != 0o600 {
+		t.Fatalf("segment %v", fs.Mode().Perm())
+	}
 }

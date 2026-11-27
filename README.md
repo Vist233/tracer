@@ -92,6 +92,8 @@ token. The context limit is `limits.max_context_tokens` (default 1M).
 | `make check` | about 4 minutes | the race detector, end-to-end tests with the real binaries, every interleaving of the money protocol, database tests (when `make stores` runs), short fuzzing (pre-push hook; CI) |
 | `make release` | 1–2 hours | repeated race runs, deep interleavings, mutations, stress (5,000 streams; money with two gateways), fault experiments, benchmarks |
 | `make stress`, `make stress-money` | minutes | real processes under load |
+| `make docker-test`, `make deploy-test` | minutes | the same tests on Linux in a 4 GB container; two gateways in Docker compose |
+| `make live`, `make live-load` | minutes, small paid calls | real providers through the gateway (keys from the environment): effects of parameters; up to 1,000 requests per provider with exact token accounting |
 
 `tools/mockllm` is an OpenAI-compatible mock upstream with realistic timing; `tools/loadgen` replays traces in
 open loop and runs experiments; `tools/storebench` measures the database and Redis round trips.

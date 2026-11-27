@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress stress-money docker-test docker-stress live load deploy-test
+.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress stress-money docker-test docker-stress live live-load load deploy-test
 
 ## check: the short process, before every push (about 3 minutes): everything once, both kinds of race, short fuzz
 check:
@@ -109,7 +109,12 @@ deploy-test:
 
 ## live: small paid calls to the configured provider (key from the environment)
 live:
-	$(GO) test -tags live -run TestLive -v -count=1 -timeout 15m ./cmd/tracer
+	$(GO) test -tags live -run 'TestLive$$' -v -count=1 -timeout 15m ./cmd/tracer
+
+## live-load: up to 1,000 small paid requests per provider through the gateway (TRACER_LIVE_N, TRACER_LIVE_CONC,
+## TRACER_LIVE_ONLY=commandcode,deepseek); checks exact token accounting and the gateway's own time
+live-load:
+	$(GO) test -tags live -run TestLiveLoad -v -count=1 -timeout 60m ./cmd/tracer
 
 ## docker-test / docker-stress: the same checks on Linux, in a 4 GB container (scripts/docker.sh)
 docker-test:

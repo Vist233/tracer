@@ -169,3 +169,15 @@ func TestMakefileParses(t *testing.T) {
 		t.Fatalf("make -n failed: %v\n%s", err, out)
 	}
 }
+
+// The journal is a side branch: no internal package may import it (observe sees it through its own Journal
+// interface; only cmd/* wires it in), so it can never sit on the request path.
+func TestJournalIsASideBranch(t *testing.T) {
+	for pkg, deps := range allowed {
+		for _, d := range deps {
+			if d == "journal" {
+				t.Errorf("internal/%s may import internal/journal: only cmd/* may", pkg)
+			}
+		}
+	}
+}

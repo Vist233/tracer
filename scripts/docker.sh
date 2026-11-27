@@ -15,7 +15,9 @@ mem=4g
 # The race repetitions hold 2,000 streams with client, gateway and upstream in one instrumented process.
 if [ "$mode" = race ]; then mem=7g; fi
 case $mode in
-test)   cmd="go version && go vet ./... && go test -race ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...) && scripts/e2e.sh" ;;
+# At most two packages at once: eight race-instrumented packages in parallel do not fit in 4 GB (the kernel
+# kills the biggest, and the starved timing tests fail with it; 2026-11-27).
+test)   cmd="go version && go vet ./... && go test -race -p 2 ./... && (cd tools/mockllm && go test -race ./...) && (cd tools/loadgen && go test -race ./...) && scripts/e2e.sh" ;;
 race)   cmd="make race" ;;
 stress) cmd="scripts/stress.sh plain; a=\$?; cp bin/stress-plain/gateway.log /out/stress-plain-gateway.log; scripts/stress.sh race; b=\$?; cp bin/stress-race/gateway.log /out/stress-race-gateway.log; [ \$a = 0 ] && [ \$b = 0 ]" ;;
 load)

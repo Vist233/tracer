@@ -80,11 +80,12 @@ type Metrics struct {
 	Refused   *telemetry.Counter
 	Queued    *telemetry.Counter
 	QueueFull *telemetry.Counter
+	waiting   atomic.Int64 // requests in a queue now
 }
 
 // NewMetrics registers them.
 func NewMetrics(r *telemetry.Registry) *Metrics {
-	return &Metrics{
+	m := &Metrics{
 		Attempts:  r.CounterVec("tracer_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
 		Decide:    r.Histogram("tracer_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
 		Fallback:  r.Counter("tracer_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
@@ -92,6 +93,8 @@ func NewMetrics(r *telemetry.Registry) *Metrics {
 		Queued:    r.Counter("tracer_queued_total", "Requests that waited in the queue for a place."),
 		QueueFull: r.Counter("tracer_queue_full_total", "Requests refused because their key or model had as many waiting as allowed."),
 	}
+	r.GaugeFunc("tracer_queue_waiting", "Requests waiting in a queue now.", func() float64 { return float64(m.waiting.Load()) })
+	return m
 }
 
 // Stage places requests.
@@ -243,17 +246,18 @@ func (s *Stage) Close() {
 func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) error {
 	t0 := s.clock.Now()
 	model := rc.Req.Model
-	places := s.tab.Load().order[model]
-	notFound := &protocol.Error{Status: http.StatusNotFound, Code: protocol.CodeModelNotFound, Message: "model " + quote(model) + " does not exist", Param: "model"}
-	// A model or channel the key was not given looks like one that does not exist (BUG-39).
-	if len(places) == 0 || rc.Who != nil && len(rc.Who.Models) > 0 && !slices.Contains(rc.Who.Models, model) {
-		return notFound
-	}
 	granted := func(ch *channel) bool {
 		return !ch.GrantedOnly || rc.Who == nil || slices.Contains(rc.Who.Channels, ch.ID)
 	}
-	if !slices.ContainsFunc(places, granted) {
-		return notFound
+	// places reads the current table. A request that waits in the queue reads it again before each try, so a
+	// reload during the wait is seen (the old table may name channels that are gone).
+	current := func() ([]*channel, error) {
+		p := s.tab.Load().order[model]
+		// A model or channel the key was not given looks like one that does not exist (BUG-39).
+		if len(p) == 0 || rc.Who != nil && len(rc.Who.Models) > 0 && !slices.Contains(rc.Who.Models, model) || !slices.ContainsFunc(p, granted) {
+			return nil, &protocol.Error{Status: http.StatusNotFound, Code: protocol.CodeModelNotFound, Message: "model " + quote(model) + " does not exist", Param: "model"}
+		}
+		return p, nil
 	}
 	// The queue (D-60): while every place rests and the earliest is free again within the queue's wait and the
 	// client's own deadline, the request waits and tries again in its turn, instead of 503.
@@ -269,10 +273,15 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 		}
 		if queued {
 			q.leave(key)
+			s.m.waiting.Add(-1)
 		}
 	}()
 	sends := 0
 	for {
+		places, err := current()
+		if err != nil {
+			return err
+		}
 		rows := make([]route.Row, len(places))
 		rc.Decision.Rows = make([]reqctx.DecisionRow, len(places))
 		for i, ch := range places {
@@ -354,6 +363,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			}
 			queued = true
 			s.m.Queued.Inc()
+			s.m.waiting.Add(1)
 		}
 		timer := s.clock.NewTimer(until.Sub(s.clock.Now()))
 		select {

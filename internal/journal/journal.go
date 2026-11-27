@@ -52,6 +52,8 @@ type Options struct {
 	KeepDays   int // segments older than this are deleted; 0: kept
 	Now        func() time.Time
 	Reg        *telemetry.Registry
+
+	writeFile func(f *os.File, b []byte) error // tests: a slow, hung or full disk; default f.Write
 }
 
 // Journal is the writer.
@@ -92,6 +94,9 @@ func New(o Options) (*Journal, error) {
 	}
 	if o.Reg == nil {
 		o.Reg = telemetry.NewRegistry()
+	}
+	if o.writeFile == nil {
+		o.writeFile = func(f *os.File, b []byte) error { _, err := f.Write(b); return err }
 	}
 	block, err := aes.NewCipher(o.Key)
 	if err != nil {
@@ -144,6 +149,8 @@ func (j *Journal) Write(rec []byte) bool {
 }
 
 // Close writes what is queued, within deadline (a dead disk must not hold the shutdown), and stops the writer.
+// When the writer is stuck in a write that does not return (a hung mount), Close returns a moment after the
+// deadline anyway and the writer is left behind: the records it held are lost with the process.
 // Safe to call more than once.
 func (j *Journal) Close(deadline time.Duration) {
 	if j == nil {
@@ -156,7 +163,12 @@ func (j *Journal) Close(deadline time.Duration) {
 		close(j.ch)
 	}
 	j.mu.Unlock()
-	<-j.done
+	t := time.NewTimer(deadline + time.Second) // the writer gives up at deadline when it can; a second more for it
+	defer t.Stop()
+	select {
+	case <-j.done:
+	case <-t.C:
+	}
 }
 
 func (j *Journal) run() {
@@ -213,7 +225,7 @@ func (j *Journal) writeFrame(plain []byte, records int) {
 		err = j.openFile()
 	}
 	if err == nil {
-		_, err = j.file.Write(frame) // O_APPEND: placed whole
+		err = j.o.writeFile(j.file, frame) // O_APPEND: placed whole
 	}
 	if err == nil {
 		err = j.file.Sync()

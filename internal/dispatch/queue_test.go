@@ -2,10 +2,21 @@ package dispatch
 
 import (
 	"context"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Vist233/tracer/internal/clock"
+	"github.com/Vist233/tracer/internal/protocol"
+	"github.com/Vist233/tracer/internal/proxy"
+	"github.com/Vist233/tracer/internal/reqctx"
 )
 
 // Every order of requests asking for a turn, giving it back and leaving, against rules written from the
@@ -192,7 +203,8 @@ func TestEveryOrderOfTurns(t *testing.T) {
 
 func TestTurnsBounds(t *testing.T) {
 	q := newTurns(2, 3)
-	if !q.admit(1) || !q.admit(1) || q.admit(1) {
+	first, second, third := q.admit(1), q.admit(1), q.admit(1)
+	if !first || !second || third {
 		t.Fatal("a key's bound was not kept")
 	}
 	if !q.admit(2) || q.admit(3) {
@@ -291,5 +303,124 @@ func TestLeavingKeepsTheNextKey(t *testing.T) {
 	case <-c3:
 	default:
 		t.Fatal("the turn went past key 3 after key 1 left")
+	}
+}
+
+// A reload while a request waits: the next try uses the new table, not the one read when the request came in
+// (the old table may name channels that are gone, with old keys, for up to queue.max_wait).
+func TestAWaitingRequestSeesAReload(t *testing.T) {
+	clk := clock.NewFake(t0)
+	var mu sync.Mutex
+	var sent []string
+	s := stage(t, func(_ context.Context, _ http.ResponseWriter, _ *reqctx.RequestContext, u *proxy.Upstream, _ protocol.Pieces) (proxy.Failure, error) {
+		mu.Lock()
+		sent = append(sent, u.Name)
+		mu.Unlock()
+		if u.Name == "a" {
+			return proxy.Failure{Status: 429, Header: http.Header{"Retry-After": {"5"}}}, &protocol.Error{Status: 429}
+		}
+		return proxy.Failure{}, nil
+	}, clk, "a")
+	rc := request(t, body)
+	_ = s.Run(context.Background(), httptest.NewRecorder(), rc) // a rests for 5 s (no queue yet: 503 at once)
+	rc.Finish()
+	s.SetQueue(10*time.Second, 8, 1000)
+
+	done := make(chan error, 1)
+	go func() {
+		rc := request(t, body)
+		defer rc.Finish()
+		done <- s.Run(context.Background(), httptest.NewRecorder(), rc)
+	}()
+	q := s.queueFor("pub")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		q.mu.Lock()
+		n := q.total
+		q.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the request did not wait")
+		}
+	}
+	if err := s.Load(specs(t, "b"), map[string][]string{"pub": {"b"}}, proxy.UpstreamOptions{MaxIdleConns: 1}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(5 * time.Second)
+	select {
+	case err := <-done:
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil || strings.Join(sent, ",") != "a,b" {
+			t.Fatalf("sent %v, err %v: the waiting request kept the old table", sent, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiting request did not end")
+	}
+}
+
+// Many users on one model whose places rest and open at random, with real goroutines and a real clock:
+// 300 requests on 20 keys, deadlines from 50 ms to 3 s, some clients leave early. Rules: every request ends
+// (no lost turn: the test ends); nobody waits past min(max_wait, its deadline) plus the time to decide; every
+// lease, queue place and turn is given back; the per-key bound refuses some (15 requests per key, 8 allowed).
+func TestUsersRaceQueue(t *testing.T) {
+	const maxWait = 1500 * time.Millisecond
+	var sendMu sync.Mutex
+	rnd := rand.New(rand.NewPCG(1, 2))
+	s := stage(t, func(ctx context.Context, _ http.ResponseWriter, _ *reqctx.RequestContext, _ *proxy.Upstream, _ protocol.Pieces) (proxy.Failure, error) {
+		sendMu.Lock()
+		busy := rnd.Float64() < 0.15
+		sendMu.Unlock()
+		if busy {
+			return proxy.Failure{Status: 429, Header: http.Header{"Retry-After": {"1"}}}, &protocol.Error{Status: 429}
+		}
+		select {
+		case <-time.After(2 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		return proxy.Failure{}, nil
+	}, clock.Real{}, "a", "b")
+	s.SetQueue(maxWait, 8, 1000)
+	var wg sync.WaitGroup
+	var late, ok, refused atomic.Int64
+	for i := range 300 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			deadline := time.Duration(50+(i*37)%2950) * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), deadline)
+			defer cancel()
+			if i%7 == 0 { // this client leaves early, while it may be waiting
+				go func() { time.Sleep(time.Duration(i%300) * time.Millisecond); cancel() }()
+			}
+			time.Sleep(time.Duration(i%50) * 10 * time.Millisecond)
+			rc := request(t, body)
+			rc.Who = &reqctx.Principal{KeyID: int64(i % 20)}
+			start := time.Now()
+			err := s.Run(ctx, httptest.NewRecorder(), rc)
+			rc.Finish()
+			if took := time.Since(start); took > min(maxWait, deadline)+300*time.Millisecond {
+				late.Add(1)
+				t.Errorf("request %d took %v (deadline %v): %v", i, took, deadline, err)
+			}
+			if err == nil {
+				ok.Add(1)
+			} else {
+				refused.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	idle(t, s)
+	q := s.queueFor("pub")
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.held || q.total != 0 || len(q.ring) != 0 || len(q.ready) != 0 || len(q.waiting) != 0 || s.m.waiting.Load() != 0 {
+		t.Fatalf("queue not empty at the end: held %v total %d ring %v ready %d waiting %v gauge %d", q.held, q.total, q.ring, len(q.ready), q.waiting, s.m.waiting.Load())
+	}
+	t.Logf("ok %d, refused %d, queued %v, queue full %v", ok.Load(), refused.Load(), s.m.Queued.Value(), s.m.QueueFull.Value())
+	if ok.Load() == 0 || s.m.Queued.Value() == 0 {
+		t.Fatal("nothing was served or nothing waited: the test does not exercise the queue")
 	}
 }

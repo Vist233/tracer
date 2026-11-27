@@ -24,7 +24,6 @@ package budget
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"strconv"
 	"testing"
@@ -753,6 +752,6 @@ func TestEveryInterleavingOfMoney(t *testing.T) {
 	}
 	t.Logf("%d histories to depth %d", histories, depth)
 	if histories < 1000 {
-		t.Fatal(fmt.Sprintf("only %d histories: the moves are not being generated", histories))
+		t.Fatalf("only %d histories: the moves are not being generated", histories)
 	}
 }
