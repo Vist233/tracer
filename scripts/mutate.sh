@@ -70,4 +70,6 @@ f=internal/config/load.go
 mut 'production upstream timeouts ignored (BUG-97)' 's/if c\.UpstreamTimeouts\.UpstreamHeader != def\.UpstreamHeader \{/if false {/' '^TestBUG97ProductionUpstreamTimeoutsConfigurable$'
 f=internal/provider/profile.go
 mut 'extends overrides base rules (BUG-98)' 's/mergeRules\(bp\.Request, p\.Request\)/append(bp.Request, p.Request...)/' '^TestBUG98'
+f=internal/observe/observe.go
+mut 'early client_gone emits ms.overhead (BUG-99)' 's/ms\("overhead", logOverhead\(m, rc, len\(r\.stageNames\)\), true\)/d, ok = overhead(m, rc.Queued)\n\tms("overhead", d, ok)/' '^TestBUG99'
 exit $failed

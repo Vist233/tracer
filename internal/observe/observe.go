@@ -173,6 +173,23 @@ func overhead(m *reqctx.Marks, queued time.Duration) (time.Duration, bool) {
 	return max(in-queued, 0) + out, true
 }
 
+// logOverhead always returns a non-negative duration for the request log's ms.overhead field (OP-3 / BUG-99):
+// full round-trip overhead when available, ingress-only overhead if the request left before upstream headers,
+// or recorded stage time (0 when stopped before any stage ran). Prometheus continues to observe full round-trips only.
+func logOverhead(m *reqctx.Marks, rc *reqctx.RequestContext, stages int) time.Duration {
+	if d, ok := overhead(m, rc.Queued); ok {
+		return d
+	}
+	if in, ok1 := m.Between(reqctx.BodyRead, reqctx.UpSend); ok1 {
+		return max(in-rc.Queued, 0)
+	}
+	var sum time.Duration
+	for i := range min(stages, len(rc.StageTime)) {
+		sum += rc.StageTime[i]
+	}
+	return sum
+}
+
 func statusClass(s int) string {
 	if s == 0 {
 		return "none" // the client left before any response
@@ -235,8 +252,7 @@ func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
 	ms("ttfb", d, ok)
 	d, ok = m.TPOT(int(o.Usage.CompletionTokens))
 	ms("tpot", d, ok)
-	d, ok = overhead(m, rc.Queued)
-	ms("overhead", d, ok)
+	ms("overhead", logOverhead(m, rc, len(r.stageNames)), true)
 	ms("queue", rc.Queued, rc.Queued > 0)
 	d, ok = m.Between(reqctx.UpGetConn, reqctx.UpConn)
 	ms("connect", d, ok)

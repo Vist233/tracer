@@ -3,9 +3,11 @@ package observe
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -183,5 +185,125 @@ func TestJournalBodyAndAnswerCapture(t *testing.T) {
 	line := string(r.line(rc))
 	if !strings.Contains(line, `"queue":250`) {
 		t.Fatalf("missing queue ms in log line: %s", line)
+	}
+}
+
+// BUG-99 (OP-3): early client_gone (before upstream headers arrive) and pre-send rejections left ms.overhead
+// missing from the JSON log line, causing KeyError in log analyzers, while Prometheus tracer_overhead_seconds
+// should still observe only complete round-trips (failed first).
+func TestBUG99EarlyClientGoneAlwaysEmitsOverhead(t *testing.T) {
+	r, reg := newRec(t)
+	t0 := time.Unix(1_800_000_000, 0)
+
+	// 1. Client disconnects while waiting for first upstream header (BodyRead and UpSend set, no UpEvent/ClFirst).
+	rcEarly := reqctx.New("early-gone", t0)
+	rcEarly.Marks.Set(reqctx.BodyRead, t0.Add(time.Millisecond))
+	rcEarly.Marks.SetOnce(reqctx.UpSend, t0.Add(1500*time.Microsecond+10*time.Millisecond))
+	rcEarly.Queued = 10 * time.Millisecond
+	rcEarly.Outcome = reqctx.Outcome{Status: 0, ErrorCode: "client_gone", Stage: "proxy"}
+	r.Done(rcEarly)
+
+	var early struct {
+		MS map[string]float64 `json:"ms"`
+	}
+	earlyLine := r.line(rcEarly)
+	if err := json.Unmarshal(earlyLine, &early); err != nil {
+		t.Fatal(err)
+	}
+	v, ok := early.MS["overhead"]
+	if !ok {
+		t.Fatalf("early client_gone missing ms.overhead: %s", earlyLine)
+	}
+	if v < 0.49 || v > 0.51 {
+		t.Fatalf("early client_gone overhead = %v ms, want ~0.5 ms (%s)", v, earlyLine)
+	}
+
+	// 2. Client disconnects or request is refused before UpSend (no UpSend mark).
+	rcPreSend := reqctx.New("pre-send", t0)
+	rcPreSend.StageTime[0] = 250 * time.Microsecond
+	rcPreSend.Outcome = reqctx.Outcome{Status: 0, ErrorCode: "client_gone", Stage: "parse"}
+	r.Done(rcPreSend)
+
+	var pre struct {
+		MS map[string]float64 `json:"ms"`
+	}
+	preLine := r.line(rcPreSend)
+	if err := json.Unmarshal(preLine, &pre); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := pre.MS["overhead"]; !ok || v < 0.24 || v > 0.26 {
+		t.Fatalf("pre-send overhead = %v (present=%v), want 0.25 (%s)", v, ok, preLine)
+	}
+
+	// 3. Direct zero-mark client_gone emits explicit 0 overhead.
+	rcZero := reqctx.New("zero-mark", t0)
+	rcZero.Outcome = reqctx.Outcome{ErrorCode: "client_gone"}
+	r.Done(rcZero)
+
+	var zero struct {
+		MS map[string]float64 `json:"ms"`
+	}
+	zeroLine := r.line(rcZero)
+	if err := json.Unmarshal(zeroLine, &zero); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := zero.MS["overhead"]; !ok || v != 0 {
+		t.Fatalf("zero-mark overhead = %v (present=%v), want 0 (%s)", v, ok, zeroLine)
+	}
+
+	// None of these partial requests may pollute the tracer_overhead_seconds histogram.
+	if e := expo(reg); strings.Contains(e, "tracer_overhead_seconds_count") && !strings.Contains(e, "tracer_overhead_seconds_count 0") {
+		t.Fatalf("incomplete requests should not be observed in histogram: %s", e)
+	}
+}
+
+func TestBUG99ConcurrentRecorderOverheadRace(t *testing.T) {
+	r, reg := newRec(t)
+	const workers = 8
+	const perWorker = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*perWorker)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			t0 := time.Unix(1_800_000_000, int64(id)*1000)
+			for j := 0; j < perWorker; j++ {
+				rc := reqctx.New("req", t0)
+				if j%2 == 0 {
+					rc.Marks.Set(reqctx.BodyRead, t0.Add(time.Millisecond))
+					rc.Marks.SetOnce(reqctx.UpSend, t0.Add(2*time.Millisecond))
+					rc.Marks.Set(reqctx.UpEvent, t0.Add(10*time.Millisecond))
+					rc.Marks.Set(reqctx.ClFirst, t0.Add(11*time.Millisecond))
+					rc.Outcome = reqctx.Outcome{Status: 200}
+				} else {
+					rc.Marks.Set(reqctx.BodyRead, t0.Add(time.Millisecond))
+					rc.Marks.SetOnce(reqctx.UpSend, t0.Add(2*time.Millisecond))
+					rc.Outcome = reqctx.Outcome{Status: 0, ErrorCode: "client_gone", Stage: "proxy"}
+				}
+				r.Done(rc)
+				var doc struct {
+					MS map[string]float64 `json:"ms"`
+				}
+				if err := json.Unmarshal(r.line(rc), &doc); err != nil {
+					errs <- err
+					return
+				}
+				if _, ok := doc.MS["overhead"]; !ok {
+					errs <- &json.SyntaxError{}
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	wantFull := workers * (perWorker / 2)
+	if e := expo(reg); !strings.Contains(e, fmt.Sprintf("tracer_overhead_seconds_count %d\n", wantFull)) {
+		t.Fatalf("unexpected histogram count (want %d): %s", wantFull, e)
 	}
 }
