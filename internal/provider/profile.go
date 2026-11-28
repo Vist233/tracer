@@ -138,9 +138,9 @@ func parse(b []byte, depth int) (*Profile, error) {
 		if err != nil {
 			return nil, err
 		}
-		p.Request = append(bp.Request, p.Request...)
-		p.Errors = append(bp.Errors, p.Errors...)
-		p.Forward = append(bp.Forward, p.Forward...)
+		p.Request = mergeRules(bp.Request, p.Request)
+		p.Errors = append(p.Errors, bp.Errors...)
+		p.Forward = mergeHeaders(bp.Forward, p.Forward)
 	}
 	// A bad rule must fail here, not on a client's request: run one request through it.
 	c, perr := protocol.ParseChat([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"stream":true}`))
@@ -155,6 +155,64 @@ func parse(b []byte, depth int) (*Profile, error) {
 		return nil, fmt.Errorf("profile %s produces invalid JSON", p.ID)
 	}
 	return &p, nil
+}
+
+// mergeRules inherits base request rules while dropping any base rule overridden by a child rule on the same
+// member (OP-2 / BUG-98): child defaults replace base defaults, child rules supersede an unconditional base
+// refuse or unconditional transform, and child conditional rules supersede matching base "when" rules.
+func mergeRules(base, child []Rule) []Rule {
+	out := make([]Rule, 0, len(base)+len(child))
+	for _, b := range base {
+		if !ruleOverridden(b, child) {
+			out = append(out, b)
+		}
+	}
+	return append(out, child...)
+}
+
+func ruleOverridden(b Rule, child []Rule) bool {
+	for _, c := range child {
+		if c.Member != b.Member {
+			continue
+		}
+		unconditional := c.When == nil && c.Default == nil
+		switch {
+		case b.Refuse != "" && b.When == nil:
+			return true
+		case b.Default != nil:
+			if c.Default != nil || (c.When == nil && (c.Drop || c.Refuse != "" || c.Rename != "")) {
+				return true
+			}
+		case b.When != nil:
+			if unconditional || (c.When != nil && bytes.Equal(c.When, b.When)) {
+				return true
+			}
+		default:
+			if unconditional {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mergeHeaders(base, child []string) []string {
+	out := make([]string, 0, len(base)+len(child))
+	add := func(h string) {
+		for _, prev := range out {
+			if strings.EqualFold(prev, h) {
+				return
+			}
+		}
+		out = append(out, h)
+	}
+	for _, h := range base {
+		add(h)
+	}
+	for _, h := range child {
+		add(h)
+	}
+	return out
 }
 
 func (r *Rule) check() error {

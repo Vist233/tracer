@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Vist233/tracer/internal/protocol"
 )
@@ -284,5 +285,106 @@ func TestBUG93SameValueIgnoresWhitespace(t *testing.T) {
 	got, perr := translate(t, p, `,"arr": [ 1 , 2 ]`)
 	if perr != nil || !strings.Contains(got, "[3,4]") || strings.Contains(got, "[ 1") {
 		t.Fatalf("whitespace inside array bypassed when rule: %s %v", got, perr)
+	}
+}
+
+// BUG-98 (OP-2): extends blindly prepended base request/error rules, so a child profile could not override
+// a base default (e.g. commandcode's reasoning_effort "off" default), replace an unconditional refuse with a
+// conditional refuse/drop (e.g. dropping thinking.enabled while refusing thinking.disabled), or override a
+// base error classification rule (failed first).
+func TestBUG98ExtendsOverridesBaseRules(t *testing.T) {
+	p, err := Parse([]byte(`{
+		"id": "commandcode-medium",
+		"extends": "commandcode",
+		"request": [
+			{"member": "reasoning_effort", "default": "medium"},
+			{"member": "thinking", "when": {"type": "disabled"}, "refuse": "this channel ignores thinking.disabled; use reasoning_effort"},
+			{"member": "thinking", "drop": true}
+		],
+		"errors": [
+			{"status": 403, "field": "code", "equals": "upstream_refused", "kind": "money", "scope": "channel"}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default overridden to "medium", while base "when":"none" -> "off" normalization and other refuses stay intact.
+	for in, want := range map[string]string{
+		"":                               `,"reasoning_effort":"medium"}`,
+		`,"reasoning_effort":null`:       `,"reasoning_effort":"medium"}`,
+		`,"reasoning_effort":"none"`:     `,"reasoning_effort":"off"}`,
+		`,"thinking":{"type":"enabled"}`: `,"reasoning_effort":"medium"}`,
+		`,"thinking":{"type":"enabled"},"reasoning_effort":"low"`: `,"reasoning_effort":"low"}`,
+	} {
+		got, perr := translate(t, p, in)
+		if perr != nil || !strings.HasSuffix(got, "]"+want) {
+			t.Errorf("%s: got %q (%v), want suffix ]%s", in, got, perr, want)
+		}
+	}
+	for _, bad := range []string{
+		`,"thinking":{"type":"disabled"}`,
+		`,"enable_thinking":false`,
+		`,"chat_template_kwargs":{"enable_thinking":false}`,
+		`,"reasoning":{"effort":"none"}`,
+	} {
+		if got, perr := translate(t, p, bad); perr == nil || perr.Status != 400 {
+			t.Errorf("%s: got %q (%v), want 400", bad, got, perr)
+		}
+	}
+
+	// Child error rules must be checked before inherited base rules (first match wins).
+	now := time.Now()
+	c := p.Classify(Failure{Status: 403, Body: []byte(`{"error":{"code":"upstream_refused","message":"nope"}}`)}, now)
+	if c.Kind != Money || c.Scope != ScopeChannel {
+		t.Errorf("error override: got %+v, want Money/ScopeChannel", c)
+	}
+	cBase := p.Classify(Failure{Status: 403, Body: []byte(`{"error":{"code":"model_region_unavailable","message":"nope"}}`)}, now)
+	if cBase.Kind != Config || cBase.Scope != ScopeModel {
+		t.Errorf("inherited error rule: got %+v, want Config/ScopeModel", cBase)
+	}
+
+	// Extending forward_headers with an already-inherited header deduplicates case-insensitively cleanly.
+	og, err := Parse([]byte(`{"id":"oc-dedup","extends":"opencode-go","forward_headers":["X-Opencode-Session","x-trace"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(og.Forward, ","); got != "x-opencode-session,x-trace" {
+		t.Errorf("forward_headers: got %q, want x-opencode-session,x-trace", got)
+	}
+}
+
+func TestBUG98MergeRulesVariants(t *testing.T) {
+	base := []Rule{
+		{Member: "reasoning_effort", When: json.RawMessage(`"none"`), Set: json.RawMessage(`"off"`)},
+		{Member: "reasoning_effort", Default: json.RawMessage(`"off"`)},
+		{Member: "legacy", Set: json.RawMessage(`1`)},
+		{Member: "keep_when", When: json.RawMessage(`1`), Set: json.RawMessage(`2`)},
+	}
+
+	// Child overrides matching "when", drops "legacy" unconditionally, overrides "reasoning_effort" default,
+	// while keeping unrelated rules cleanly.
+	child := []Rule{
+		{Member: "reasoning_effort", When: json.RawMessage(`"none"`), Set: json.RawMessage(`"minimal"`)},
+		{Member: "reasoning_effort", Default: json.RawMessage(`"medium"`)},
+		{Member: "legacy", Drop: true},
+		{Member: "keep_when", Default: json.RawMessage(`9`)},
+	}
+	merged := mergeRules(base, child)
+	if len(merged) != 5 {
+		t.Fatalf("got %d rules (%+v), want 5 (1 base + 4 child)", len(merged), merged)
+	}
+	if merged[0].Member != "keep_when" || string(merged[0].When) != "1" {
+		t.Fatalf("expected sibling conditional rule preserved first, got %+v", merged[0])
+	}
+
+	// Unconditional child rule supersedes conditional base rule on same member; conditional child keeps
+	// base default.
+	merged2 := mergeRules(
+		[]Rule{{Member: "x", When: json.RawMessage(`"a"`), Set: json.RawMessage(`"b"`)}, {Member: "y", Default: json.RawMessage(`1`)}},
+		[]Rule{{Member: "x", Set: json.RawMessage(`"z"`)}, {Member: "y", When: json.RawMessage(`2`), Set: json.RawMessage(`3`)}},
+	)
+	if len(merged2) != 3 || merged2[0].Member != "y" || merged2[0].Default == nil {
+		t.Fatalf("unexpected merged2 rules: %+v", merged2)
 	}
 }

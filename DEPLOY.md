@@ -84,9 +84,10 @@ Rules the gateway enforces at start (it refuses to start otherwise):
 Several channels in one route fail over in order: put two providers of the same model in one route and a refusal
 of the first (rate limit, outage) is answered by the second before the client sees it. Pass `-route round-robin`
 to spread requests across feasible channels in a route while still failing over across the rest of the rotated list.
-Note that built-in `commandcode` defaults `reasoning_effort` to `"off"` whereas `opencode-go` and `openai` leave the
-upstream's default thinking behavior intact; align them with an inline profile or client parameter when pooling across
-providers.
+Note that built-in `commandcode` defaults `reasoning_effort` to `"off"` and refuses `thinking` whereas `opencode-go` and
+`openai` leave the upstream's default thinking behavior intact; when pooling across providers, use an inline profile
+with `"extends"` to align defaults (overriding base defaults/refuses while keeping inherited normalization and error
+rules) or send explicit client parameters.
 
 On small hosts (2 vCPU / 1.6–2 GiB RAM), bound `limits.body_budget_bytes` (e.g. `67108864`), `journal.queue_bytes`
 (e.g. `16777216`), and PostgreSQL `shared_buffers` / `max_connections` to preserve headroom alongside other host
@@ -178,8 +179,9 @@ before strangers get keys.
 The gateway trusts `CF-Connecting-IP` only from `trusted_proxies`. With Cloudflare: proxy the hostname, set the
 origin to port 8080 (or use a Cloudflare Tunnel and listen on loopback), keep `trusted_proxies` equal to
 Cloudflare's published ranges and refresh them when they change. Long answers are kept alive: streams get SSE
-comments before the first token and non-stream answers get JSON-legal spaces after 30 s, so a proxy's idle
-timeout (100 s at Cloudflare) does not cut them.
+comments before the first token and non-stream answers get JSON-legal spaces timeout (100 s at Cloudflare) does not cut them; the `after` threshold is controlled by `timeouts.keep_alive_after`
+(default `70s`, keeping it greater than `timeouts.upstream_header` so failover completes first while below Cloudflare's
+100 s idle cut).
 
 ## 9. Several gateways
 
