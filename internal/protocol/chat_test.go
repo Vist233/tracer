@@ -48,7 +48,7 @@ func TestParseChatRejects(t *testing.T) {
 		{"n two", `{"model":"m","messages":[{"role":"user","content":"x"}],"n":2}`, "n"},
 		{"duplicate model", `{"model":"a","model":"b","messages":[{"role":"user","content":"x"}]}`, "model"},
 		// Parser-differential attack: the escaped key is the same field to every JSON decoder.
-		{"escaped duplicate model", `{"model":"cheap","model":"expensive","messages":[{"role":"user","content":"x"}]}`, "model"},
+		{"escaped duplicate model", `{"model":"cheap","mo\u0064el":"expensive","messages":[{"role":"user","content":"x"}]}`, "model"},
 		{"duplicate stream_options", `{"model":"m","messages":[{"role":"user","content":"x"}],"stream_options":{},"stream_options":{}}`, "stream_options"},
 		{"duplicate include_usage", `{"model":"m","messages":[{"role":"user","content":"x"}],"stream_options":{"include_usage":false,"include_usage":true}}`, "stream_options.include_usage"},
 		{"duplicate role", `{"model":"m","messages":[{"role":"user","role":"system","content":"x"}]}`, "messages[0].role"},
@@ -85,12 +85,49 @@ func TestParseChatAccepts(t *testing.T) {
 	}
 }
 
+// A Go upstream folds JSON struct field names. Reject alternate spellings before
+// forwarding them, even when the canonical spelling is absent or follows them.
+func TestParseChatRejectsCaseAliases(t *testing.T) {
+	fields := map[string]string{
+		"model": `"other"`, "messages": `[]`, "stream": `false`,
+		"stream_options": `{}`, "max_tokens": `7`, "max_completion_tokens": `7`,
+		"n": `2`, "logprobs": `true`,
+	}
+	base := `"model":"m","messages":[{"role":"user","content":"x"}]`
+	for field, value := range fields {
+		for _, alias := range []string{strings.ToUpper(field), strings.ToUpper(field[:1]) + field[1:]} {
+			for _, body := range []string{
+				`{` + base + `,"` + alias + `":` + value + `}`,
+				`{"` + alias + `":` + value + `,` + base + `}`,
+				`{` + base + `,"` + alias + `":null}`,
+			} {
+				if _, err := ParseChat([]byte(body)); err == nil || err.Status != 400 || err.Param != field {
+					t.Errorf("accepted alias %s: %s, error=%v", alias, body, err)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct{ body, param string }{
+		{`{` + base + `,"\u004dodel":"other"}`, "model"},
+		{`{` + base + `,"ſtream":false}`, "stream"},
+		{`{"model":"m","messages":[{"role":"user","Role":"system","content":"x"}]}`, "messages[0].role"},
+		{`{"model":"m","messages":[{"role":"user","content":"x","Content":null}]}`, "messages[0].content"},
+		{`{` + base + `,"stream_options":{"Include_Usage":false}}`, "stream_options.include_usage"},
+	} {
+		if _, err := ParseChat([]byte(tc.body)); err == nil || err.Status != 400 || err.Param != tc.param {
+			t.Errorf("accepted alias: %s, error=%v", tc.body, err)
+		}
+	}
+}
+
 // FuzzParseChat: whenever ParseChat accepts a body, encoding/json must agree on every field it
 // extracted (no parser differential), and the body must be valid JSON.
 func FuzzParseChat(f *testing.F) {
 	f.Add([]byte(okBody))
 	f.Add([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"stream_options":{"include_usage":true}}`))
 	f.Add([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}]}`))
+	f.Add([]byte(`{"model":"m","Model":"other","messages":[{"role":"user","content":"x"}]}`))
+	f.Add([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"stream":true,"ſtream":false}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		c, perr := ParseChat(b)
 		if perr != nil {
@@ -99,8 +136,7 @@ func FuzzParseChat(f *testing.F) {
 		if !utf8.Valid(b) {
 			return // the upstream rejects invalid UTF-8; stdlib would rewrite it to U+FFFD
 		}
-		// Unmarshal into a map rather than a struct: encoding/json matches struct fields
-		// case-insensitively (e.g. "streAm" → Stream), while RFC 8259 and ParseChat are case-sensitive (BUG-43).
+		// Check both upstream styles: exact-name maps and case-insensitive Go structs.
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(b, &raw); err != nil {
 			t.Fatalf("ParseChat accepted what encoding/json rejects: %v\n%q", err, b)
@@ -131,7 +167,48 @@ func FuzzParseChat(f *testing.F) {
 		if model != c.Model || stream != c.Stream || maxVal != c.MaxTokens || len(msgs) != c.Messages {
 			t.Fatalf("differential: stdlib model=%q stream=%v max=%d msgs=%d vs ours %+v\n%q", model, stream, maxVal, len(msgs), c, b)
 		}
+		var folded struct {
+			Model               string            `json:"model"`
+			Stream              bool              `json:"stream"`
+			MaxTokens           int64             `json:"max_tokens"`
+			MaxCompletionTokens int64             `json:"max_completion_tokens"`
+			Messages            []json.RawMessage `json:"messages"`
+			StreamOptions       *struct {
+				IncludeUsage bool `json:"include_usage"`
+			} `json:"stream_options"`
+		}
+		if err := json.Unmarshal(b, &folded); err != nil {
+			t.Fatalf("case-insensitive upstream rejects accepted request: %v\n%q", err, b)
+		}
+		if folded.Model != model || folded.Stream != stream || folded.MaxTokens != maxTokens || folded.MaxCompletionTokens != maxCompletion || len(folded.Messages) != len(msgs) || (folded.StreamOptions != nil && folded.StreamOptions.IncludeUsage) != c.IncludeUsage {
+			t.Fatalf("case-insensitive upstream disagrees: %+v vs %+v\n%q", folded, c, b)
+		}
 	})
+}
+
+func TestCaseGuardPreservesExtensionsAndEscapedCanonicalNames(t *testing.T) {
+	body := `{"mo\u0064el":"m","messages":[{"ro\u006ce":"user","con\u0074ent":"x"}],"st\u0072eam":true,"stream_options":{"include_\u0075sage":false,"vendor":1},"max_\u0074okens":5,"VendorOption":{"Model":"opaque","Max_Tokens":999},"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","properties":{"Model":{"type":"string"}}}}}]}`
+	c := mustParse(t, body)
+	if !c.Stream || c.MaxTokens != 5 || c.IncludeUsage {
+		t.Fatalf("bad extraction: %+v", c)
+	}
+	out := c.Apply(Rewrite{Model: "upstream/m", IncludeUsage: true})
+	var before, after map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &before); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out, &after); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"VendorOption", "tools", "messages"} {
+		if string(before[field]) != string(after[field]) {
+			t.Errorf("changed opaque field %s", field)
+		}
+	}
+	reparsed := mustParse(t, string(out))
+	if reparsed.Model != "upstream/m" || !reparsed.IncludeUsage || reparsed.MaxTokens != 5 {
+		t.Fatalf("bad rewrite: %s", out)
+	}
 }
 
 func benchChatBody(kb int) []byte {

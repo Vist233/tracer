@@ -3,6 +3,7 @@ package protocol
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Vist233/tracer/internal/jsonscan"
 )
@@ -141,6 +142,9 @@ func ParseChat(body []byte) (*Chat, *Error) {
 			break
 		}
 		member := c.openMember(key, s.KeyStart(), s.Pos())
+		if alias := caseAlias(string(key), "model", "messages", "stream", "stream_options", "max_tokens", "max_completion_tokens", "n", "logprobs"); alias != "" {
+			return nil, InvalidRequest("field must be spelled "+alias, alias)
+		}
 		var perr *Error
 		// An optional field sent as null means "not set" (some SDKs send nulls for unset fields).
 		// model and messages are required, so null stays an error for them; stream_options handles
@@ -243,6 +247,22 @@ func dupNull(key string, seen *int) *Error {
 	return nil
 }
 
+// Reject spellings a case-insensitive upstream would treat as a field we read.
+// Keep canonical names unchanged for case-sensitive upstreams and byte splicing.
+func caseAlias(key string, names ...string) string {
+	for _, name := range names {
+		if key == name {
+			return ""
+		}
+	}
+	for _, name := range names {
+		if strings.EqualFold(key, name) {
+			return name
+		}
+	}
+	return ""
+}
+
 func (c *Chat) parseModel(s *jsonscan.Scanner) *Error {
 	a, b, escaped, err := s.Str()
 	if err != nil {
@@ -285,6 +305,9 @@ func (c *Chat) parseStreamOptions(s *jsonscan.Scanner) *Error {
 			return nil
 		}
 		c.StreamOptionsKeys++
+		if alias := caseAlias(string(key), "include_usage"); alias != "" {
+			return InvalidRequest("field must be spelled "+alias, "stream_options."+alias)
+		}
 		if string(key) == "include_usage" {
 			if seenUsage {
 				return InvalidRequest("field stream_options.include_usage appears more than once", "stream_options.include_usage")
@@ -329,6 +352,9 @@ func (c *Chat) parseMessages(s *jsonscan.Scanner) *Error {
 			}
 			if !ok {
 				break
+			}
+			if alias := caseAlias(string(key), "role", "content"); alias != "" {
+				return InvalidRequest("field must be spelled "+alias, param.String()+"."+alias)
 			}
 			switch string(key) {
 			case "role":

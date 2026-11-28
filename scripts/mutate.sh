@@ -7,14 +7,17 @@ f=internal/capacity/capacity.go
 out=bin/test/_mutate # "_": go ./... skips it, the damaged copy is not a package
 mkdir -p "$out"
 failed=0
-mut() { # name perl-expression
+mut() { # name perl-expression [test-name-regexp]
+  if [ -n "${TRACER_MUTATION_FILTER:-}" ] && ! printf '%s' "$1" | grep -qE "$TRACER_MUTATION_FILTER"; then return; fi
   perl -0pe "$2" $f >"$out/m.go"
   if cmp -s $f "$out/m.go"; then echo "NOT APPLIED  $1"; failed=1; return; fi
   printf '{"Replace":{"%s":"%s"}}' "$PWD/$f" "$PWD/$out/m.go" >"$out/o.json"
-  if go test -short -count=1 -overlay "$out/o.json" "./$(dirname $f)" >"$out/m.log" 2>&1; then
+  if go test -short -count=1 -run "${3:-.}" -overlay "$out/o.json" "./$(dirname $f)" >"$out/m.log" 2>&1; then
     echo "SURVIVED     $1"; failed=1
   elif grep -q 'build failed' "$out/m.log"; then
     echo "NO BUILD     $1"; failed=1
+  elif ! grep -q '^--- FAIL:' "$out/m.log"; then
+    echo "NO TEST FAILURE $1 (see $out/m.log)"; failed=1
   else
     echo "caught       $1: $(grep -oE '^--- FAIL: [A-Za-z0-9]+' "$out/m.log" | sed 's/.*: //' | tr '\n' ' ')"
   fi
@@ -61,4 +64,6 @@ mut 'a failed grant says "no money" (R-d)' 's/\t\tw\.failed = err != nil\n//'
 mut 'a flush ignores the lease it reports (R-c)' 's/\t\tif l, ok := leases\[account\]; ok \{\n\t\t\tw\.lease = l\n\t\t\}\n/\t\t_ = leases\n/'
 f=internal/budget/bucket.go
 mut 'shared refunds unbounded (BUG-51)' 's/l\.have = min\(l\.have\+n, l\.block\(1\)\)/l.have += n/'
+f=internal/protocol/chat.go
+mut 'case aliases accepted (SEC-1)' 's/(func caseAlias\(key string, names \.\.\.string\) string \{\n)/$1\treturn ""\n/' '^TestParseChatRejectsCaseAliases$'
 exit $failed
