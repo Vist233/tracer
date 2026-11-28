@@ -39,7 +39,18 @@ import (
 
 func main() {
 	path := flag.String("config", "", "path to the JSON config (empty: defaults)")
+	routePolicy := flag.String("route", "ordered", "routing policy: ordered or round-robin")
 	flag.Parse()
+	var policy route.Policy
+	switch *routePolicy {
+	case "ordered":
+		policy = route.Ordered
+	case "round-robin":
+		policy = route.NewRoundRobin()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown -route policy %q (want ordered or round-robin)\n", *routePolicy)
+		os.Exit(2)
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	cfg, err := config.Load(*path, os.Getenv)
 	if err != nil {
@@ -56,15 +67,20 @@ func main() {
 			reload <- func() (config.Config, error) { return config.Load(*path, os.Getenv) }
 		}
 	}()
-	if err := run(ctx, cfg, logger, nil, reload); err != nil {
+	if err := runWithPolicy(ctx, cfg, policy, logger, nil, reload); err != nil {
 		logger.Error("gateway stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-// run builds the gateway and serves until ctx is cancelled. ready, if set, receives the bound
-// addresses (tests use port 0).
+// run builds the gateway with ordered routing and serves until ctx is cancelled.
 func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func(public, admin, ops string), reload <-chan func() (config.Config, error)) error {
+	return runWithPolicy(ctx, cfg, route.Ordered, logger, ready, reload)
+}
+
+// runWithPolicy builds the gateway with the given route policy and serves until ctx is cancelled.
+// ready, if set, receives the bound addresses (tests use port 0).
+func runWithPolicy(ctx context.Context, cfg config.Config, policy route.Policy, logger *slog.Logger, ready func(public, admin, ops string), reload <-chan func() (config.Config, error)) error {
 	clk := clock.Real{}
 	reg := telemetry.NewRegistry()
 
@@ -84,7 +100,10 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, ready func
 			KeepAliveAfter: t.KeepAliveAfter.Std(), KeepAliveEvery: t.KeepAliveEvery.Std(),
 		},
 	}
-	d := dispatch.New(sender.Send, route.Ordered, clk, rand.Float64, dispatch.NewMetrics(reg))
+	if policy == nil {
+		policy = route.Ordered
+	}
+	d := dispatch.New(sender.Send, policy, clk, rand.Float64, dispatch.NewMetrics(reg))
 	if err := loadTable(d, cfg); err != nil {
 		return err
 	}

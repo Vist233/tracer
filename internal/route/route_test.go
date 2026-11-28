@@ -13,6 +13,25 @@ func TestOrdered(t *testing.T) {
 	}
 }
 
+func TestRoundRobin(t *testing.T) {
+	p := NewRoundRobin()
+	rows := []Row{{Feasible: true}, {Feasible: true}, {Feasible: true}}
+	want := [][]int{{0, 1, 2}, {1, 2, 0}, {2, 0, 1}, {0, 1, 2}}
+	for i, w := range want {
+		got, ok := Apply(p, rows)
+		if !ok || !reflect.DeepEqual(got, w) {
+			t.Fatalf("call %d: got %v (ok=%v), want %v", i, got, ok, w)
+		}
+	}
+	// Skips infeasible rows while still rotating across remaining feasible ones.
+	partial := []Row{{Feasible: false}, {Feasible: true}, {Feasible: true}}
+	g1, _ := Apply(p, partial)
+	g2, _ := Apply(p, partial)
+	if reflect.DeepEqual(g1, g2) || len(g1) != 2 || len(g2) != 2 {
+		t.Fatalf("partial rotation: %v then %v", g1, g2)
+	}
+}
+
 // Whatever a policy returns, only feasible rows come out, each once.
 func TestApplyKeepsThePromises(t *testing.T) {
 	rows := []Row{{Feasible: true}, {Feasible: false}, {Feasible: true}}

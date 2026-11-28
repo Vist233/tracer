@@ -1,8 +1,11 @@
 // Package route decides in which order the places that serve a model are tried. It is the seam for the
-// allocation algorithm: pure functions over a table, no I/O, no state.
+// allocation algorithm: policies over a table, with no I/O.
 package route
 
-import "time"
+import (
+	"sync/atomic"
+	"time"
+)
 
 // Row is one place in the table of one decision.
 type Row struct {
@@ -13,7 +16,8 @@ type Row struct {
 	Inflight int64
 }
 
-// Policy returns indices of rows in the order to try them. It must be pure.
+// Policy returns indices of rows in the order to try them. It must not mutate
+// the rows and must be safe for concurrent calls.
 type Policy func(rows []Row) []int
 
 // Ordered tries the feasible rows in the owner's order.
@@ -25,6 +29,27 @@ func Ordered(rows []Row) []int {
 		}
 	}
 	return out
+}
+
+// NewRoundRobin returns a policy that rotates which feasible row is tried first on each decision,
+// keeping the remaining feasible rows in rotated order for failover.
+func NewRoundRobin() Policy {
+	var next atomic.Uint64
+	return func(rows []Row) []int {
+		feasible := Ordered(rows)
+		n := len(feasible)
+		if n <= 1 {
+			return feasible
+		}
+		start := int((next.Add(1) - 1) % uint64(n))
+		if start == 0 {
+			return feasible
+		}
+		out := make([]int, n)
+		copy(out, feasible[start:])
+		copy(out[n-start:], feasible[:start])
+		return out
+	}
 }
 
 // Apply runs a policy and keeps the promises of the seam whatever it does: only feasible rows, each once.

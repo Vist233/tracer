@@ -81,7 +81,15 @@ Rules the gateway enforces at start (it refuses to start otherwise):
 - `instance` must be unique per process when several share one database (leases are per process).
 
 Several channels in one route fail over in order: put two providers of the same model in one route and a refusal
-of the first (rate limit, outage) is answered by the second before the client sees it.
+of the first (rate limit, outage) is answered by the second before the client sees it. Pass `-route round-robin`
+to spread requests across feasible channels in a route while still failing over across the rest of the rotated list.
+Note that built-in `commandcode` defaults `reasoning_effort` to `"off"` whereas `opencode-go` and `openai` leave the
+upstream's default thinking behavior intact; align them with an inline profile or client parameter when pooling across
+providers.
+
+On small hosts (2 vCPU / 1.6–2 GiB RAM), bound `limits.body_budget_bytes` (e.g. `67108864`), `journal.queue_bytes`
+(e.g. `16777216`), and PostgreSQL `shared_buffers` / `max_connections` to preserve headroom alongside other host
+services.
 
 A channel profile is `"openai"` (plain OpenAI chat), a built-in name (`"commandcode"`, `"opencode-go"`) or an object
 (see `internal/provider/profiles/`). Only a profile can let a client header through (`forward_headers`, `x-` names
