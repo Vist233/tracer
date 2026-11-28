@@ -186,8 +186,8 @@ func TestSettingsAreFew(t *testing.T) {
 		}
 	}
 	walk(v, "")
-	if n != 29 { // 15, store (4: D-58, D-62), journal (6), queue (3: D-60), max_sched_delay (BUG-87)
-		t.Fatalf("%d settings, the list has 29: %s", n, b)
+	if n != 32 { // 15, store (4: D-58, D-62), journal (6), queue (3: D-60), max_sched_delay (BUG-87), timeouts (3: BUG-97)
+		t.Fatalf("%d settings, the list has 32: %s", n, b)
 	}
 }
 
@@ -327,4 +327,98 @@ func TestPeripheralConfigValidation(t *testing.T) {
 			t.Errorf("%s: Validate accepted invalid config", name)
 		}
 	}
+}
+
+// BUG-97 (OP-1): production configs on a public listener must be able to tune upstream_header, first_token,
+// and keep_alive_after for long-prompt reasoning models, without exposing internal timeouts (drain) or
+// silently breaking failover with keep_alive_after <= upstream_header when only upstream_header is raised.
+func TestBUG97ProductionUpstreamTimeoutsConfigurable(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	env := func(k string) string {
+		switch k {
+		case "K":
+			return "upstream-secret"
+		case "PG":
+			return "postgres://postgres@127.0.0.1:5432/tracer?sslmode=disable"
+		}
+		return ""
+	}
+	p := write("ok.json", `{
+		"listen":{"public":":8080"},
+		"store":{"postgres_env":"PG","instance":"gw1"},
+		"timeouts":{"upstream_header":"45s","first_token":"180s","keep_alive_after":"75s"},
+		"channels":[{"id":"a","base_url":"https://api.example.com","key_env":"K","profile":"openai","models":{"m":"u"}}],
+		"routing":{"m":["a"]}
+	}`)
+	cfg, err := Load(p, env)
+	if err != nil {
+		t.Fatalf("public config with timeouts failed: %v", err)
+	}
+	if cfg.Timeouts.UpstreamHeader.Std() != 45*time.Second || cfg.Timeouts.FirstToken.Std() != 180*time.Second || cfg.Timeouts.KeepAliveAfter.Std() != 75*time.Second {
+		t.Fatalf("timeouts not applied: %+v", cfg.Timeouts)
+	}
+
+	// Raising only upstream_header to 45s must leave default keep_alive_after above it so failover stays intact.
+	pOnlyHeader := write("only-header.json", `{
+		"listen":{"public":":8080"},
+		"store":{"postgres_env":"PG","instance":"gw1"},
+		"timeouts":{"upstream_header":"45s"},
+		"channels":[{"id":"a","base_url":"https://api.example.com","key_env":"K","profile":"openai","models":{"m":"u"}}],
+		"routing":{"m":["a"]}
+	}`)
+	cfg2, err := Load(pOnlyHeader, env)
+	if err != nil {
+		t.Fatalf("only upstream_header failed: %v", err)
+	}
+	if cfg2.Timeouts.KeepAliveAfter.Std() <= cfg2.Timeouts.UpstreamHeader.Std() {
+		t.Fatalf("keep_alive_after (%s) <= upstream_header (%s): keep-alive would lock 200 before header failover",
+			cfg2.Timeouts.KeepAliveAfter.Std(), cfg2.Timeouts.UpstreamHeader.Std())
+	}
+
+	// Invariant checks on public timeouts.
+	for name, body := range map[string]string{
+		"zero header":       `{"timeouts":{"upstream_header":"0s"}}`,
+		"negative header":   `{"timeouts":{"upstream_header":"-1s"}}`,
+		"zero first token":  `{"timeouts":{"first_token":"0s"}}`,
+		"zero keep alive":   `{"timeouts":{"keep_alive_after":"0s"}}`,
+		"header > first":    `{"timeouts":{"upstream_header":"150s","first_token":"120s"}}`,
+		"keepalive >= 100s": `{"timeouts":{"keep_alive_after":"100s"}}`,
+	} {
+		if _, err := Load(write(name+".json", body), noEnv); err == nil {
+			t.Errorf("%s: invalid timeouts accepted", name)
+		}
+	}
+
+	// test_timeouts on loopback overrides timeouts, while programmatic Timeouts tweaks survive Derive().
+	over := LoadOrFatal(t, write("override.json", `{
+		"listen":{"public":"127.0.0.1:0"},
+		"timeouts":{"upstream_header":"45s","first_token":"180s","keep_alive_after":"75s"},
+		"test_timeouts":{"upstream_header":"10s","keep_alive_after":"20s"}
+	}`), noEnv)
+	if over.Timeouts.UpstreamHeader.Std() != 10*time.Second || over.Timeouts.KeepAliveAfter.Std() != 20*time.Second || over.Timeouts.FirstToken.Std() != 180*time.Second {
+		t.Fatalf("test_timeouts overlay: %+v", over.Timeouts)
+	}
+	prog := Default()
+	prog.Timeouts.UpstreamHeader = D(50 * time.Millisecond)
+	prog.Timeouts.KeepAliveAfter = D(150 * time.Millisecond)
+	prog.Derive()
+	if prog.Timeouts.UpstreamHeader.Std() != 50*time.Millisecond || prog.Timeouts.KeepAliveAfter.Std() != 150*time.Millisecond {
+		t.Fatalf("Derive clobbered programmatic timeouts: %+v", prog.Timeouts)
+	}
+}
+
+func LoadOrFatal(t *testing.T, path string, env func(string) string) Config {
+	t.Helper()
+	cfg, err := Load(path, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }

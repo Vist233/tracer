@@ -62,6 +62,7 @@ Start from `configs/tracer.example.json`. A server config adds `store`, the jour
   "listen": {"public": "0.0.0.0:8080", "admin": "127.0.0.1:8081", "ops": "127.0.0.1:9090"},
   "trusted_proxies": ["... the ranges of your TLS proxy (Cloudflare publishes its ranges) ..."],
   "limits": {"max_context_tokens": 1000000, "max_open_requests": 10000, "body_budget_bytes": 268435456, "max_sched_delay": "20ms"},
+  "timeouts": {"upstream_header": "30s", "first_token": "120s", "keep_alive_after": "70s"},
   "request_log": {"dir": "/var/log/tracer"},
   "journal": {"dir": "/var/lib/tracer/journal", "key_file": "/etc/tracer/journal.key", "keep_days": 30},
   "queue": {"max_wait": "10s", "per_key": 8, "per_model": 1000},

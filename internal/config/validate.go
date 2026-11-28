@@ -63,6 +63,9 @@ func (c *Config) Validate() error {
 	if t.KeepAliveAfter.Std() >= cloudflareIdle || t.KeepAliveEvery.Std() >= cloudflareIdle {
 		bad("timeouts.keep_alive_after", "keep-alive must start and repeat within Cloudflare's %s idle cut", cloudflareIdle)
 	}
+	if t.UpstreamHeader > t.FirstToken {
+		bad("timeouts.upstream_header", "longer than first_token")
+	}
 	if t.FirstToken > t.StreamTotal {
 		bad("timeouts.first_token", "longer than stream_total")
 	}

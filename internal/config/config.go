@@ -16,15 +16,16 @@ import (
 // outside the gateway cannot observe, or a preference only the owner has;
 // everything tagged `json:"-"` is a constant with its reason in Default.
 type Config struct {
-	Listen         Listen              `json:"listen"`
-	TrustedProxies []string            `json:"trusted_proxies"` // CIDRs whose CF-Connecting-IP is believed
-	Limits         Limits              `json:"limits"`
-	RequestLog     RequestLog          `json:"request_log"`
-	Channels       []Channel           `json:"channels"`
-	Routing        map[string][]string `json:"routing"` // public model → channel ids, in order
-	Store          Store               `json:"store"`
-	Journal        Journal             `json:"journal"`
-	Queue          Queue               `json:"queue"`
+	Listen           Listen              `json:"listen"`
+	TrustedProxies   []string            `json:"trusted_proxies"` // CIDRs whose CF-Connecting-IP is believed
+	Limits           Limits              `json:"limits"`
+	UpstreamTimeouts UpstreamTimeouts    `json:"timeouts"`
+	RequestLog       RequestLog          `json:"request_log"`
+	Channels         []Channel           `json:"channels"`
+	Routing          map[string][]string `json:"routing"` // public model → channel ids, in order
+	Store            Store               `json:"store"`
+	Journal          Journal             `json:"journal"`
+	Queue            Queue               `json:"queue"`
 
 	// Test changes timing constants, for tests and stress runs. Refused unless the public listener is
 	// on a loopback address, so it cannot reach production by accident.
@@ -33,6 +34,14 @@ type Config struct {
 	Timeouts Timeouts `json:"-"`
 	Estimate Estimate `json:"-"`
 	Pool     Pool     `json:"-"`
+}
+
+// UpstreamTimeouts exposes the workload-facing timeouts operators may tune in production for slow reasoning
+// models (OP-1), while leaving internal and Cloudflare-coupled limits in Timeouts.
+type UpstreamTimeouts struct {
+	UpstreamHeader Duration `json:"upstream_header"`
+	FirstToken     Duration `json:"first_token"`
+	KeepAliveAfter Duration `json:"keep_alive_after"`
 }
 
 // Access says who may use a channel.
@@ -157,11 +166,16 @@ const BytesPerTokenBound = 8
 func Default() Config {
 	return Config{
 		Listen: Listen{Public: ":8080", Admin: "127.0.0.1:8081", Ops: "127.0.0.1:9090"},
+		UpstreamTimeouts: UpstreamTimeouts{
+			UpstreamHeader: D(30 * time.Second),
+			FirstToken:     D(120 * time.Second),
+			KeepAliveAfter: D(70 * time.Second),
+		},
 		Timeouts: Timeouts{
 			ClientHeader:    D(10 * time.Second),
 			ClientBody:      D(30 * time.Second),
 			UpstreamConnect: D(3 * time.Second),
-			UpstreamHeader:  D(15 * time.Second),
+			UpstreamHeader:  D(30 * time.Second),
 			FirstToken:      D(120 * time.Second),
 			IdleGap:         D(60 * time.Second),
 			ClientWrite:     D(30 * time.Second),
@@ -169,7 +183,7 @@ func Default() Config {
 			NonStreamTotal:  D(10 * time.Minute),
 			ClientIdle:      D(120 * time.Second),
 			Drain:           D(30 * time.Second),
-			KeepAliveAfter:  D(30 * time.Second),
+			KeepAliveAfter:  D(70 * time.Second),
 			KeepAliveEvery:  D(20 * time.Second),
 			KeyReload:       D(5 * time.Second),
 		},

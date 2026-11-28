@@ -65,6 +65,16 @@ func Decode(b []byte, cfg *Config) error {
 
 // Derive fills values computed from others when they are zero (idempotent).
 func (c *Config) Derive() {
+	def := Default().UpstreamTimeouts
+	if c.UpstreamTimeouts.UpstreamHeader != def.UpstreamHeader {
+		c.Timeouts.UpstreamHeader = c.UpstreamTimeouts.UpstreamHeader
+	}
+	if c.UpstreamTimeouts.FirstToken != def.FirstToken {
+		c.Timeouts.FirstToken = c.UpstreamTimeouts.FirstToken
+	}
+	if c.UpstreamTimeouts.KeepAliveAfter != def.KeepAliveAfter {
+		c.Timeouts.KeepAliveAfter = c.UpstreamTimeouts.KeepAliveAfter
+	}
 	if c.Test != nil {
 		overlay(&c.Timeouts, *c.Test)
 	}

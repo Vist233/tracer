@@ -66,4 +66,6 @@ f=internal/budget/bucket.go
 mut 'shared refunds unbounded (BUG-51)' 's/l\.have = min\(l\.have\+n, l\.block\(1\)\)/l.have += n/'
 f=internal/protocol/chat.go
 mut 'case aliases accepted (SEC-1)' 's/(func caseAlias\(key string, names \.\.\.string\) string \{\n)/$1\treturn ""\n/' '^TestParseChatRejectsCaseAliases$'
+f=internal/config/load.go
+mut 'production upstream timeouts ignored (BUG-97)' 's/if c\.UpstreamTimeouts\.UpstreamHeader != def\.UpstreamHeader \{/if false {/' '^TestBUG97ProductionUpstreamTimeoutsConfigurable$'
 exit $failed
