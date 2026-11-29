@@ -129,6 +129,9 @@ func (s *call) run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reques
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(body.Reader()), nil }
 	setUpstreamHeaders(req.Header, rc.ID, s.up.APIKey, chat.Stream, body.Len())
 	forwardHeaders(req.Header, rc.Header, rc.Forward)
+	if rc.SessionHeader != "" && rc.SessionValue != "" {
+		req.Header.Set(rc.SessionHeader, rc.SessionValue) // the gateway's, over any forwarded one (D-73)
+	}
 
 	if chat.Stream {
 		return s.stream(ctx, upCtx, cancel, w, rc, req, len(rc.Body), total)

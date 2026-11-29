@@ -71,8 +71,8 @@ letter case (`Model`, `max_Tokens`) is refused, so the gateway and the provider 
 
 Request headers the gateway uses: `Authorization`; `x-request-id` (yours, echoed back); `X-Session-Id` or
 `X-Opencode-Session` (conversation name). Other headers stay at the gateway, except those a channel profile names
-(`forward_headers`). A channel with the built-in `opencode-go` profile needs `X-Opencode-Session` from the client
-(OpenCode sends it; plain SDKs do not, and get the provider's `400`).
+(`forward_headers`). Some providers need a conversation id (OpenCode Go's `x-opencode-session`): the gateway sets
+it from the conversation ([below](#conversations-and-caching)), so no client has to send it.
 
 Answers are relayed from the provider as they are: the provider is a trust boundary
 ([DEPLOY.md, security model](../DEPLOY.md#15-security-model)).
@@ -99,7 +99,9 @@ provider. It names the conversation by, in order:
 2. the `X-Session-Id` or `X-Opencode-Session` header;
 3. the conversation's opening (the messages up to the first user message), which every later turn repeats.
 
-Sending a stable `prompt_cache_key` per conversation is the most reliable. If a conversation must move (its
+The same name, hashed with your account, is the conversation id the gateway sends to providers that ask for one
+(OpenCode Go's `x-opencode-session`), whatever routing policy is set. Sending a stable `prompt_cache_key` per
+conversation is the most reliable. If a conversation must move (its
 provider is resting), the cache it loses is not billed to you ([Billing](#billing)).
 
 ### `GET /v1/models`

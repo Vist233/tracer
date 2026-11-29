@@ -13,6 +13,9 @@ package dispatch
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,6 +286,7 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 		}
 	}()
 	rc.Decision.Session, rc.Decision.SessionFrom = sessionOf(rc)
+	tag := "" // the session value for a channel that asks for one, made at most once (D-73)
 	if key := rc.Decision.Session; key != 0 {
 		// Runs before the budget's settle (finalizers run in reverse order), so the bill sees the credit.
 		rc.OnFinish(func(rc *reqctx.RequestContext) {
@@ -354,6 +358,13 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			}
 			sends++
 			rc.Forward = ch.Profile.Forward // the client headers this channel needs (D-43: a profile names them)
+			rc.SessionHeader, rc.SessionValue = "", ""
+			if name := ch.Profile.SessionHeader; name != "" && rc.Decision.Session != 0 {
+				if tag == "" {
+					tag = sessionTag(rc)
+				}
+				rc.SessionHeader, rc.SessionValue = name, tag
+			}
 			// Could another place still take it? Then this one may rest longer. A place that failed in this
 			// request is no longer open (R5): the last place standing is alone.
 			alone := true
@@ -495,6 +506,18 @@ func quote(s string) string {
 	}
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// sessionTag is the value of a profile's session_header: the account and the conversation key hashed together,
+// 32 hex digits. Stable across turns, different for every account, and nothing the client wrote (D-73).
+func sessionTag(rc *reqctx.RequestContext) string {
+	var b [16]byte
+	if rc.Who != nil {
+		binary.BigEndian.PutUint64(b[:8], uint64(rc.Who.AccountID))
+	}
+	binary.BigEndian.PutUint64(b[8:], rc.Decision.Session)
+	sum := sha256.Sum256(b[:])
+	return hex.EncodeToString(sum[:16])
 }
 
 // SessionHeaders name a conversation in request headers, in the order they are read.

@@ -62,6 +62,9 @@ type RequestContext struct {
 	// Forward, which dispatch sets for each attempt from the channel's profile.
 	Header  http.Header
 	Forward []string
+	// SessionHeader and SessionValue: a header the gateway sets itself for this attempt's channel (D-73); both ""
+	// when the channel's profile names none or the request has no conversation.
+	SessionHeader, SessionValue string
 	// Queued is the time the request waited in the fair queue (dispatch adds each wait). It is not the
 	// gateway's own work: the overhead leaves it out and the log shows it as ms.queue.
 	Queued    time.Duration

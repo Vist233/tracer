@@ -251,12 +251,17 @@ func TestForwardHeaders(t *testing.T) {
 		}
 	}
 	p, err := Parse(json.RawMessage(`"opencode-go"`))
-	if err != nil || len(p.Forward) != 1 || p.Forward[0] != "x-opencode-session" {
+	if err != nil || len(p.Forward) != 0 || p.SessionHeader != "x-opencode-session" { // D-73: set by the gateway
 		t.Fatalf("opencode-go: %+v %v", p, err)
 	}
 	q, err := Parse(json.RawMessage(`{"id":"mine","extends":"opencode-go","forward_headers":["x-other"]}`))
-	if err != nil || strings.Join(q.Forward, ",") != "x-opencode-session,x-other" {
+	if err != nil || strings.Join(q.Forward, ",") != "x-other" || q.SessionHeader != "x-opencode-session" {
 		t.Fatalf("extends: %+v %v", q, err)
+	}
+	for _, raw := range []string{`{"id":"p","session_header":"authorization"}`, `{"id":"p","session_header":"x-api-key"}`, `{"id":"p","session_header":"x-request-id"}`} {
+		if _, err := Parse(json.RawMessage(raw)); err == nil {
+			t.Errorf("%s accepted", raw)
+		}
 	}
 }
 
@@ -349,8 +354,8 @@ func TestBUG98ExtendsOverridesBaseRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(og.Forward, ","); got != "x-opencode-session,x-trace" {
-		t.Errorf("forward_headers: got %q, want x-opencode-session,x-trace", got)
+	if got := strings.Join(og.Forward, ","); got != "X-Opencode-Session,x-trace" {
+		t.Errorf("forward_headers: got %q, want X-Opencode-Session,x-trace", got)
 	}
 }
 

@@ -1,4 +1,4 @@
 {
   "id": "opencode-go",
-  "forward_headers": ["x-opencode-session"]
+  "session_header": "x-opencode-session"
 }

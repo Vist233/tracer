@@ -122,7 +122,10 @@ services.
 
 A channel profile is `"openai"` (plain OpenAI chat), a built-in name (`"commandcode"`, `"opencode-go"`) or an object
 (see `internal/provider/profiles/`). Only a profile can let a client header through (`forward_headers`, `x-` names
-that cannot carry a credential); everything else the client sends in headers stays at the gateway.
+that cannot carry a credential); everything else the client sends in headers stays at the gateway. A profile may
+also name a `session_header` the gateway sets itself: one stable value per account and conversation, for providers
+that route and cache by a conversation id. Built-in `opencode-go` sets `x-opencode-session` this way, so any OpenAI
+client works on an OpenCode Go channel; other profiles set nothing and pay nothing.
 
 ## 5. PostgreSQL and Redis
 
@@ -320,14 +323,19 @@ channel's key, base URL and host replaced by `[upstream]`. This catches an hones
 is not a guarantee against one that encodes it. A provider's `401`, `403` or `402` (our key or our account) is
 never passed on: the client sees `502 upstream error`, the owner sees `rest_reason` (section 11).
 
-**`forward_headers`**
+**Headers a provider sees from the client**
 
-A profile may pass named client headers to its provider as received: `x-` names that cannot carry a credential,
-visible ASCII, up to 256 bytes. The built-in `opencode-go` profile forwards `x-opencode-session`, which OpenCode
-Go requires: a client that does not send it (a plain OpenAI SDK, curl) gets the provider's `400 Request is
-missing x-opencode-session`. OpenCode itself sends it. The value is the client's; two clients choosing the same
-value share a routing hint at the provider, never each other's answers. The provider's host in that message
-reads `[upstream]` because hosts are always hidden (a private channel's address must not leak).
+None, unless a profile names them in `forward_headers` (`x-` names that cannot carry a credential, visible ASCII,
+up to 256 bytes, passed as received). Built-in profiles forward nothing.
+
+A profile's `session_header` is not the client's: the gateway sets it to a hash of the account and the
+conversation key (`prompt_cache_key`, else `X-Session-Id` / `X-Opencode-Session`, else the opening messages), 32
+hex digits. Every turn of a conversation carries the same value, two accounts never share one, and what the
+client wrote never reaches the provider. Built-in `opencode-go` sets `x-opencode-session`, which OpenCode Go
+requires and caches by; a request with no conversation (no user message) gets none.
+
+The provider's host in a passed-on error message reads `[upstream]`: hosts are always hidden, because a private
+channel's address must not leak.
 
 **Ops listener**
 

@@ -91,5 +91,7 @@ f=internal/budget/budget.go
 mut 'the cache credit is not billed (D-70)' 's/billed := min\(cached\+clampTokens\(credit\), in\)/billed := min(cached, in)/' '^TestACacheCreditIsBilledAsCached$'
 f=internal/dispatch/dispatch.go
 mut 'a rest never names its reason (SEC-4)' 's/, Reason: v\.Kind\.String\(\)\}/}/' '^TestSEC4ARestNamesItsReason$'
+mut 'the session value ignores the account (D-73)' 's/\tif rc\.Who != nil \{\n\t\tbinary\.BigEndian/\tif false \&\& rc.Who != nil {\n\t\tbinary.BigEndian/' '^TestTheGatewayNamesTheSessionForAProfileThatAsks$'
+mut 'the session header is never set (D-73)' 's/rc\.SessionHeader, rc\.SessionValue = name, tag/_, _ = name, tag/' '^TestTheGatewayNamesTheSessionForAProfileThatAsks$'
 mut 'dispatch never records the credit (D-70)' 's/o\.CacheCredit = s\.book\.served/_ = s.book.served/' '^TestAConversationMovedByARestIsCredited$'
 exit $failed

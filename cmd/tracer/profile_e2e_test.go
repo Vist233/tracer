@@ -193,8 +193,8 @@ func TestBUG98ProfileExtendsRoundRobinEndToEnd(t *testing.T) {
 				t.Errorf("commandcode unexpectedly received X-Opencode-Session=%q", s.session)
 			}
 		}
-		if s.channel == "opencode" && s.session != "ses_rr_e2e" {
-			t.Errorf("opencode missing forwarded X-Opencode-Session header: got %q", s.session)
+		if s.channel == "opencode" && (len(s.session) != 32 || s.session == "ses_rr_e2e") { // set by the gateway (D-73)
+			t.Errorf("opencode X-Opencode-Session = %q, want the gateway's 32-digit value", s.session)
 		}
 	}
 

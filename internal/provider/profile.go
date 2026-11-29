@@ -27,6 +27,10 @@ type Profile struct {
 	// OpenCode Go's per-conversation x-opencode-session). Everything else stays a whitelist (D-43): a name must
 	// start with "x-" and must not look like a credential or a proxy's header (see ForwardableHeader).
 	Forward []string `json:"forward_headers,omitempty"`
+	// SessionHeader names a header the gateway sets itself on this channel's requests: one stable value per account
+	// and conversation (D-73), for providers that route and cache by a conversation id (OpenCode Go's
+	// x-opencode-session). The client's own value is never sent. "" = none, and no work.
+	SessionHeader string `json:"session_header,omitempty"`
 }
 
 // ForwardableHeader reports whether a client header may be named in forward_headers: "x-" names only, never
@@ -126,6 +130,9 @@ func parse(b []byte, depth int) (*Profile, error) {
 			return nil, fmt.Errorf("profile %s: forward_headers: %q may not be forwarded (an x- name that cannot carry a credential)", p.ID, h)
 		}
 	}
+	if p.SessionHeader != "" && !ForwardableHeader(p.SessionHeader) {
+		return nil, fmt.Errorf("profile %s: session_header: %q is not allowed (an x- name that cannot carry a credential)", p.ID, p.SessionHeader)
+	}
 	if p.Extends != "" {
 		if depth > 0 {
 			return nil, fmt.Errorf("profile %s: extends one level only", p.ID)
@@ -141,6 +148,9 @@ func parse(b []byte, depth int) (*Profile, error) {
 		p.Request = mergeRules(bp.Request, p.Request)
 		p.Errors = append(p.Errors, bp.Errors...)
 		p.Forward = mergeHeaders(bp.Forward, p.Forward)
+		if p.SessionHeader == "" {
+			p.SessionHeader = bp.SessionHeader
+		}
 	}
 	// A bad rule must fail here, not on a client's request: run one request through it.
 	c, perr := protocol.ParseChat([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"stream":true}`))
