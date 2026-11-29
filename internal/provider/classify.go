@@ -123,7 +123,8 @@ func (p *Profile) kind(f Failure, e apiError, body []byte) Verdict {
 	switch {
 	case status == http.StatusNotFound, has("unsupported_model", "model_not_found", "model not found"):
 		return Verdict{Kind: Config, Scope: ScopeModel}
-	case status == http.StatusPaymentRequired:
+	case status == http.StatusPaymentRequired, has(noMoney...):
+		// Money is money whatever status carries it: Command Code refuses an empty account with a 400 (OP-6).
 		return Verdict{Kind: Money, Scope: ScopeChannel}
 	case status == http.StatusUnauthorized, status == http.StatusForbidden:
 		return Verdict{Kind: Auth, Scope: ScopeChannel}
@@ -144,6 +145,12 @@ func (p *Profile) kind(f Failure, e apiError, body []byte) Verdict {
 	}
 	return Verdict{Kind: Overload, Scope: ScopeModel} // a redirect or another surprise
 }
+
+// noMoney names an empty account in any status. Phrases, not single words: "balance" or "insufficient" alone
+// appear in ordinary request errors, and a client error read as money would rest a working channel for half an
+// hour. The 429 branch keeps its wider list: there the status already says the request was fine.
+var noMoney = []string{"insufficient credit", "insufficient balance", "insufficient fund", "out of credit",
+	"credit exhausted", "credits exhausted", "in arrears", "余额不足", "欠费"}
 
 // apiError is the OpenAI-style error object, from wherever the provider puts it.
 type apiError struct {

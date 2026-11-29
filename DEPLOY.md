@@ -255,9 +255,14 @@ alert on:
 | `tracer_attempts_total{verdict="auth"}` or `{verdict="money"}` | a provider refused the channel's key or account | any increase: fix the key or top up at the provider |
 
 When clients get `503 overloaded`, `tracerctl channels` (`GET /admin/channels`) shows which places rest and why:
-`rest_reason` is `auth` or `money` (the channel's key or account at the provider: fix it, the place is probed
-every ten minutes), `rate` or `plan` (the provider's limits), `overload` or `cut` (the provider is struggling),
-`config` (a model mapping the provider refuses). Clients are never told about the channel's key.
+`rest_reason` is `auth` (the channel's key: fix it; it is tried again every ten minutes), `money` (the account at
+the provider is empty: top it up; it rests 30 minutes, then 2, 8, 24 hours, 3 and 7 days while it stays empty), `rate` or `plan` (the provider's limits), `overload` or `cut` (the provider is struggling), `config` (a
+model mapping the provider refuses). Nothing is sent to a resting channel. When the rest ends, the next real request
+tries it; if it refuses again, that same request goes on to the next channel at once and the rest starts again, so
+clients see no error while another channel can answer. Clients are never told about the channel's key or account. An empty account is
+recognised by its words whatever status carries it (Command Code answers `400` "insufficient credits"); a provider
+whose words are not recognised can be taught with an `errors` rule in its profile (`{"status": 400, "field":
+"message", "contains": "...", "kind": "money", "scope": "channel"}`).
 
 Logs: one JSON line per request in `/var/log/tracer` (no prompts, no answers; kept 14 days, compressed daily).
 `session` (a 16-digit hash, never text), `session_from` and `home` let you follow one conversation's cache hits

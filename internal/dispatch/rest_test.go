@@ -386,3 +386,43 @@ func TestSEC4ARestNamesItsReason(t *testing.T) {
 		})
 	}
 }
+
+// OP-6: a channel whose account is empty answers 400 "insufficient credits" (Command Code). The request moves to the
+// next channel and the empty one rests for money, instead of the client receiving the provider's refusal.
+func TestOP6AnEmptyAccountRestsAndTheRequestMovesOn(t *testing.T) {
+	clk := clock.NewFake(t0)
+	calls := 0
+	s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+		calls++
+		if calls%2 == 1 { // the empty channel is asked first each time it is not resting
+			return proxy.Failure{Status: http.StatusBadRequest, Body: []byte(`{"error":{"message":"You have insufficient credits to make this request.","type":"invalid_request_error","code":"BAD_REQUEST"}}`)}, errUp
+		}
+		return proxy.Failure{}, nil
+	}, clk, "a", "b")
+	rc := request(t, body)
+	err := s.Run(context.Background(), httptest.NewRecorder(), rc)
+	rc.Finish()
+	if err != nil || calls != 2 {
+		t.Fatalf("err %v after %d calls: the request did not move to the next channel", err, calls)
+	}
+	first := s.Channels()[0].Places[0]
+	if first.RestReason != "money" || !clk.Now().Before(first.RestUntil) {
+		t.Fatalf("the empty channel: %+v, want the whole channel resting for money", first)
+	}
+	// Weeks until the account is topped up: each time the rest ends, one request probes it, is still answered by
+	// the next channel, and the empty channel rests longer (30 min, 2 h, 8 h, ...), never resetting to healthy.
+	last := first.RestUntil.Sub(clk.Now())
+	for probe := range 4 {
+		clk.Advance(s.Channels()[0].Places[0].RestUntil.Sub(clk.Now()) + time.Second)
+		before := calls
+		rc := request(t, body)
+		err := s.Run(context.Background(), httptest.NewRecorder(), rc)
+		rc.Finish()
+		p := s.Channels()[0].Places[0]
+		if err != nil || calls != before+2 || p.RestReason != "money" || p.RestUntil.Sub(clk.Now()) <= last {
+			t.Fatalf("probe %d: err %v, %d calls, place %+v (last rest %v): want the answer from the next channel and a longer rest", probe, err, calls-before, p, last)
+		}
+		last = p.RestUntil.Sub(clk.Now())
+	}
+	idle(t, s)
+}

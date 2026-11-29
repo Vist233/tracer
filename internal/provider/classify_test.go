@@ -160,3 +160,40 @@ func FuzzClassify(f *testing.F) {
 		}
 	})
 }
+
+// OP-6: Command Code refuses an empty account with a 400 (recorded live on 2026-11-29). A money refusal is money
+// whatever status carries it; every other 400 stays the client's.
+func TestOP6AMoneyRefusalAsA400IsMoney(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		f      Failure
+		kind   Kind
+		profil string
+	}{
+		{"live command code out of credits", Failure{Status: 400, Body: []byte(`{"error":{"message":"You have insufficient credits to make this request. Please purchase more credits to continue using the service.","type":"invalid_request_error","code":"BAD_REQUEST"}}`)}, Money, "commandcode"},
+		{"the same on another profile", Failure{Status: 400, Body: []byte(`{"error":{"message":"You have insufficient credits to make this request."}}`)}, Money, ""},
+		{"balance as 403", Failure{Status: 403, Body: []byte(`{"error":{"message":"Insufficient balance"}}`)}, Money, ""},
+		{"funds as 400", Failure{Status: 400, Body: []byte(`{"error":{"message":"insufficient funds in your account"}}`)}, Money, ""},
+		{"account in arrears", Failure{Status: 400, Body: []byte(`{"error":{"message":"account is in arrears"}}`)}, Money, ""},
+		{"Chinese balance words", Failure{Status: 400, Body: []byte(`{"error":{"message":"账户余额不足，请充值"}}`)}, Money, ""},
+		{"Chinese arrears", Failure{Status: 400, Body: []byte(`{"error":{"message":"您的账户已欠费"}}`)}, Money, ""},
+		{"inside a 200 as invalid_request", Failure{Status: 200, Body: []byte(`{"error":{"message":"insufficient credits","code":"invalid_request"}}`)}, Money, ""},
+		{"an error event mid-stream", Failure{Status: 200, Started: true, Body: []byte(`{"error":{"message":"You have insufficient credits to make this request."}}`)}, Money, ""},
+		{"an ordinary 400 stays the client's", Failure{Status: 400, Body: []byte(`{"error":{"message":"max_tokens is too large for the remaining context","code":"BAD_REQUEST"}}`)}, Client, "commandcode"},
+		{"balance alone is not money", Failure{Status: 400, Body: []byte(`{"error":{"message":"logit_bias: balance the weights between -100 and 100"}}`)}, Client, ""},
+		{"insufficient alone is not money", Failure{Status: 400, Body: []byte(`{"error":{"message":"insufficient context for tool_choice"}}`)}, Client, ""},
+	} {
+		p := builtin(t, "openai")
+		if c.profil != "" {
+			p = builtin(t, c.profil)
+		}
+		v := p.Classify(c.f, now)
+		want := Verdict{Kind: c.kind}
+		if c.kind == Money {
+			want.Scope = ScopeChannel
+		}
+		if v.Kind != want.Kind || v.Scope != want.Scope {
+			t.Errorf("%s: %v scope %d, want %v %d", c.name, v.Kind, v.Scope, want.Kind, want.Scope)
+		}
+	}
+}
