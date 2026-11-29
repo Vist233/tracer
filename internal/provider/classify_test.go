@@ -143,6 +143,8 @@ func FuzzClassify(f *testing.F) {
 	f.Add(429, "60", []byte(`{"error":{"message":"Resets in 2h 41m","resetAt":1795615200000}}`), false, 0.5)
 	f.Add(400, "", []byte(strings.Repeat(`{"error":`, 200)), false, 0.0)
 	f.Add(0, "x", []byte(`{"error":{"message":"{\"error\":{\"message\":\"{}\"}}"}}`), true, 0.9)
+	f.Add(400, "", []byte(`{"error":{"message":"You have insufficient credits to make this request.","type":"invalid_request_error","code":"BAD_REQUEST"}}`), false, 0.1) // OP-6, live
+	f.Add(400, "", []byte(`{"error":{"message":"{\"error\":{\"message\":\"账户余额不足\"}}","code":"invalid_request"}}`), false, 0.2)
 	f.Fuzz(func(t *testing.T, status int, retry string, body []byte, started bool, rnd float64) {
 		if math.IsNaN(rnd) || rnd < 0 || rnd >= 1 {
 			rnd = 0
@@ -157,8 +159,28 @@ func FuzzClassify(f *testing.F) {
 				t.Fatalf("rest until %v", u)
 			}
 			_ = v.Kind.String()
+			// OP-6: an error whose words name an empty account is money, whatever status carries it, unless the
+			// profile's own rules or a model refusal said otherwise first.
+			e := readError(body[:min(len(body), maxScan)])
+			words := strings.ToLower(e.message + " " + e.typ + " " + e.code)
+			if v.Kind != Money && v.Kind != Config && v.Kind != Cut && status != 0 && !matchesRule(p, status, e, body) {
+				for _, w := range noMoney {
+					if strings.Contains(words, w) {
+						t.Fatalf("status %d, words %q name an empty account: got %v", status, words, v.Kind)
+					}
+				}
+			}
 		}
 	})
+}
+
+func matchesRule(p *Profile, status int, e apiError, body []byte) bool {
+	for _, r := range p.Errors {
+		if r.matches(status, e, body[:min(len(body), maxScan)]) {
+			return true
+		}
+	}
+	return false
 }
 
 // OP-6: Command Code refuses an empty account with a 400 (recorded live on 2026-11-29). A money refusal is money

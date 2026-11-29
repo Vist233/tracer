@@ -82,6 +82,8 @@ else
   fuzz 60
   step corpus      'make corpus'
   step stress      'scripts/stress.sh plain && scripts/stress.sh race'
+  step stress-refusal 'make stress-refusal'
+
   # money under load: two gateways on PostgreSQL and Redis, paying clients, a rolling restart (needs both stores)
   if [ -n "$pg_url" ] && [ -n "$redis_url" ]; then
     step stress-money "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' scripts/stress.sh money && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' scripts/stress.sh money-race"

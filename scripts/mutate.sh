@@ -97,4 +97,6 @@ mut 'dispatch never records the credit (D-70)' 's/o\.CacheCredit = s\.book\.serv
 f=internal/provider/classify.go
 mut 'money is read only in a 402 (OP-6)' 's/case status == http\.StatusPaymentRequired, has\(noMoney\.\.\.\):/case status == http.StatusPaymentRequired:/' '^TestOP6AMoneyRefusalAsA400IsMoney$'
 mut 'one word is enough for money (OP-6)' 's/"insufficient credit", "insufficient balance"/"insufficient", "balance"/' '^TestOP6AMoneyRefusalAsA400IsMoney$'
+f=internal/dispatch/dispatch.go
+mut 'an empty account ends the request (OP-6)' 's/\tif f\.Started \|\| !v\.Kind\.Retryable\(\) \{\n\t\treturn false, until, err/\tif true {\n\t\treturn false, until, err/' '^TestOP6AnEmptyAccountRestsAndTheRequestMovesOn$'
 exit $failed

@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress stress-money stress-cache docker-test docker-stress live live-load load deploy-test
+.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress stress-money stress-cache stress-refusal docker-test docker-stress live live-load load deploy-test
 
 ## check: the short process, before every push (about 3 minutes): everything once, both kinds of race, short fuzz
 check:
@@ -103,6 +103,10 @@ stress-money:
 ## stress-cache: prompt-cache affinity at load (400 conversations x 20 turns, 200 at a time, race detector)
 stress-cache:
 	TRACER_STRESS_CACHE=1 $(GO) test -race -count=1 -run 'TestAffinityUnderLoad' -v ./cmd/tracer
+
+## stress-refusal: an empty provider account under load (10,000 requests, 50 at a time, race detector, OP-6)
+stress-refusal:
+	TRACER_STRESS_REFUSAL=1 $(GO) test -race -count=1 -run 'TestOP6EmptyAccountUnderLoad' -v -timeout 20m ./cmd/tracer
 
 ## tools: install staticcheck and govulncheck into bin/tools (versions pinned)
 tools:
