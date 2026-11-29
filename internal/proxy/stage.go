@@ -25,6 +25,17 @@ type Timeouts struct {
 	NonStreamTotal time.Duration
 	KeepAliveAfter time.Duration
 	KeepAliveEvery time.Duration
+	// PrefillBytesPerSecond, when positive, adds one second per this many request bytes to the waits for the
+	// upstream's headers and first content: a provider reads a prompt in time proportional to its length.
+	PrefillBytesPerSecond float64
+}
+
+// prefill is the extra wait a request body of bodyLen bytes is given before the upstream answers.
+func (t Timeouts) prefill(bodyLen int) time.Duration {
+	if t.PrefillBytesPerSecond <= 0 || bodyLen <= 0 {
+		return 0
+	}
+	return time.Duration(float64(bodyLen) / t.PrefillBytesPerSecond * float64(time.Second))
 }
 
 // Metrics are the proxy's own numbers.

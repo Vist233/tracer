@@ -39,16 +39,18 @@ import (
 
 func main() {
 	path := flag.String("config", "", "path to the JSON config (empty: defaults)")
-	routePolicy := flag.String("route", "ordered", "routing policy: ordered or round-robin")
+	routePolicy := flag.String("route", "ordered", "routing policy: ordered (the route's order), affinity (each conversation keeps one channel, for the prompt cache) or round-robin")
 	flag.Parse()
 	var policy route.Policy
 	switch *routePolicy {
 	case "ordered":
 		policy = route.Ordered
+	case "affinity":
+		policy = route.NewAffinity()
 	case "round-robin":
 		policy = route.NewRoundRobin()
 	default:
-		fmt.Fprintf(os.Stderr, "unknown -route policy %q (want ordered or round-robin)\n", *routePolicy)
+		fmt.Fprintf(os.Stderr, "unknown -route policy %q (want ordered, affinity or round-robin)\n", *routePolicy)
 		os.Exit(2)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -98,6 +100,7 @@ func runWithPolicy(ctx context.Context, cfg config.Config, policy route.Policy, 
 			UpstreamHeader: t.UpstreamHeader.Std(), FirstContent: t.FirstToken.Std(), IdleGap: t.IdleGap.Std(),
 			ClientWrite: t.ClientWrite.Std(), StreamTotal: t.StreamTotal.Std(), NonStreamTotal: t.NonStreamTotal.Std(),
 			KeepAliveAfter: t.KeepAliveAfter.Std(), KeepAliveEvery: t.KeepAliveEvery.Std(),
+			PrefillBytesPerSecond: float64(cfg.UpstreamTimeouts.PrefillTokensPerSecond) * cfg.Estimate.SettleBytesPerToken,
 		},
 	}
 	if policy == nil {

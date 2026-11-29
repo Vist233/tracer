@@ -55,6 +55,7 @@ func Handler(st *store.Store, token string, channels func() []Channel) http.Hand
 	mux.HandleFunc("GET /admin/accounts/{id}/entries", a.entries)
 	mux.HandleFunc("GET /admin/usage", a.usage)
 	mux.HandleFunc("GET /admin/channels", a.listChannels)
+	mux.HandleFunc("POST /admin/users", a.registerUser)
 	mux.HandleFunc("POST /admin/keys", a.createKey)
 	mux.HandleFunc("GET /admin/keys", a.keys)
 	mux.HandleFunc("POST /admin/keys/{id}/revoke", a.revokeKey)
@@ -291,6 +292,51 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	reply(w, http.StatusCreated, map[string]any{"id": id, "prefix": prefix, "key": key,
 		"note": "shown once; only its hash is stored"})
+}
+
+// registerUser is a whole registration in one call: an account, its opening balance and its key (shown once).
+// Every limit is the owner's choice and optional; with none, only the account's money holds the key back.
+func (a *api) registerUser(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name     string          `json:"name"`
+		Owner    bool            `json:"owner"`
+		Credit   int64           `json:"credit_micro_usd"`
+		KeyName  string          `json:"key_name"`
+		Limits   json.RawMessage `json:"limits"`
+		Models   []string        `json:"models"`
+		Channels []string        `json:"channels"`
+		Expires  *time.Time      `json:"expires_at"`
+	}
+	if !read(w, r, &in) {
+		return
+	}
+	if in.Name == "" {
+		fail(w, http.StatusBadRequest, "name is required")
+		return
+	}
+	if in.Credit < 0 {
+		fail(w, http.StatusBadRequest, "credit_micro_usd must not be negative")
+		return
+	}
+	var obj map[string]any
+	if in.Limits != nil && json.Unmarshal(in.Limits, &obj) != nil {
+		fail(w, http.StatusBadRequest, "limits must be a JSON object")
+		return
+	}
+	if _, err := reqctx.ParseLimits(in.Limits); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	key, hash, prefix := auth.Generate()
+	u, err := a.st.RegisterUser(r.Context(), actor, hash, prefix, store.NewUser{Name: in.Name, Owner: in.Owner, Credit: in.Credit,
+		Key: store.NewKey{Name: in.KeyName, Models: in.Models, Channels: in.Channels, Limits: in.Limits, Expires: in.Expires}})
+	if err != nil {
+		failStore(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, http.StatusCreated, map[string]any{"account_id": u.AccountID, "key_id": u.KeyID, "balance_micro_usd": u.Balance,
+		"prefix": prefix, "key": key, "note": "shown once; only its hash is stored"})
 }
 
 func (a *api) keys(w http.ResponseWriter, r *http.Request) {

@@ -362,7 +362,10 @@ func (t *Ticket) undo() {
 // Settle ends the request once, with what it really used: unused tokens go back, the slot is released, the
 // wallet no longer reserves the worst case and the charge waits for the flush (R-a: keyed by the request id).
 // attempts are the sends, for the ledger; the usage belongs to the last one.
-func (t *Ticket) Settle(u protocol.Usage, source string, attempts []reqctx.Attempt) {
+//
+// credit is prompt tokens billed as cached beyond u.CachedTokens: a cache miss the gateway caused (D-70). The
+// ledger keeps both counts; the attempts keep what the provider reported.
+func (t *Ticket) Settle(u protocol.Usage, source string, attempts []reqctx.Attempt, credit int64) {
 	if t == nil || !t.settled.CompareAndSwap(false, true) {
 		return
 	}
@@ -381,12 +384,17 @@ func (t *Ticket) Settle(u protocol.Usage, source string, attempts []reqctx.Attem
 	if t.wallet == nil {
 		return
 	}
-	c := cost(t.price, in, min(cached, in), out)
+	billed := min(cached+clampTokens(credit), in)
+	c := cost(t.price, in, billed, out)
 	t.wallet.settle(t.worst, c)
 	if c == 0 {
 		return
 	}
-	detail, _ := json.Marshal(map[string]any{"model": t.req.Model, "input": in, "cached": cached, "output": out, "source": source})
+	d := map[string]any{"model": t.req.Model, "input": in, "cached": cached, "output": out, "source": source}
+	if billed > min(cached, in) {
+		d["billed_cached"] = billed // the rest of the cache was lost by the gateway, not by the client
+	}
+	detail, _ := json.Marshal(d)
 	b.qmu.Lock()
 	b.entries = append(b.entries, Entry{RequestID: t.req.ID, AccountID: t.req.Who.AccountID, Amount: -c, Detail: detail})
 	for i, a := range attempts {

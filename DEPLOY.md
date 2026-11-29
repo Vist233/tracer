@@ -62,7 +62,7 @@ Start from `configs/tracer.example.json`. A server config adds `store`, the jour
   "listen": {"public": "0.0.0.0:8080", "admin": "127.0.0.1:8081", "ops": "127.0.0.1:9090"},
   "trusted_proxies": ["... the ranges of your TLS proxy (Cloudflare publishes its ranges) ..."],
   "limits": {"max_context_tokens": 1000000, "max_open_requests": 10000, "body_budget_bytes": 268435456, "max_sched_delay": "20ms"},
-  "timeouts": {"upstream_header": "30s", "first_token": "120s", "keep_alive_after": "70s"},
+  "timeouts": {"upstream_header": "30s", "first_token": "120s", "keep_alive_after": "70s", "prefill_tokens_per_second": 1000},
   "request_log": {"dir": "/var/log/tracer"},
   "journal": {"dir": "/var/lib/tracer/journal", "key_file": "/etc/tracer/journal.key", "keep_days": 30},
   "queue": {"max_wait": "10s", "per_key": 8, "per_model": 1000},
@@ -82,8 +82,35 @@ Rules the gateway enforces at start (it refuses to start otherwise):
 - `instance` must be unique per process when several share one database (leases are per process).
 
 Several channels in one route fail over in order: put two providers of the same model in one route and a refusal
-of the first (rate limit, outage) is answered by the second before the client sees it. Pass `-route round-robin`
-to spread requests across feasible channels in a route while still failing over across the rest of the rotated list.
+of the first (rate limit, outage) is answered by the second before the client sees it. The `-route` flag chooses
+which channel is tried first:
+
+| `-route` | First try | Prompt cache | Use it when |
+|---|---|---|---|
+| `ordered` (default) | the route's first channel | all on one provider: best | the first channel has room for everything |
+| `affinity` | each conversation's own channel, spread over the route | each conversation stays on one provider: best | several providers share the load (agents, several users) |
+| `round-robin` | the next channel in turn | a conversation's turns land on every provider: each sees only some of them | requests are independent (no long shared prefix) |
+
+Providers cache a conversation's earlier turns (cached input costs about a tenth and starts answering sooner), but
+each provider only has its own cache. `affinity` names the conversation by the client's `prompt_cache_key`, else an
+`X-Session-Id` or `X-Opencode-Session` header, else its opening messages (up to the first user message, which every
+later turn repeats), and ranks the channels by a hash of that name (rendezvous hashing), the same in every gateway
+process. If its channel rests, the conversation moves to its second choice and returns when the rest ends; the other
+conversations do not move. On an agent workload through three providers, each with its own cache, `affinity`
+reached the best possible hit rate (80% there) and `round-robin` 54–58% (56.4% was measured in a live deployment).
+`tracer_channel_tokens_total` gives each channel's hit rate (cached / prompt) and `tracer_session_requests_total`
+how many answered requests were served by their conversation's channel (`home`) or moved.
+
+Cached input is billed fairly (D-70): the client pays for its own cache misses, never for the gateway's. The gateway
+remembers, for 30 minutes, which channel served each conversation's last turn. When a turn lands on another channel
+(a rest, a failover, round robin), the prompt the earlier channel had cached is billed at the cached price; a miss
+on the same channel is the provider's and is billed as reported. The ledger entry keeps both counts (`cached`,
+`billed_cached`), the log line shows `cache_credit_tokens`, and `tracer_cache_credit_tokens_total` is what the
+owner absorbed.
+
+A provider reads a prompt in time proportional to its length, so the waits for its headers and first content grow by
+one second per `prefill_tokens_per_second` prompt tokens (default 1,000, half the slowest rate seen in production;
+0 keeps them fixed). A 250 KB prompt gets about a minute more; a short one a few milliseconds.
 Note that built-in `commandcode` defaults `reasoning_effort` to `"off"` and refuses `thinking` whereas `opencode-go` and
 `openai` leave the upstream's default thinking behavior intact; when pooling across providers, use an inline profile
 with `"extends"` to align defaults (overriding base defaults/refuses while keeping inherited normalization and error
@@ -159,17 +186,22 @@ sudo sysctl -w net.core.somaxconn=4096
 sudo sysctl -w net.ipv4.ip_local_port_range='20000 65000'   # many upstream connections
 ```
 
-## 7. First accounts and keys
+## 7. Users, money and keys
 
 On the server (tracerctl reads `TRACER_ADMIN_TOKEN` and talks to the admin listener on loopback):
 
 ```bash
 set -a; . /etc/tracer/env; set +a
-tracerctl account add alice
-tracerctl account credit 1 5000000                           # $5, in micro-dollars; prints a credit id
 tracerctl price add deepseek-flash 280000 28000 1100000 8192 # input, cached, output per million tokens; max output
-tracerctl key add 1 laptop -limits '{"rpm":60,"tpm":100000,"concurrency":5}'
+tracerctl user add alice -credit 5000000                     # a user with $5 and a key, limited only by money
+tracerctl user add bob -credit 2000000 -rpm 60 -tpm 100000 -concurrency 5 -models deepseek-flash -key-name laptop
 ```
+
+`user add` registers a user in one transaction: the account, its opening balance (with its ledger entry) and its
+key; every limit is optional (`-rpm`, `-tpm`, `-concurrency`, `-models`, `-channels`, `-expires`). Without limits,
+only the money holds a key back. The same call is `POST /admin/users` with `name`, `credit_micro_usd`, `key_name`,
+`limits`, `models`, `channels`, `expires_at`. Later: `tracerctl account credit ID MICRO_USD` to top up,
+`key add` for another key, `key revoke` to stop one (within a key reload).
 
 The key is shown once. A model without a price is free (nothing is charged for it): set a price for every model
 before strangers get keys.
@@ -215,8 +247,12 @@ alert on:
 | `tracer_budget_*` | the money loop | errors or a stale lease |
 | `tracer_journal_dropped_total`, `tracer_journal_write_errors_total` | the journal | any increase: the disk is slow or failing |
 | `tracer_request_log_write_errors_total` | the request log | any increase |
+| `tracer_channel_tokens_total{kind="cached"}` / `{kind="prompt"}` | each channel's prompt-cache hit rate | falls: conversations are moving between providers |
+| `tracer_session_requests_total{placed="moved"}` | answers served away from their conversation's channel | a large share: a channel rests often |
 
 Logs: one JSON line per request in `/var/log/tracer` (no prompts, no answers; kept 14 days, compressed daily).
+`session` (a 16-digit hash, never text), `session_from` and `home` let you follow one conversation's cache hits
+turn by turn.
 The journal in `/var/lib/tracer/journal` has everything, encrypted; read it with
 `tracerctl journal read -key-file /etc/tracer/journal.key SEGMENT...`. Segments older than `keep_days` are deleted.
 

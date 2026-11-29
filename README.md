@@ -1,6 +1,6 @@
 # Tracer
 
-English | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md) · [API reference](docs/API.md) · [Deploy](DEPLOY.md)
 
 Tracer is a self-hosted, OpenAI-compatible LLM gateway written in Go. It puts several model providers behind one
 endpoint and one key per client, fails over between them, and charges each client exactly the tokens it used.
@@ -25,8 +25,10 @@ without losing control of limits or money.
 - One OpenAI-compatible endpoint (`/v1/chat/completions`, streaming and non-streaming, `/v1/models`).
 - Client keys with requests-per-minute, tokens-per-minute and concurrency limits, and accounts with a prepaid
   balance charged per token (input, cached, output prices per model).
-- Several channels per model, tried in order: a refused or failing channel rests until its reset time, and the
-  request moves to the next one before the client has received anything.
+- Several channels per model: a refused or failing channel rests until its reset time, and the request moves to
+  the next one before the client has received anything.
+- Prompt-cache affinity (`-route affinity`): each conversation stays on one provider, so the provider's cache of
+  its earlier turns is hit; conversations spread over the channels and move only while their channel rests.
 - A JSON profile per provider translates parameters and reads its errors; unknown spellings are refused, not
   silently ignored.
 - A fair queue: while every channel rests and the reset is near, requests wait their turn instead of failing.
@@ -42,6 +44,7 @@ without losing control of limits or money.
 | Time the gateway adds | about 0.1 ms per request (0.08–0.09 ms p50 in front of real providers) |
 | Throughput, 2 physical cores (4 vCPU), 3.5 GB | 6,000 streamed requests/s and 10,000 non-stream requests/s, all answered |
 | Overload | above capacity, extra requests get a fast 503 and the rest are served: at 8,000 offered streams/s, 5,600/s answered with p50 21 ms |
+| Prompt cache | agent conversations through three providers, each with its own cache: 80% of input tokens cached with `-route affinity` (the best possible on that workload), 54–58% with round robin (56.4% measured live) |
 | Failover, real providers | three providers in one route, 1,000 requests: 100% answered on the first try (4.4% with the smallest provider alone) |
 | Money | two gateways, an account with money for exactly 100 requests, 300 sent at once: exactly 100 answered, balance 0 |
 | Accounting | 1,000 real requests to each provider: tokens charged equal tokens reported, exactly |
@@ -79,9 +82,11 @@ client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="sk-...")  # a Trac
 print(client.chat.completions.create(model="deepseek-flash", messages=[{"role": "user", "content": "hi"}]))
 ```
 
+Full API (every field, error code, the admin API): [docs/API.md](docs/API.md).
+
 ## Keys and billing
 
-Add a `store` section to the config, start PostgreSQL (and Redis), then create an account, a price and a key:
+Add a `store` section to the config, start PostgreSQL (and Redis), then set a price and register a user:
 
 ```json
 "store": {
@@ -99,13 +104,14 @@ export TRACER_REDIS_URL='redis://127.0.0.1:16379/0'
 export TRACER_ADMIN_TOKEN=$(openssl rand -hex 24)
 bin/tracer -config my-config.json        # migrates the schema on start
 
-bin/tracerctl account add alice
-bin/tracerctl account credit 1 5000000                       # $5, in micro-dollars
-bin/tracerctl price add deepseek-flash 280000 28000 1100000 8192
-bin/tracerctl key add 1 laptop -limits '{"rpm":60,"tpm":100000,"concurrency":5}'
+bin/tracerctl price add deepseek-flash 280000 28000 1100000 8192   # per million tokens: input, cached, output
+bin/tracerctl user add alice -credit 5000000                       # account + $5 + key; only money limits it
+bin/tracerctl user add bob -credit 1000000 -rpm 60 -tpm 100000 -concurrency 5   # every limit is optional
 ```
 
 The key is printed once; clients send it as `Authorization: Bearer sk-...`. A model without a price is free.
+A client pays for its own cache misses only: when the gateway moves a conversation to another provider, the
+tokens the first provider had cached are billed at the cached price.
 
 ## Deploy
 
@@ -115,7 +121,8 @@ and a checklist. `deploy/compose.yaml` runs two gateways with PostgreSQL, Redis 
 
 ## Configuration
 
-`configs/tracer.example.json` shows every section. Secrets are never in the file: a channel names the
+`configs/tracer.example.json` shows every section. `-route ordered|affinity|round-robin` chooses which channel of
+a route is tried first (DEPLOY.md compares them). Secrets are never in the file: a channel names the
 environment variable holding its key (`key_env`), and the store names those holding its URLs and the admin token.
 A channel's `profile` is `"openai"`, a built-in name (`"commandcode"`, `"opencode-go"`) or a profile object.
 
@@ -140,7 +147,7 @@ silence.
 | Listener | Path | |
 |---|---|---|
 | public | `POST /v1/chat/completions`, `GET /v1/models` | OpenAI-compatible |
-| admin | `/admin/accounts`, `/credit`, `/debit`, `/entries`, `/admin/keys`, `/revoke`, `/admin/prices`, `/admin/usage`, `/admin/channels`, `/admin/audit` | bearer `TRACER_ADMIN_TOKEN`; loopback only; every write audited |
+| admin | `/admin/users`, `/admin/accounts`, `/credit`, `/debit`, `/entries`, `/admin/keys`, `/revoke`, `/admin/prices`, `/admin/usage`, `/admin/channels`, `/admin/audit` | bearer `TRACER_ADMIN_TOKEN`; loopback only; every write audited |
 | ops | `/healthz`, `/readyz`, `/metrics`, `/debug/pprof/` | loopback only; Prometheus text format |
 
 ## Tests

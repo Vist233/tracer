@@ -236,11 +236,11 @@ func moneyRace(t *testing.T, death bool) {
 					var two sync.WaitGroup
 					for range 2 {
 						two.Add(1)
-						go func() { defer two.Done(); tk.Settle(usage(useIn, useOut), "upstream", nil) }()
+						go func() { defer two.Done(); tk.Settle(usage(useIn, useOut), "upstream", nil, 0) }()
 					}
 					two.Wait()
 				} else {
-					tk.Settle(usage(useIn, useOut), "upstream", nil)
+					tk.Settle(usage(useIn, useOut), "upstream", nil, 0)
 				}
 			}
 			if pause > 0 {
@@ -517,7 +517,7 @@ func TestUsersRaceLimits(t *testing.T) {
 								open[g].Add(-1)
 								open[gateways].Add(-1)
 							}
-							tk.Settle(usage(useIn, useOut), "upstream", nil)
+							tk.Settle(usage(useIn, useOut), "upstream", nil, 0)
 						}
 					}()
 				}

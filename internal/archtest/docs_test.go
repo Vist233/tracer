@@ -153,7 +153,7 @@ func TestNoDeadDocReferences(t *testing.T) {
 // TestMarkdownLinksExist ensures every relative link in shipped Markdown files resolves to an existing file.
 func TestMarkdownLinksExist(t *testing.T) {
 	root := "../.."
-	docs := []string{"README.md", "README.zh-CN.md", "DEPLOY.md", "tools/mockllm/README.md"}
+	docs := []string{"README.md", "README.zh-CN.md", "DEPLOY.md", "docs/API.md", "tools/mockllm/README.md"}
 	for _, rel := range docs {
 		b, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {

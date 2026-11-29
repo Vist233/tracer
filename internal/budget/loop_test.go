@@ -26,7 +26,7 @@ func TestTheLoop(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	tk.Settle(protocol.Usage{PromptTokens: 100}, "upstream", nil)
+	tk.Settle(protocol.Usage{PromptTokens: 100}, "upstream", nil, 0)
 	until := func(what string, ok func() bool) {
 		t.Helper()
 		for t1 := time.Now(); !ok(); time.Sleep(time.Millisecond) {
@@ -100,7 +100,7 @@ func TestPruneLimiters(t *testing.T) {
 	if tk, e := b.Take(context.Background(), Request{ID: "a", Who: p, Model: "free"}); e != nil {
 		t.Fatal(e)
 	} else {
-		tk.Settle(protocol.Usage{}, "", nil)
+		tk.Settle(protocol.Usage{}, "", nil, 0)
 	}
 	clk.Advance(11 * time.Minute)
 	b.pruneLimiters(clk.Now())

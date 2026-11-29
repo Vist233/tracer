@@ -24,7 +24,7 @@ func TestBUG82ADebtSettledAfterThePruneStillCounts(t *testing.T) {
 	}
 	clk.Advance(11 * time.Minute) // a stream of eleven minutes; the loop prunes meanwhile
 	b.pruneLimiters(clk.Now())
-	long.Settle(protocol.Usage{PromptTokens: 100, CompletionTokens: 900}, "upstream", nil) // 900 more than reserved
+	long.Settle(protocol.Usage{PromptTokens: 100, CompletionTokens: 900}, "upstream", nil, 0) // 900 more than reserved
 	if _, perr := b.Take(context.Background(), Request{ID: "next", Who: who, Model: "free", InTokens: 200}); perr == nil {
 		t.Fatal("the debt of the long stream was lost: 1000 + 200 tokens admitted in one minute with a limit of 1000")
 	}
@@ -42,7 +42,7 @@ func TestBUG82ASharedDebtSettledAfterThePruneIsTakenFromTheSharedBucket(t *testi
 	}
 	clk.Advance(11 * time.Minute)
 	b.pruneLimiters(clk.Now())
-	long.Settle(protocol.Usage{PromptTokens: 100, CompletionTokens: 400}, "upstream", nil) // 400 more than reserved
+	long.Settle(protocol.Usage{PromptTokens: 100, CompletionTokens: 400}, "upstream", nil, 0) // 400 more than reserved
 	if _, perr := b.Take(context.Background(), Request{ID: "next", Who: who, Model: "free", InTokens: 200}); perr != nil {
 		t.Fatal(perr)
 	}
@@ -71,7 +71,7 @@ func TestBUG83AHugeMaxTokensDoesNotOverflowTheNeed(t *testing.T) {
 		huge := int64(math.MaxInt64)
 		if tk, perr := b.Take(context.Background(), Request{ID: "huge", Who: who, Model: "free", InTokens: 10, MaxTokens: huge}); perr == nil || perr.Status != 400 {
 			if tk != nil {
-				tk.Settle(protocol.Usage{}, "", nil)
+				tk.Settle(protocol.Usage{}, "", nil, 0)
 			}
 			t.Fatalf("shared %v: max_tokens %d with a limit of 1000 per minute: %v, want 400", sh, huge, perr)
 		}

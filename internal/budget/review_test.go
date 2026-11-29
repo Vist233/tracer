@@ -103,8 +103,8 @@ func TestBUG49AGrantAsksOnlyForWhatIsMissing(t *testing.T) {
 	if e != nil {
 		t.Fatalf("refused with 200 in the wallet and 400 free: %v", e)
 	}
-	t1.Settle(protocol.Usage{}, "", nil)
-	t2.Settle(protocol.Usage{}, "", nil)
+	t1.Settle(protocol.Usage{}, "", nil, 0)
+	t2.Settle(protocol.Usage{}, "", nil, 0)
 }
 
 // BUG-50: a lost reply to a slot acquire left the slot in Redis until its deadline (30 minutes for a stream).
@@ -117,7 +117,7 @@ func TestBUG50ALostAcquireIsReleased(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	tk.Settle(protocol.Usage{}, "", nil)
+	tk.Settle(protocol.Usage{}, "", nil, 0)
 	b.retryReleases(context.Background())
 	for name, m := range sh.slots {
 		if len(m) != 0 {
@@ -171,7 +171,7 @@ func TestBUG54TheTicketNamesTheCap(t *testing.T) {
 		if tk.Cap != c.want {
 			t.Errorf("max_tokens %d: cap %d, want %d", c.max, tk.Cap, c.want)
 		}
-		tk.Settle(protocol.Usage{}, "", nil)
+		tk.Settle(protocol.Usage{}, "", nil, 0)
 	}
 }
 
@@ -183,8 +183,8 @@ func TestSettleTwiceIsOnce(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	tk.Settle(protocol.Usage{PromptTokens: 50}, "upstream", nil)
-	tk.Settle(protocol.Usage{PromptTokens: 50}, "upstream", nil)
+	tk.Settle(protocol.Usage{PromptTokens: 50}, "upstream", nil, 0)
+	tk.Settle(protocol.Usage{PromptTokens: 50}, "upstream", nil, 0)
 	w := b.wallet(1)
 	if b.Pending() != 1 || w.reserved != 0 || w.pending != 50 {
 		t.Fatalf("queued %d, reserved %d, pending %d", b.Pending(), w.reserved, w.pending)

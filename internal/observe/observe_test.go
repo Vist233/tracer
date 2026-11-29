@@ -98,7 +98,9 @@ func TestFullRequestLineAndMetrics(t *testing.T) {
 // journal has the body and the answer. A new field that could hold text from the request or the answer fails here.
 func TestTheLogLineHasNoBodyOrAnswer(t *testing.T) {
 	allowedText := map[string]bool{"time": true, "id": true, "client_id": true, "client_ip": true, "model": true,
-		"error_code": true, "ended_in": true, "upstream": true, "usage_source": true, "finish_reason": true}
+		"error_code": true, "ended_in": true, "upstream": true, "usage_source": true, "finish_reason": true,
+		// a 16-digit hash (TestTheSessionIsAHash), a fixed word, a channel id from the owner's config
+		"session": true, "session_from": true, "home": true}
 	typ := reflect.TypeOf(logLine{})
 	for i := range typ.NumField() {
 		f := typ.Field(i)
@@ -305,5 +307,38 @@ func TestBUG99ConcurrentRecorderOverheadRace(t *testing.T) {
 	wantFull := workers * (perWorker / 2)
 	if e := expo(reg); !strings.Contains(e, fmt.Sprintf("tracer_overhead_seconds_count %d\n", wantFull)) {
 		t.Fatalf("unexpected histogram count (want %d): %s", wantFull, e)
+	}
+}
+
+// The conversation key is logged as 16 hex digits of a hash, never text, with where it came from and its home;
+// where the answer was served is counted as home, moved or none.
+func TestTheSessionIsAHash(t *testing.T) {
+	r, reg := newRec(t)
+	served := func(session uint64, home, upstream string) string {
+		rc := reqctx.New("id", time.Now())
+		rc.Req = &protocol.Chat{Model: "m", Body: []byte(`{"messages":[{"role":"user","content":"secret words"}]}`)}
+		rc.Decision.Session, rc.Decision.SessionFrom, rc.Decision.Home = session, "opening", home
+		rc.Upstream = upstream
+		rc.Outcome = reqctx.Outcome{Status: 200}
+		r.Done(rc)
+		return string(r.line(rc))
+	}
+	line := served(0xab, "a", "a")
+	var m map[string]any
+	if err := json.Unmarshal([]byte(line), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["session"] != "00000000000000ab" || m["session_from"] != "opening" || m["home"] != "a" || strings.Contains(line, "secret") {
+		t.Fatalf("line %s", line)
+	}
+	served(0xab, "a", "b")
+	if l := served(0, "", "b"); strings.Contains(l, `"session"`) {
+		t.Fatalf("no key, no session field: %s", l)
+	}
+	e := expo(reg)
+	for _, want := range []string{`tracer_session_requests_total{placed="home"} 1`, `tracer_session_requests_total{placed="moved"} 1`, `tracer_session_requests_total{placed="none"} 1`} {
+		if !strings.Contains(e, want) {
+			t.Errorf("missing %s in\n%s", want, e)
+		}
 	}
 }

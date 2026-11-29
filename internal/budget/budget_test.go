@@ -239,13 +239,13 @@ func TestLimitsLocal(t *testing.T) {
 	if _, e := b.Take(ctx, Request{ID: "2", Who: p, Model: "free", InTokens: 10, MaxTokens: 10}); e == nil || e.Status != http.StatusTooManyRequests {
 		t.Fatalf("a second open request with concurrency 1: %v", e)
 	}
-	t1.Settle(usage(10, 5), "upstream", nil)
-	t1.Settle(usage(10, 5), "upstream", nil) // once
+	t1.Settle(usage(10, 5), "upstream", nil, 0)
+	t1.Settle(usage(10, 5), "upstream", nil, 0) // once
 	t2, e := b.Take(ctx, Request{ID: "3", Who: p, Model: "free", InTokens: 10, MaxTokens: 10})
 	if e != nil {
 		t.Fatalf("after settle: %v", e)
 	}
-	t2.Settle(usage(10, 5), "upstream", nil)
+	t2.Settle(usage(10, 5), "upstream", nil, 0)
 	e2 := func() *protocol.Error { _, e := b.Take(ctx, Request{ID: "4", Who: p, Model: "free"}); return e }()
 	if e2 == nil || e2.Status != http.StatusTooManyRequests || e2.RetryAfter < 1 {
 		t.Fatalf("third request in a minute with rpm 2: %v", e2)
@@ -254,7 +254,7 @@ func TestLimitsLocal(t *testing.T) {
 	if t3, e := b.Take(ctx, Request{ID: "5", Who: p, Model: "free"}); e != nil {
 		t.Fatalf("after half a minute one more: %v", e)
 	} else {
-		t3.Settle(protocol.Usage{}, "", nil)
+		t3.Settle(protocol.Usage{}, "", nil, 0)
 	}
 	if _, e := b.Take(ctx, Request{ID: "6", Who: p, Model: "free", InTokens: 900, MaxTokens: 200}); e == nil || e.Status != http.StatusBadRequest {
 		t.Fatalf("a request needing more than the tpm limit: %v", e)
@@ -271,7 +271,7 @@ func TestTakeIsAllOrNothing(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	t1.Settle(protocol.Usage{}, "", nil)
+	t1.Settle(protocol.Usage{}, "", nil, 0)
 	for i := range 20 { // refused by the model's limit; the key's must not be spent by the refusals
 		if _, e := b.Take(ctx, Request{ID: "x", Who: p, Model: "free"}); e == nil {
 			t.Fatalf("refusal %d admitted", i)
@@ -280,7 +280,7 @@ func TestTakeIsAllOrNothing(t *testing.T) {
 	if t2, e := b.Take(ctx, Request{ID: "2", Who: p, Model: "other"}); e != nil {
 		t.Fatalf("the key's limit was spent by refused requests: %v", e)
 	} else {
-		t2.Settle(protocol.Usage{}, "", nil)
+		t2.Settle(protocol.Usage{}, "", nil, 0)
 	}
 }
 
@@ -306,7 +306,7 @@ func TestMoneyForAHundred(t *testing.T) {
 				return
 			}
 			admitted.Add(1)
-			tk.Settle(usage(1, 100), "upstream", nil) // used its worst case: 201 µ$
+			tk.Settle(usage(1, 100), "upstream", nil, 0) // used its worst case: 201 µ$
 		}()
 	}
 	wg.Wait()
@@ -371,7 +371,7 @@ func TestRefusals(t *testing.T) {
 		if tk, e := b.Take(ctx, req); e != nil {
 			t.Fatalf("after a beat: %v", e)
 		} else {
-			tk.Settle(protocol.Usage{}, "", nil)
+			tk.Settle(protocol.Usage{}, "", nil, 0)
 		}
 	})
 	t.Run("a free model takes no money", func(t *testing.T) {
@@ -380,7 +380,7 @@ func TestRefusals(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		tk.Settle(usage(10, 10), "upstream", nil)
+		tk.Settle(usage(10, 10), "upstream", nil, 0)
 		if b.Pending() != 0 {
 			t.Fatal("a free request was charged")
 		}
@@ -409,7 +409,7 @@ func TestFlushFailsAndIsRepeated(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			tk.Settle(usage(10, 10), "upstream", []reqctx.Attempt{{Channel: "a"}, {Channel: "b"}})
+			tk.Settle(usage(10, 10), "upstream", []reqctx.Attempt{{Channel: "a"}, {Channel: "b"}}, 0)
 			if mode == "before" {
 				k.fail["flush"] = 1
 			} else {
@@ -452,7 +452,7 @@ func TestDeclaredDeadDropsEveryBlock(t *testing.T) {
 	if w := b.wallet(1); w.lease != 0 || w.availableLocked() >= 0 {
 		t.Fatalf("after death: lease %d available %d", w.lease, w.availableLocked())
 	}
-	open.Settle(usage(10, 10), "upstream", nil)
+	open.Settle(usage(10, 10), "upstream", nil, 0)
 	if w := b.wallet(1); w.availableLocked() > 0 {
 		t.Fatalf("an open request brought money back: available %d", w.availableLocked())
 	}
@@ -465,7 +465,7 @@ func TestDeclaredDeadDropsEveryBlock(t *testing.T) {
 	if tk, e := b.Take(ctx, Request{ID: "after", Who: p2, Model: "paid", InTokens: 10, MaxTokens: 10}); e != nil {
 		t.Fatal(e)
 	} else {
-		tk.Settle(protocol.Usage{}, "", nil)
+		tk.Settle(protocol.Usage{}, "", nil, 0)
 	}
 	b.flush(ctx)
 }
@@ -483,7 +483,7 @@ func TestIdleGiveBack(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	tk.Settle(usage(10, 10), "upstream", nil)
+	tk.Settle(usage(10, 10), "upstream", nil, 0)
 	b.flush(ctx)
 	clk.Advance(29 * time.Second)
 	b.giveBackIdle(ctx)
@@ -500,7 +500,7 @@ func TestIdleGiveBack(t *testing.T) {
 	if tk, e := b.Take(ctx, Request{ID: "b", Who: p, Model: "paid", InTokens: 10, MaxTokens: 10}); e != nil {
 		t.Fatalf("after idle: %v", e)
 	} else {
-		tk.Settle(protocol.Usage{}, "", nil)
+		tk.Settle(protocol.Usage{}, "", nil, 0)
 	}
 	k.check(t, b)
 }
@@ -597,7 +597,7 @@ func TestSharedLimitAcrossGateways(t *testing.T) {
 		}
 		if tk, e := g.Take(ctx, Request{ID: "r", Who: p, Model: "free"}); e == nil {
 			admitted++
-			tk.Settle(protocol.Usage{}, "", nil)
+			tk.Settle(protocol.Usage{}, "", nil, 0)
 		}
 	}
 	if admitted > 100 || admitted < 80 {
@@ -620,7 +620,7 @@ func TestSharedDownCountsHere(t *testing.T) {
 		if tk, e := b.Take(ctx, Request{ID: "r", Who: p, Model: "free"}); e != nil {
 			t.Fatalf("request %d while Redis is down: %v", i, e)
 		} else {
-			tk.Settle(protocol.Usage{}, "", nil)
+			tk.Settle(protocol.Usage{}, "", nil, 0)
 		}
 	}
 	if _, e := b.Take(ctx, Request{ID: "r", Who: p, Model: "free"}); e == nil {
@@ -633,7 +633,7 @@ func TestSharedDownCountsHere(t *testing.T) {
 	if tk, e := b.Take(ctx, Request{ID: "r", Who: p, Model: "free"}); e != nil || sh.takes != 1 {
 		t.Fatalf("after a second Redis is used again: %v, takes %d", e, sh.takes)
 	} else {
-		tk.Settle(protocol.Usage{}, "", nil)
+		tk.Settle(protocol.Usage{}, "", nil, 0)
 	}
 }
 
@@ -656,7 +656,7 @@ func TestSharedSlots(t *testing.T) {
 		t.Fatal("a second slot with concurrency 1")
 	}
 	sh.fail = 1 // the release fails
-	t1.Settle(protocol.Usage{}, "", nil)
+	t1.Settle(protocol.Usage{}, "", nil, 0)
 	if _, e := b.Take(ctx, Request{ID: "c", Who: p, Model: "free"}); e == nil {
 		t.Fatal("the slot was free although its release failed")
 	}
@@ -670,7 +670,7 @@ func TestSharedSlots(t *testing.T) {
 	if t3, e := b.Take(ctx, Request{ID: "e", Who: p, Model: "free"}); e != nil {
 		t.Fatalf("a slot nobody released did not end at its deadline: %v", e)
 	} else {
-		t3.Settle(protocol.Usage{}, "", nil)
+		t3.Settle(protocol.Usage{}, "", nil, 0)
 	}
 }
 
@@ -685,12 +685,12 @@ func TestTokensGivenBackAndDebts(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	tk.Settle(usage(100, 100), "upstream", nil) // used 200 of 1000
+	tk.Settle(usage(100, 100), "upstream", nil, 0) // used 200 of 1000
 	tk2, e := b.Take(ctx, Request{ID: "b", Who: p, Model: "free", InTokens: 100, MaxTokens: 700})
 	if e != nil {
 		t.Fatalf("the unused tokens were not given back: %v", e)
 	}
-	tk2.Settle(usage(100, 2000), "upstream", nil) // used more than reserved: a debt
+	tk2.Settle(usage(100, 2000), "upstream", nil, 0) // used more than reserved: a debt
 	if _, e := b.Take(ctx, Request{ID: "c", Who: p, Model: "free", InTokens: 1, MaxTokens: 1}); e == nil {
 		t.Fatal("admitted while the key owes tokens")
 	}
@@ -707,7 +707,7 @@ func BenchmarkTakeSettleLimits(b *testing.B) {
 		if e != nil {
 			b.Fatal(e)
 		}
-		tk.Settle(u, "upstream", nil)
+		tk.Settle(u, "upstream", nil, 0)
 	}
 }
 
@@ -725,7 +725,7 @@ func BenchmarkTakeSettleMoney(b *testing.B) {
 		if e != nil {
 			b.Fatal(e)
 		}
-		tk.Settle(u, "upstream", nil)
+		tk.Settle(u, "upstream", nil, 0)
 		if i%1000 == 999 {
 			bud.flush(ctx) // as the loop does each second
 		}

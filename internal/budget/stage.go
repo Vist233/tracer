@@ -37,7 +37,7 @@ func (s *Stage) Run(ctx context.Context, _ http.ResponseWriter, rc *reqctx.Reque
 	}
 	rc.Req.CapTokens = t.Cap
 	rc.OnFinish(func(rc *reqctx.RequestContext) {
-		t.Settle(rc.Outcome.Usage, rc.Outcome.UsageSource, rc.Decision.Attempts)
+		t.Settle(rc.Outcome.Usage, rc.Outcome.UsageSource, rc.Decision.Attempts, rc.Outcome.CacheCredit)
 	})
 	return nil
 }

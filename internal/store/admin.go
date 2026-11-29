@@ -308,3 +308,64 @@ SELECT coalesce(detail->>'model', ''), count(*), coalesce(sum((detail->>'input')
 		return u, err
 	})
 }
+
+// NewUser is everything one registration sets: an account, its first money and its first key. Every limit is
+// optional: a key without limits is held back only by its account's money.
+type NewUser struct {
+	Name   string `json:"name"`
+	Owner  bool   `json:"owner"`
+	Credit int64  `json:"credit_micro_usd"` // the opening balance; 0: none
+	Key    NewKey `json:"key"`              // AccountID is ignored: the new account's
+}
+
+// User is what a registration made.
+type User struct {
+	AccountID int64 `json:"account_id"`
+	KeyID     int64 `json:"key_id"`
+	Balance   int64 `json:"balance_micro_usd"`
+}
+
+// RegisterUser creates the account, credits its opening balance and stores its key in one transaction with one
+// audit row: a registration happens entirely or not at all (a failed key leaves no empty account behind).
+func (s *Store) RegisterUser(ctx context.Context, actor string, hash [32]byte, prefix string, u NewUser) (out User, err error) {
+	if u.Name == "" {
+		return out, fmt.Errorf("%w: name is required", ErrRefused)
+	}
+	if u.Credit < 0 {
+		return out, fmt.Errorf("%w: credit_micro_usd must not be negative", ErrRefused)
+	}
+	k := u.Key
+	if k.Limits == nil {
+		k.Limits = json.RawMessage(`{}`)
+	}
+	if k.Models == nil {
+		k.Models = []string{}
+	}
+	if k.Channels == nil {
+		k.Channels = []string{}
+	}
+	err = s.audited(ctx, actor, "user.register", func(tx pgx.Tx) (string, any, error) {
+		if err := tx.QueryRow(ctx, `INSERT INTO accounts (name, owner) VALUES ($1, $2) RETURNING id`, u.Name, u.Owner).Scan(&out.AccountID); err != nil {
+			return "", nil, err
+		}
+		target := fmt.Sprintf("account/%d", out.AccountID)
+		if u.Credit > 0 {
+			if _, err := tx.Exec(ctx, `INSERT INTO entries (request_id, account_id, kind, amount, detail) VALUES ($1, $2, 'credit', $3, $4)`,
+				fmt.Sprintf("credit-register-%d", out.AccountID), out.AccountID, u.Credit, map[string]string{"note": "opening balance"}); err != nil {
+				return target, nil, err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE accounts SET balance = balance + $2 WHERE id = $1`, out.AccountID, u.Credit); err != nil {
+				return target, nil, err
+			}
+			out.Balance = u.Credit
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO keys (account_id, hash, prefix, name, models, channels, limits, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, out.AccountID, hash[:], prefix, k.Name, k.Models, k.Channels, []byte(k.Limits), k.Expires).Scan(&out.KeyID)
+		return target, map[string]any{"name": u.Name, "owner": u.Owner, "credit_micro_usd": u.Credit, "key_id": out.KeyID,
+			"prefix": prefix, "key_name": k.Name, "models": k.Models, "channels": k.Channels, "limits": k.Limits, "expires_at": k.Expires}, err
+	})
+	if err != nil {
+		return User{}, err
+	}
+	return out, nil
+}

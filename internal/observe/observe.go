@@ -9,6 +9,7 @@ package observe
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -25,6 +26,8 @@ type Recorder struct {
 
 	requests telemetry.CounterVec
 	tokens   telemetry.CounterVec
+	channel  telemetry.CounterVec // prompt and cached tokens per channel: the cache hit rate of each
+	placed   telemetry.CounterVec // answered requests by where their conversation was served
 	ttft     *telemetry.Histogram
 	ttfb     *telemetry.Histogram
 	tpot     *telemetry.Histogram
@@ -86,6 +89,8 @@ func New(reg *telemetry.Registry, log *telemetry.RequestLog, c clock.Clock, stag
 		clock: c, log: log, stageNames: stageNames,
 		requests: reg.CounterVec("tracer_requests_total", "Finished requests by status class and error code.", "class", "code"),
 		tokens:   reg.CounterVec("tracer_tokens_total", "Tokens by kind and source (upstream = exact, estimated = no usage reported).", "kind", "source"),
+		channel:  reg.CounterVec("tracer_channel_tokens_total", "Prompt and cached prompt tokens by channel, as the upstream reported them; cached / prompt is the channel's prompt-cache hit rate.", "channel", "kind"),
+		placed:   reg.CounterVec("tracer_session_requests_total", "Answered requests by where their conversation was served: home (its preferred channel), moved (another channel) or none (no conversation key).", "placed"),
 		ttft:     reg.Histogram("tracer_ttft_seconds", "Client-view time to first content (promise: 2 s).", telemetry.BucketsTTFT),
 		ttfb:     reg.Histogram("tracer_ttfb_seconds", "Time to the first byte sent to the client.", telemetry.BucketsTTFT),
 		tpot:     reg.Histogram("tracer_tpot_seconds", "Mean time per output token after the first (promise: 33 ms).", telemetry.BucketsTPOT),
@@ -116,6 +121,13 @@ func (r *Recorder) Done(rc *reqctx.RequestContext) {
 		r.tokens.With("prompt", o.UsageSource).Add(uint64(max(u.PromptTokens, 0)))
 		r.tokens.With("completion", o.UsageSource).Add(uint64(max(u.CompletionTokens, 0)))
 		r.tokens.With("cached", o.UsageSource).Add(uint64(max(u.CachedTokens, 0)))
+		if rc.Upstream != "" && o.UsageSource != "estimated" {
+			r.channel.With(rc.Upstream, "prompt").Add(uint64(max(u.PromptTokens, 0)))
+			r.channel.With(rc.Upstream, "cached").Add(uint64(max(u.CachedTokens, 0)))
+		}
+	}
+	if rc.Upstream != "" && o.Status == 200 {
+		r.placed.With(placed(rc)).Inc()
 	}
 
 	m := &rc.Marks
@@ -190,6 +202,18 @@ func logOverhead(m *reqctx.Marks, rc *reqctx.RequestContext, stages int) time.Du
 	return sum
 }
 
+// placed says where a request's conversation was served: "home", "moved" or "none" (no key).
+func placed(rc *reqctx.RequestContext) string {
+	switch {
+	case rc.Decision.Session == 0 || rc.Decision.Home == "":
+		return "none"
+	case rc.Upstream == rc.Decision.Home:
+		return "home"
+	default:
+		return "moved"
+	}
+}
+
 func statusClass(s int) string {
 	if s == 0 {
 		return "none" // the client left before any response
@@ -212,6 +236,7 @@ type logLine struct {
 	Prompt       int64                `json:"prompt_tokens"`
 	Completion   int64                `json:"completion_tokens"`
 	Cached       int64                `json:"cached_tokens"`
+	CacheCredit  int64                `json:"cache_credit_tokens,omitempty"` // billed as cached: the gateway lost them (D-70)
 	UsageSource  string               `json:"usage_source,omitempty"`
 	FinishReason string               `json:"finish_reason,omitempty"`
 	Events       int                  `json:"events"`
@@ -222,6 +247,11 @@ type logLine struct {
 	Rows         []reqctx.DecisionRow `json:"places,omitempty"`
 	Attempts     []reqctx.Attempt     `json:"attempts,omitempty"`
 	Fallback     bool                 `json:"policy_fallback,omitempty"`
+	// Session is the conversation key (16 hex digits of a hash, never message text), so the cache hit rate can
+	// be followed turn by turn; SessionFrom is where it came from, Home the channel it prefers.
+	Session     string `json:"session,omitempty"`
+	SessionFrom string `json:"session_from,omitempty"`
+	Home        string `json:"home,omitempty"`
 }
 
 func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
@@ -229,13 +259,16 @@ func (r *Recorder) line(rc *reqctx.RequestContext) []byte {
 	l := logLine{
 		Time: rc.Marks.Start.UTC().Format(time.RFC3339Nano), ID: rc.ID, ClientID: rc.ClientID,
 		Status: o.Status, ErrorCode: o.ErrorCode, EndedIn: o.Stage, Upstream: rc.Upstream,
-		Prompt: o.Usage.PromptTokens, Completion: o.Usage.CompletionTokens, Cached: o.Usage.CachedTokens,
+		Prompt: o.Usage.PromptTokens, Completion: o.Usage.CompletionTokens, Cached: o.Usage.CachedTokens, CacheCredit: o.CacheCredit,
 		UsageSource: o.UsageSource, FinishReason: o.FinishReason, Events: o.Events, KeepAlive: o.KeepAlive,
 		BytesOut: rc.Response.Bytes, MS: map[string]float64{},
 		Rows: rc.Decision.Rows, Attempts: rc.Decision.Attempts, Fallback: rc.Decision.Fallback,
 	}
 	if rc.ClientIP.IsValid() {
 		l.ClientIP = rc.ClientIP.String() // full address, kept 14 days (D-43)
+	}
+	if d := rc.Decision; d.Session != 0 {
+		l.Session, l.SessionFrom, l.Home = fmt.Sprintf("%016x", d.Session), d.SessionFrom, d.Home
 	}
 	if rc.Req != nil {
 		l.Model, l.Stream, l.BytesIn = rc.Req.Model, rc.Req.Stream, len(rc.Req.Body)

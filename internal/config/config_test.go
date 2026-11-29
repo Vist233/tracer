@@ -82,6 +82,7 @@ func TestInvalidConfigs(t *testing.T) {
 		{"empty route", `{"routing":{"m":[]}}`, "at least one"},
 		{"route twice", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"m":["a","a"]}}`, "listed twice"},
 		{"route without model id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"other":["a"]}}`, "no model id"},
+		{"negative prefill rate", `{"timeouts":{"prefill_tokens_per_second":-1}}`, "prefill_tokens_per_second"},
 	}
 	dir := t.TempDir()
 	for _, tc := range cases {
@@ -186,8 +187,8 @@ func TestSettingsAreFew(t *testing.T) {
 		}
 	}
 	walk(v, "")
-	if n != 32 { // 15, store (4: D-58, D-62), journal (6), queue (3: D-60), max_sched_delay (BUG-87), timeouts (3: BUG-97)
-		t.Fatalf("%d settings, the list has 32: %s", n, b)
+	if n != 33 { // 15, store (4: D-58, D-62), journal (6), queue (3: D-60), max_sched_delay (BUG-87), timeouts (4: BUG-97, prefill)
+		t.Fatalf("%d settings, the list has 33: %s", n, b)
 	}
 }
 
@@ -421,4 +422,19 @@ func LoadOrFatal(t *testing.T, path string, env func(string) string) Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+// The prompt reading rate defaults to 1,000 tokens per second and can be set, or turned off with 0.
+func TestPrefillRate(t *testing.T) {
+	if d := Default().UpstreamTimeouts.PrefillTokensPerSecond; d != 1000 {
+		t.Fatal(d)
+	}
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(`{"timeouts":{"prefill_tokens_per_second":0}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p, noEnv)
+	if err != nil || cfg.UpstreamTimeouts.PrefillTokensPerSecond != 0 {
+		t.Fatalf("%v %d", err, cfg.UpstreamTimeouts.PrefillTokensPerSecond)
+	}
 }

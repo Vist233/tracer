@@ -1,0 +1,34 @@
+# Tracer
+
+> Tracer is a self-hosted, OpenAI-compatible LLM gateway written in Go, for one person or a small group. It puts
+> several model providers (DeepSeek, Command Code, OpenCode Go, any OpenAI-compatible API) behind one endpoint and
+> one key per client, fails over between providers before the first byte, keeps each conversation on one provider
+> so prompt caches are hit, and charges each client exactly the tokens it used from a prepaid balance that cannot
+> be overspent. It adds about 0.1 ms per request. Single static binary; PostgreSQL for keys and money, Redis
+> optional.
+
+Use it when you have keys for several LLM providers and want to share them with your own tools, coding agents or a
+few people, with per-key limits on money (and optionally requests, tokens, concurrency). Clients use any OpenAI SDK
+with `base_url` set to the gateway and a Tracer key.
+
+## Docs
+
+- [README](https://github.com/Vist233/tracer/blob/main/README.md): what it is, measured numbers, quick start
+- [API reference](https://github.com/Vist233/tracer/blob/main/docs/API.md): `/v1/chat/completions`, `/v1/models`, errors, billing, admin API (users, money, keys, prices), ops endpoints
+- [Deployment](https://github.com/Vist233/tracer/blob/main/DEPLOY.md): secrets, config, systemd, PostgreSQL, routing policies, metrics, overload
+- [README in Chinese](https://github.com/Vist233/tracer/blob/main/README.zh-CN.md)
+
+## Key facts
+
+- Endpoint: `POST /v1/chat/completions` (streaming SSE and non-streaming), `GET /v1/models`; auth `Authorization: Bearer sk-...`
+- Register a user (admin): `tracerctl user add NAME -credit MICRO_USD [-rpm N] [-tpm N] [-concurrency N]` or `POST /admin/users`
+- Routing: `-route ordered | affinity | round-robin`; `affinity` keeps a conversation (named by `prompt_cache_key`, `X-Session-Id`, or its opening messages) on one provider
+- Billing: per-model prices for input, cached input and output per million tokens; cache misses caused by the gateway moving a conversation are billed as cached
+- Errors: OpenAI format with stable codes (`invalid_api_key`, `insufficient_balance`, `rate_limited`, `overloaded`, `upstream_timeout`, ...) and `Retry-After`
+- Config: `configs/tracer.example.json`; secrets only in environment variables named by the config
+
+## Optional
+
+- [Example config](https://github.com/Vist233/tracer/blob/main/configs/tracer.example.json)
+- [Provider profiles](https://github.com/Vist233/tracer/tree/main/internal/provider/profiles): how provider differences are described in JSON
+- [Docker compose](https://github.com/Vist233/tracer/blob/main/deploy/compose.yaml): two gateways, PostgreSQL, Redis and a mock upstream

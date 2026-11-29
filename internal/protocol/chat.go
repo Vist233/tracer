@@ -38,8 +38,9 @@ type Chat struct {
 
 	Logprobs bool // logprobs requested (non-stream with logprobs is refused, D-44)
 
-	Messages int // number of messages
-	Close    int // offset of the body's closing '}'
+	Messages int  // number of messages
+	Opening  Span // the messages up to and including the first user message: what every later turn repeats
+	Close    int  // offset of the body's closing '}'
 
 	members []Member // every top-level member, in order
 	inline  [12]Member
@@ -331,6 +332,7 @@ func (c *Chat) parseMessages(s *jsonscan.Scanner) *Error {
 	if err := s.Array(); err != nil {
 		return typeErr(err, "messages", "an array")
 	}
+	open := s.Pos()
 	for {
 		more, err := s.Elem()
 		if err != nil {
@@ -391,6 +393,9 @@ func (c *Chat) parseMessages(s *jsonscan.Scanner) *Error {
 		}
 		if !hasContent && role != "assistant" {
 			return InvalidRequest("content is required", param.String()+".content")
+		}
+		if role == "user" && !c.Opening.Present() {
+			c.Opening = Span{open, s.Pos()}
 		}
 		c.Messages++
 	}

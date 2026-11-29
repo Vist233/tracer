@@ -16,8 +16,10 @@ import (
 func (s *call) stream(ctx, upCtx context.Context, cancel context.CancelCauseFunc, w http.ResponseWriter,
 	rc *reqctx.RequestContext, req *http.Request, bodyLen int, total time.Duration) error {
 
+	extra := s.T.prefill(bodyLen)
+	header, first := s.T.UpstreamHeader+extra, s.T.FirstContent+extra
 	timer := &phaseTimer{cancel: cancel}
-	timer.set(phaseHeader, s.T.UpstreamHeader)
+	timer.set(phaseHeader, header)
 	defer timer.stop()
 
 	// Before the first event nothing is sent (a retry is still possible). If the wait is long, SSE
@@ -29,7 +31,7 @@ func (s *call) stream(ctx, upCtx context.Context, cancel context.CancelCauseFunc
 
 	resp, err := s.up.client.Do(req)
 	if err != nil {
-		pe, ok := connectError(ctx, upCtx, err, s.T.UpstreamHeader, total)
+		pe, ok := connectError(ctx, upCtx, err, header, total)
 		if !ok {
 			return ctx.Err()
 		}
@@ -51,7 +53,7 @@ func (s *call) stream(ctx, upCtx context.Context, cancel context.CancelCauseFunc
 		s.fail = Failure{Status: resp.StatusCode, Header: resp.Header, Body: b}
 		return r.failEarly(notStreamError(b, s.up))
 	}
-	timer.set(phaseFirstContent, s.T.FirstContent)
+	timer.set(phaseFirstContent, first)
 
 	s.M.OpenStreams.Add(1)
 	defer s.M.OpenStreams.Add(-1)
@@ -78,7 +80,7 @@ func (s *call) stream(ctx, upCtx context.Context, cancel context.CancelCauseFunc
 		return ctx.Err() // the client left: nobody to tell
 	}
 	if !isPE {
-		pe = streamError(upCtx, s.T.IdleGap, s.T.FirstContent, total)
+		pe = streamError(upCtx, s.T.IdleGap, first, total)
 	}
 	if !r.started {
 		return pe // nothing sent yet: the pipeline answers with a normal error response

@@ -52,6 +52,9 @@ func TestCommands(t *testing.T) {
 		{"usage", `GET /admin/usage `},
 		{"usage -account 2 -since 2026-11-26T00:00:00+08:00", `GET /admin/usage?account=2&since=2026-11-26T00%3A00%3A00%2B08%3A00 `},
 		{"channels", `GET /admin/channels `},
+		// a user with money only: no limits
+		{"user add bob -credit 5000000", `POST /admin/users {"channels":[],"credit_micro_usd":5000000,"key_name":"","limits":{},"models":[],"name":"bob","owner":false}`},
+		{"user add carol -rpm 60 -tpm 100000 -concurrency 5 -models m -key-name laptop", `POST /admin/users {"channels":[],"credit_micro_usd":0,"key_name":"laptop","limits":{"concurrency":5,"rpm":60,"tpm":100000},"models":["m"],"name":"carol","owner":false}`},
 	} {
 		got = nil
 		var out bytes.Buffer
@@ -67,7 +70,7 @@ func TestCommands(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "account add", "key add x", "key revoke", "price add m 1 2", "frobnicate",
-		"account debit 1", "account debit x 5", "account entries", "account entries 1 extra", "usage extra", "usage -x 1"} {
+		"account debit 1", "account debit x 5", "user add", "user add -credit 5", "user add bob extra", "user add bob -expires tomorrow", "account entries", "account entries 1 extra", "usage extra", "usage -x 1"} {
 		if err := run(append([]string{"-addr", addr}, strings.Fields(bad)...), "tok", io.Discard, io.Discard); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

@@ -72,4 +72,21 @@ f=internal/provider/profile.go
 mut 'extends overrides base rules (BUG-98)' 's/mergeRules\(bp\.Request, p\.Request\)/append(bp.Request, p.Request...)/' '^TestBUG98'
 f=internal/observe/observe.go
 mut 'early client_gone emits ms.overhead (BUG-99)' 's/ms\("overhead", logOverhead\(m, rc, len\(r\.stageNames\)\), true\)/d, ok = overhead(m, rc.Queued)\n\tms("overhead", d, ok)/' '^TestBUG99'
+f=internal/route/route.go
+mut 'affinity ignores the key (rotates)' 's/\t\tif key == 0 \{\n\t\t\treturn rotate/\t\tif true {\n\t\t\treturn rotate/' '^TestAffinity|^TestARest|^TestAdding'
+mut 'affinity keeps the table order' 's/slices\.SortStableFunc\(order, /slices.SortStableFunc(order[:0], /' '^TestAffinity|^TestARest|^TestAdding'
+mut 'rendezvous score ignores the channel' 's/return mix\(key \^ mix\(h\)\)/return mix(key)/' '^TestAffinity|^TestARest|^TestAdding|^TestScoreIsPinned'
+mut 'session key reads only the head of a long opening' 's/h = hash64\(2, opening\[:sessionSpan\]\) \^ mix\(hash64\(3, opening\[len\(opening\)-sessionSpan:\]\)\+uint64\(len\(opening\)\)\)/h = hash64(2, opening[:sessionSpan])/' '^TestSessionKey$'
+f=internal/dispatch/dispatch.go
+mut 'prompt_cache_key is not read' 's/rc\.Req\.Find\("prompt_cache_key"\); n == 1/rc.Req.Find("prompt_cache_key"); n == 99/' '^TestTheClientsNameForAConversationWins$'
+mut 'the policy gets no conversation key' 's/route\.Apply\(s\.policy, rc\.Decision\.Session, rows\)/route.Apply(s.policy, 0, rows)/' '^TestEveryTurnOfAConversationGoesToOneChannel$|^TestAConversationReturnsHomeAfterARest$'
+f=internal/proxy/relay.go
+mut 'the header wait is fixed whatever the prompt' 's/extra := s\.T\.prefill\(bodyLen\)/extra := time.Duration(0)/' '^TestTheHeaderWaitGrowsWithThePrompt$'
+f=internal/dispatch/cachebook.go
+mut 'a miss on the same channel is billed to the gateway (D-70)' 's/ok && prev\.channel != channel && /ok && /' '^TestTheCacheBook'
+mut 'the cache never expires (D-70)' 's/ && now\.Sub\(prev\.at\) < cacheMemory//' '^TestTheCacheBook'
+f=internal/budget/budget.go
+mut 'the cache credit is not billed (D-70)' 's/billed := min\(cached\+clampTokens\(credit\), in\)/billed := min(cached, in)/' '^TestACacheCreditIsBilledAsCached$'
+f=internal/dispatch/dispatch.go
+mut 'dispatch never records the credit (D-70)' 's/o\.CacheCredit = s\.book\.served/_ = s.book.served/' '^TestAConversationMovedByARestIsCredited$'
 exit $failed

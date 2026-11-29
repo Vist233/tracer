@@ -41,7 +41,8 @@ const MaxAttempts = 3
 // Overload failures and broken answers with no time named rest a place after overloadStrikes in a row over at
 // least overloadOver without a sign of life: one can be a dead pooled connection (BUG-22), many can be one
 // moment or a provider that fails now and then (BUG-27). One request that itself waited overloadSilent without
-// any sign of life is enough (BUG-29), kept well above normal TTFT (R7) and below the 15 s header timeout.
+// any sign of life is enough (BUG-29), kept well above normal TTFT (R7) and below the header timeout (30 s plus
+// the prompt's reading time, timeouts.prefill_tokens_per_second).
 const (
 	overloadStrikes = 3
 	overloadOver    = 5 * time.Second
@@ -80,18 +81,22 @@ type Metrics struct {
 	Refused   *telemetry.Counter
 	Queued    *telemetry.Counter
 	QueueFull *telemetry.Counter
-	waiting   atomic.Int64 // requests in a queue now
+	// CacheCredit counts prompt tokens billed as cached because the gateway lost their cache (D-70): what the
+	// gateway's routing cost its owner.
+	CacheCredit *telemetry.Counter
+	waiting     atomic.Int64 // requests in a queue now
 }
 
 // NewMetrics registers them.
 func NewMetrics(r *telemetry.Registry) *Metrics {
 	m := &Metrics{
-		Attempts:  r.CounterVec("tracer_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
-		Decide:    r.Histogram("tracer_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
-		Fallback:  r.Counter("tracer_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
-		Refused:   r.Counter("tracer_no_place_total", "Requests refused because no place could take them."),
-		Queued:    r.Counter("tracer_queued_total", "Requests that waited in the queue for a place."),
-		QueueFull: r.Counter("tracer_queue_full_total", "Requests refused because their key or model had as many waiting as allowed."),
+		Attempts:    r.CounterVec("tracer_attempts_total", "Sends to a channel by what came of them.", "channel", "verdict"),
+		Decide:      r.Histogram("tracer_decide_seconds", "Time to build and order the placement table.", telemetry.BucketsOverhead),
+		Fallback:    r.Counter("tracer_policy_fallback_total", "Decisions where the policy misbehaved and the plain order was used."),
+		Refused:     r.Counter("tracer_no_place_total", "Requests refused because no place could take them."),
+		Queued:      r.Counter("tracer_queued_total", "Requests that waited in the queue for a place."),
+		QueueFull:   r.Counter("tracer_queue_full_total", "Requests refused because their key or model had as many waiting as allowed."),
+		CacheCredit: r.Counter("tracer_cache_credit_tokens_total", "Prompt tokens billed as cached because the gateway served a conversation away from the channel holding its cache."),
 	}
 	r.GaugeFunc("tracer_queue_waiting", "Requests waiting in a queue now.", func() float64 { return float64(m.waiting.Load()) })
 	return m
@@ -109,6 +114,7 @@ type Stage struct {
 	queue  queueConfig
 	qmu    sync.Mutex
 	queues map[string]*turns // per public model
+	book   *cacheBook        // where each conversation was last served: whose a cache miss is
 }
 
 type queueConfig struct {
@@ -137,7 +143,7 @@ func (s *Stage) queueFor(model string) *turns {
 
 // New returns a stage without channels; call Load.
 func New(send Send, policy route.Policy, clk clock.Clock, rnd func() float64, m *Metrics) *Stage {
-	s := &Stage{send: send, policy: policy, clock: clk, rnd: rnd, m: m}
+	s := &Stage{send: send, policy: policy, clock: clk, rnd: rnd, m: m, book: newCacheBook()}
 	s.tab.Store(&table{})
 	return s
 }
@@ -276,6 +282,17 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			s.m.waiting.Add(-1)
 		}
 	}()
+	rc.Decision.Session, rc.Decision.SessionFrom = sessionOf(rc)
+	if key := rc.Decision.Session; key != 0 {
+		// Runs before the budget's settle (finalizers run in reverse order), so the bill sees the credit.
+		rc.OnFinish(func(rc *reqctx.RequestContext) {
+			o := &rc.Outcome
+			if o.Status == http.StatusOK && o.UsageSource != "" {
+				o.CacheCredit = s.book.served(key, rc.Upstream, o.Usage.PromptTokens, o.Usage.CachedTokens, s.clock.Now())
+				s.m.CacheCredit.Add(uint64(o.CacheCredit))
+			}
+		})
+	}
 	sends := 0
 	for {
 		places, err := current()
@@ -295,7 +312,16 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 			}
 			rc.Decision.Rows[i] = reqctx.DecisionRow{Channel: ch.ID, Feasible: rows[i].Feasible, Why: rows[i].Why, Inflight: rows[i].Inflight}
 		}
-		order, sane := route.Apply(s.policy, rows)
+		order, sane := route.Apply(s.policy, rc.Decision.Session, rows)
+		if key := rc.Decision.Session; key != 0 {
+			best := uint64(0)
+			rc.Decision.Home = ""
+			for _, ch := range places {
+				if sc := route.Score(key, ch.ID); granted(ch) && (rc.Decision.Home == "" || sc > best) {
+					rc.Decision.Home, best = ch.ID, sc
+				}
+			}
+		}
 		if !sane {
 			rc.Decision.Fallback = true
 			s.m.Fallback.Inc()
@@ -469,4 +495,29 @@ func quote(s string) string {
 	}
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// SessionHeaders name a conversation in request headers, in the order they are read.
+var SessionHeaders = []string{"X-Session-Id", "X-Opencode-Session"}
+
+// sessionOf finds the conversation a request belongs to (route.SessionKey): the client's prompt_cache_key
+// (OpenAI's name for exactly this), a session header, or else the conversation's opening messages.
+func sessionOf(rc *reqctx.RequestContext) (uint64, string) {
+	if rc.Req == nil {
+		return 0, ""
+	}
+	if i, n := rc.Req.Find("prompt_cache_key"); n == 1 {
+		if v := rc.Req.Value(i); len(v) > 2 && v[0] == '"' {
+			return route.SessionKey(v, nil), "key"
+		}
+	}
+	for _, h := range SessionHeaders {
+		if v := rc.Header.Get(h); v != "" {
+			return route.SessionKey([]byte(v), nil), "header"
+		}
+	}
+	if o := rc.Req.Opening; o.Present() {
+		return route.SessionKey(nil, rc.Req.Body[o.Start:o.End]), "opening"
+	}
+	return 0, ""
 }

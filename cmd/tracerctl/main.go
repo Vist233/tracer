@@ -179,6 +179,44 @@ func request(a []string) (method, path string, body []byte, note string, err err
 			in["expires_at"] = t
 		}
 		return "POST", "/admin/keys", enc(in), "", nil
+	case "user add":
+		const use = "user add NAME [-credit MICRO_USD] [-rpm N] [-tpm N] [-concurrency N] [-models a,b] [-channels c] [-key-name NAME] [-expires RFC3339] [-owner]"
+		if at(2) == "" || strings.HasPrefix(at(2), "-") {
+			return "", "", nil, "", errors.New(use)
+		}
+		fs := flag.NewFlagSet("user add", flag.ContinueOnError)
+		credit := fs.Int64("credit", 0, "opening balance in micro-dollars")
+		rpm := fs.Int64("rpm", 0, "requests per minute (0: no limit)")
+		tpm := fs.Int64("tpm", 0, "tokens per minute (0: no limit)")
+		conc := fs.Int64("concurrency", 0, "requests open at once (0: no limit)")
+		models := fs.String("models", "", "comma separated; empty: every model")
+		channels := fs.String("channels", "", "granted plan channels, comma separated")
+		keyName := fs.String("key-name", "", "the key's name")
+		expires := fs.String("expires", "", "RFC 3339 time")
+		owner := fs.Bool("owner", false, "the owner's account")
+		words, err := parse(fs, a[3:])
+		if err != nil {
+			return "", "", nil, "", err
+		}
+		if len(words) > 0 {
+			return "", "", nil, "", errors.New(use)
+		}
+		limits := map[string]int64{}
+		for k, v := range map[string]int64{"rpm": *rpm, "tpm": *tpm, "concurrency": *conc} {
+			if v != 0 {
+				limits[k] = v
+			}
+		}
+		in := map[string]any{"name": at(2), "owner": *owner, "credit_micro_usd": *credit, "key_name": *keyName,
+			"limits": limits, "models": split(*models), "channels": split(*channels)}
+		if *expires != "" {
+			t, err := time.Parse(time.RFC3339, *expires)
+			if err != nil {
+				return "", "", nil, "", fmt.Errorf("-expires: %w", err)
+			}
+			in["expires_at"] = t
+		}
+		return "POST", "/admin/users", enc(in), "", nil
 	case "key list":
 		if at(2) != "" {
 			if _, err := num(at(2)); err != nil {

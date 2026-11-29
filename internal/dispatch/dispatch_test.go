@@ -242,7 +242,7 @@ func TestABadPolicyFallsBack(t *testing.T) {
 	s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
 		return proxy.Failure{}, nil
 	}, clock.NewFake(t0), "a", "b")
-	s.policy = func([]route.Row) []int { panic("bad") }
+	s.policy = func(uint64, []route.Row) []int { panic("bad") }
 	rc := request(t, body)
 	if err := s.Run(context.Background(), httptest.NewRecorder(), rc); err != nil || !rc.Decision.Fallback {
 		t.Fatalf("%v %+v", err, rc.Decision)

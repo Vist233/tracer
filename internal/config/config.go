@@ -42,6 +42,11 @@ type UpstreamTimeouts struct {
 	UpstreamHeader Duration `json:"upstream_header"`
 	FirstToken     Duration `json:"first_token"`
 	KeepAliveAfter Duration `json:"keep_alive_after"`
+	// PrefillTokensPerSecond is the slowest prompt processing a healthy provider is allowed: the waits for the
+	// upstream's headers and first content grow by one second per this many prompt tokens, because reading a
+	// prompt takes time in proportion to its length (a fixed wait cuts large prompts off while they are being
+	// read). 0 keeps the waits fixed.
+	PrefillTokensPerSecond int `json:"prefill_tokens_per_second"`
 }
 
 // Access says who may use a channel.
@@ -170,6 +175,9 @@ func Default() Config {
 			UpstreamHeader: D(30 * time.Second),
 			FirstToken:     D(120 * time.Second),
 			KeepAliveAfter: D(70 * time.Second),
+			// The slowest successful prompt in the 2c2g run read about 2,000 tokens per second (27k tokens in
+			// 13.5 s); half that leaves room, and a 1M-token prompt still fits in stream_total.
+			PrefillTokensPerSecond: 1000,
 		},
 		Timeouts: Timeouts{
 			ClientHeader:    D(10 * time.Second),

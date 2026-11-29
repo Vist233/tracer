@@ -101,6 +101,11 @@ type Decision struct {
 	Attempts   []Attempt
 	Fallback   bool          // the policy misbehaved and the plain order was used
 	DecideTime time.Duration // building the table and ordering it
+	// Session is the conversation's key (route.SessionKey), 0 when unknown; SessionFrom says where it came
+	// from ("key": prompt_cache_key, "header", "opening"). Home is the channel the key prefers.
+	Session     uint64
+	SessionFrom string
+	Home        string
 }
 
 // DecisionRow is one place as it was when the decision was made.
@@ -135,7 +140,10 @@ type Outcome struct {
 	ErrorClass string // coarse class for metrics: client_gone, upstream, internal, rejected
 	Stage      string // the stage that ended the request, empty if the pipeline completed
 
-	Usage        protocol.Usage
+	Usage protocol.Usage
+	// CacheCredit is prompt tokens billed as cached beyond Usage.CachedTokens: the cache the gateway lost by
+	// serving a conversation's turn away from the channel that held its earlier turns (D-70).
+	CacheCredit  int64
 	UsageSource  string // "upstream" (exact), "upstream_partial" or "estimated" (D-43), empty if nothing was generated
 	FinishReason string
 	Events       int  // stream events received from the upstream

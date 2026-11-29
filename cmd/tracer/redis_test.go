@@ -37,7 +37,7 @@ func TestTwoBudgetsShareRedis(t *testing.T) {
 		}
 		if tk, e := g.Take(ctx, budget.Request{ID: "r" + strconv.Itoa(i), Who: p, Model: "m"}); e == nil {
 			admitted++
-			tk.Settle(protocol.Usage{}, "", nil)
+			tk.Settle(protocol.Usage{}, "", nil, 0)
 		}
 	}
 	if admitted > 50 || admitted < 40 {

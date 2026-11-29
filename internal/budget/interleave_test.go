@@ -636,7 +636,7 @@ func (w *world) request(i, m int) {
 			w.fatal("a cancelled request kept waiting")
 		}
 	case mSettle:
-		r.ticket.Settle(protocol.Usage{CompletionTokens: ilWorst[i] - 1}, "upstream", nil)
+		r.ticket.Settle(protocol.Usage{CompletionTokens: ilWorst[i] - 1}, "upstream", nil, 0)
 		r.cost, r.state = ilWorst[i]-1, 3
 	}
 }

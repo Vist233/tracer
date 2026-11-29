@@ -1,6 +1,6 @@
 # Tracer
 
-[English](README.md) | 简体中文
+[English](README.md) | 简体中文 · [API 文档（英文）](docs/API.md) · [部署（英文）](DEPLOY.md)
 
 Tracer 是一个自托管、兼容 OpenAI 接口的 LLM 网关，用 Go 编写。它把多家模型服务商放在同一个入口后面，每个使用者一个
 key，在服务商之间自动故障切换，并按实际用掉的 token 精确计费。每个请求只增加约 0.1 毫秒。
@@ -21,7 +21,9 @@ key，在服务商之间自动故障切换，并按实际用掉的 token 精确�
 - 一个兼容 OpenAI 的入口（`/v1/chat/completions`，支持流式和非流式；`/v1/models`）。
 - 每个客户端 key 可以设每分钟请求数、每分钟 token 数和并发数限制；账户有预付余额，按 token 计费（每个模型分别设输入、
   缓存、输出价格）。
-- 每个模型可以配多个通道，按顺序尝试：被拒绝或失败的通道冷却到它的恢复时间，请求在客户端收到任何内容之前转到下一个通道。
+- 每个模型可以配多个通道：被拒绝或失败的通道冷却到它的恢复时间，请求在客户端收到任何内容之前转到下一个通道。
+- 提示词缓存亲和（`-route affinity`）：同一段对话固定在同一家服务商，命中它对前几轮的缓存；不同对话分散到各通道，只有
+  所在通道冷却时才临时换走。
 - 每家服务商一个 JSON profile，负责翻译参数、解读错误；不认识的参数写法直接拒绝，不会被悄悄忽略。
 - 公平队列：所有通道都在冷却且很快恢复时，请求按轮次等待，而不是直接失败。
 - 可选的加密请求日志（journal），记录每个请求和回答（AES-256-GCM，保留 30 天）；明文日志里没有提示词。
@@ -35,6 +37,7 @@ key，在服务商之间自动故障切换，并按实际用掉的 token 精确�
 | 网关增加的时间 | 每个请求约 0.1 毫秒（在真实服务商前面 p50 为 0.08–0.09 毫秒） |
 | 吞吐，2 个物理核（4 vCPU），3.5 GB 内存 | 每秒 6,000 个流式请求、10,000 个非流式请求，全部成功 |
 | 过载 | 超出能力的请求快速返回 503，其余照常服务：每秒提交 8,000 个流式请求时，每秒成功 5,600 个，p50 为 21 毫秒 |
+| 提示词缓存 | agent 对话经过三家各自有缓存的服务商：`-route affinity` 时 80% 的输入 token 命中缓存（这个负载下的理论上限），轮询时 54–58%（线上实测 56.4%） |
 | 故障切换（真实服务商） | 三家服务商放在一个路由里，1,000 个请求第一次就全部成功（只用限额最小的那家时为 4.4%） |
 | 余额 | 两个网关，一个只够 100 个请求的账户，同时发 300 个：正好成功 100 个，余额为 0 |
 | 计费 | 每家真实服务商各 1,000 个请求：计费的 token 数与服务商报告的完全一致 |
@@ -72,9 +75,11 @@ client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="sk-...")  # 配置
 print(client.chat.completions.create(model="deepseek-flash", messages=[{"role": "user", "content": "hi"}]))
 ```
 
+完整接口（每个字段、错误码、管理接口）见 [docs/API.md](docs/API.md)（英文）。
+
 ## key 和计费
 
-在配置里加上 `store` 部分，启动 PostgreSQL（和 Redis），然后创建账户、价格和 key：
+在配置里加上 `store` 部分，启动 PostgreSQL（和 Redis），然后设置价格、注册用户：
 
 ```json
 "store": {
@@ -92,13 +97,13 @@ export TRACER_REDIS_URL='redis://127.0.0.1:16379/0'
 export TRACER_ADMIN_TOKEN=$(openssl rand -hex 24)
 bin/tracer -config my-config.json        # 启动时自动迁移数据库结构
 
-bin/tracerctl account add alice
-bin/tracerctl account credit 1 5000000                       # 5 美元，单位是微美元
-bin/tracerctl price add deepseek-flash 280000 28000 1100000 8192
-bin/tracerctl key add 1 laptop -limits '{"rpm":60,"tpm":100000,"concurrency":5}'
+bin/tracerctl price add deepseek-flash 280000 28000 1100000 8192   # 每百万 token：输入、缓存、输出
+bin/tracerctl user add alice -credit 5000000                       # 账户 + 5 美元 + key，只按钱限制
+bin/tracerctl user add bob -credit 1000000 -rpm 60 -tpm 100000 -concurrency 5   # 所有限制都可选
 ```
 
 key 只显示一次；客户端用 `Authorization: Bearer sk-...` 发送。没有设价格的模型是免费的。
+客户只为自己的缓存未命中付钱：网关把一段对话挪到另一家服务商时，原来那家已缓存的部分按缓存价计费。
 
 ## 部署
 
@@ -107,7 +112,8 @@ key 只显示一次；客户端用 `Authorization: Bearer sk-...` 发送。没�
 
 ## 配置
 
-`configs/tracer.example.json` 列出了所有部分。密钥从不写在配置文件里：通道写明存放它的 key 的环境变量名（`key_env`），
+`configs/tracer.example.json` 列出了所有部分。`-route ordered|affinity|round-robin` 决定一个路由里先试哪个通道
+（DEPLOY.md 里有对比）。密钥从不写在配置文件里：通道写明存放它的 key 的环境变量名（`key_env`），
 `store` 写明存放数据库地址和管理 token 的环境变量名。通道的 `profile` 可以是 `"openai"`、内置名字（`"commandcode"`、
 `"opencode-go"`）或一个 profile 对象。
 
@@ -130,7 +136,7 @@ key 只显示一次；客户端用 `Authorization: Bearer sk-...` 发送。没�
 | 监听端口 | 路径 | |
 |---|---|---|
 | 公开 | `POST /v1/chat/completions`、`GET /v1/models` | 兼容 OpenAI |
-| 管理 | `/admin/accounts`、`/credit`、`/debit`、`/entries`、`/admin/keys`、`/revoke`、`/admin/prices`、`/admin/usage`、`/admin/channels`、`/admin/audit` | Bearer `TRACER_ADMIN_TOKEN`；只监听本机；每次写入都有审计记录 |
+| 管理 | `/admin/users`、`/admin/accounts`、`/credit`、`/debit`、`/entries`、`/admin/keys`、`/revoke`、`/admin/prices`、`/admin/usage`、`/admin/channels`、`/admin/audit` | Bearer `TRACER_ADMIN_TOKEN`；只监听本机；每次写入都有审计记录 |
 | 运维 | `/healthz`、`/readyz`、`/metrics`、`/debug/pprof/` | 只监听本机；Prometheus 文本格式 |
 
 ## 测试
