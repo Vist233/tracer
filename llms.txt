@@ -15,7 +15,7 @@ with `base_url` set to the gateway and a Tracer key.
 
 - [README](https://github.com/Vist233/tracer/blob/main/README.md): what it is, measured numbers, quick start
 - [API reference](https://github.com/Vist233/tracer/blob/main/docs/API.md): `/v1/chat/completions`, `/v1/models`, errors, billing, admin API (users, money, keys, prices), ops endpoints
-- [Deployment](https://github.com/Vist233/tracer/blob/main/DEPLOY.md): secrets, config, systemd, PostgreSQL, routing policies, metrics, overload
+- [Deployment](https://github.com/Vist233/tracer/blob/main/DEPLOY.md): secrets, config, systemd, PostgreSQL, routing policies, metrics, overload, security model
 - [README in Chinese](https://github.com/Vist233/tracer/blob/main/README.zh-CN.md)
 
 ## Key facts
@@ -24,6 +24,9 @@ with `base_url` set to the gateway and a Tracer key.
 - Register a user (admin): `tracerctl user add NAME -credit MICRO_USD [-rpm N] [-tpm N] [-concurrency N]` or `POST /admin/users`
 - Routing: `-route ordered | affinity | round-robin`; `affinity` keeps a conversation (named by `prompt_cache_key`, `X-Session-Id`, or its opening messages) on one provider
 - Billing: per-model prices for input, cached input and output per million tokens; cache misses caused by the gateway moving a conversation are billed as cached
+- OpenCode Go: the gateway sets `x-opencode-session` itself (hash of account and conversation), so any OpenAI client works on that channel
+- Operations: `GET /admin/channels` shows each resting channel and why (`rest_reason`: auth, money, rate, plan, overload, cut, config)
+- Security: the provider is a trust boundary; client keys are stored hashed and never forwarded; admin and ops listen on loopback only
 - Errors: OpenAI format with stable codes (`invalid_api_key`, `insufficient_balance`, `rate_limited`, `overloaded`, `upstream_timeout`, ...) and `Retry-After`
 - Config: `configs/tracer.example.json`; secrets only in environment variables named by the config
 
