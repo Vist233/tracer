@@ -253,6 +253,18 @@ alert on:
 | `tracer_channel_tokens_total{kind="cached"}` / `{kind="prompt"}` | each channel's prompt-cache hit rate | falls: conversations are moving between providers |
 | `tracer_session_requests_total{placed="moved"}` | answers served away from their conversation's channel | a large share: a channel rests often |
 | `tracer_attempts_total{verdict="auth"}` or `{verdict="money"}` | a provider refused the channel's key or account | any increase: fix the key or top up at the provider |
+| `tracer_attempts_total{verdict="client"}` per channel | answers the gateway judged to be the client's fault | more than half of one channel's attempts for 5 minutes (at least 20) while other channels answer: the provider is refusing in words the gateway does not know |
+
+Client errors follow requests, so they are scattered across channels and keys. One channel refusing nearly everybody
+while the others answer is the provider, not the clients: an empty account or a dead key worded in a way the gateway
+does not recognise. Find the wording in the client's error (or with one small request to the provider) and add an
+`errors` rule to that channel's profile (the rule's form is given below, after `rest_reason`). In Prometheus:
+
+```
+sum by (channel) (rate(tracer_attempts_total{verdict="client"}[5m]))
+  / sum by (channel) (rate(tracer_attempts_total[5m])) > 0.5
+and sum by (channel) (increase(tracer_attempts_total[5m])) >= 20
+```
 
 When clients get `503 overloaded`, `tracerctl channels` (`GET /admin/channels`) shows which places rest and why:
 `rest_reason` is `auth` (the channel's key: fix it; it is tried again every ten minutes), `money` (the account at
