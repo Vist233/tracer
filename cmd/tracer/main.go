@@ -320,7 +320,7 @@ func channelsView(d *dispatch.Stage, now time.Time) []admin.Channel {
 		for _, p := range ch.Places {
 			pl := admin.Place{Model: p.Model, Inflight: p.Inflight, Requests: p.Requests, Resting: now.Before(p.RestUntil)}
 			if !p.RestUntil.IsZero() {
-				pl.RestUntil = &p.RestUntil
+				pl.RestUntil, pl.RestReason = &p.RestUntil, p.RestReason
 			}
 			c.Places = append(c.Places, pl)
 		}

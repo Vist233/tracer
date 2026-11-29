@@ -118,6 +118,8 @@ tokens the first provider had cached are billed at the cached price.
 [DEPLOY.md](DEPLOY.md): secrets, configuration, systemd, PostgreSQL, several gateways, reload, metrics, overload
 and a checklist. `deploy/compose.yaml` runs two gateways with PostgreSQL, Redis and a mock upstream in Docker
 (`make deploy-test` runs and tests it).
+What the gateway guarantees and what it leaves to you (the provider is a trust boundary):
+[DEPLOY.md, security model](DEPLOY.md#15-security-model).
 
 ## Configuration
 

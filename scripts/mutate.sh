@@ -82,11 +82,14 @@ mut 'prompt_cache_key is not read' 's/rc\.Req\.Find\("prompt_cache_key"\); n == 
 mut 'the policy gets no conversation key' 's/route\.Apply\(s\.policy, rc\.Decision\.Session, rows\)/route.Apply(s.policy, 0, rows)/' '^TestEveryTurnOfAConversationGoesToOneChannel$|^TestAConversationReturnsHomeAfterARest$'
 f=internal/proxy/relay.go
 mut 'the header wait is fixed whatever the prompt' 's/extra := s\.T\.prefill\(bodyLen\)/extra := time.Duration(0)/' '^TestTheHeaderWaitGrowsWithThePrompt$'
+f=internal/capacity/capacity.go
+mut 'a successful probe keeps the reason (SEC-4)' 's/p\.rest, p\.reason, p\.probing, p\.fails = time\.Time\{\}, "", false, streak\{\}/p.rest, p.probing, p.fails = time.Time{}, false, streak{}/' '^TestARestKeepsItsReasonUntilAProbeSucceeds$'
 f=internal/dispatch/cachebook.go
 mut 'a miss on the same channel is billed to the gateway (D-70)' 's/ok && prev\.channel != channel && /ok && /' '^TestTheCacheBook'
 mut 'the cache never expires (D-70)' 's/ && now\.Sub\(prev\.at\) < cacheMemory//' '^TestTheCacheBook'
 f=internal/budget/budget.go
 mut 'the cache credit is not billed (D-70)' 's/billed := min\(cached\+clampTokens\(credit\), in\)/billed := min(cached, in)/' '^TestACacheCreditIsBilledAsCached$'
 f=internal/dispatch/dispatch.go
+mut 'a rest never names its reason (SEC-4)' 's/, Reason: v\.Kind\.String\(\)\}/}/' '^TestSEC4ARestNamesItsReason$'
 mut 'dispatch never records the credit (D-70)' 's/o\.CacheCredit = s\.book\.served/_ = s.book.served/' '^TestAConversationMovedByARestIsCredited$'
 exit $failed

@@ -109,6 +109,7 @@ key 只显示一次；客户端用 `Authorization: Bearer sk-...` 发送。没�
 
 [DEPLOY.md](DEPLOY.md)（英文）：密钥、配置、systemd、PostgreSQL、多个网关、热重载、监控指标、过载保护和上线检查清单。
 `deploy/compose.yaml` 用 Docker 运行两个网关、PostgreSQL、Redis 和一个模拟上游（`make deploy-test` 会运行并测试它）。
+网关保证什么、哪些要你自己把关（上游 provider 是信任边界）：[DEPLOY.md 安全模型](DEPLOY.md#15-security-model)。
 
 ## 配置
 

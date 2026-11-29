@@ -351,3 +351,38 @@ func TestBUG46ARefusalOfTheOldMappingDoesNotRestTheNew(t *testing.T) {
 		t.Fatal("the new mapping rests for what the old one did")
 	}
 }
+
+// SEC-4: a channel whose credential the provider refused answered every later request with "no capacity", and
+// GET /admin/channels showed only rest_until: the owner could not tell a dead key from a busy provider. Each
+// rest now names the verdict that started it, and a successful probe clears it.
+func TestSEC4ARestNamesItsReason(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		place  int // 0 = the whole channel, 1 = the model
+		reason string
+	}{{http.StatusUnauthorized, 0, "auth"}, {http.StatusTooManyRequests, 1, "rate"}} {
+		t.Run(tc.reason, func(t *testing.T) {
+			clk := clock.NewFake(t0)
+			fail := true
+			s := stage(t, func(context.Context, http.ResponseWriter, *reqctx.RequestContext, *proxy.Upstream, protocol.Pieces) (proxy.Failure, error) {
+				if fail {
+					return proxy.Failure{Status: tc.status}, errUp
+				}
+				return proxy.Failure{}, nil
+			}, clk, "a")
+			runOne(t, s)
+			places := s.Channels()[0].Places
+			if len(places) <= tc.place || places[tc.place].RestReason != tc.reason || !clk.Now().Before(places[tc.place].RestUntil) {
+				t.Fatalf("after a %d: places %+v, want place %d resting for %q", tc.status, places, tc.place, tc.reason)
+			}
+			fail = false
+			_, until := resting(s, "a", clk.Now())
+			clk.Advance(until.Sub(clk.Now()) + time.Second)
+			runOne(t, s) // the probe succeeds
+			if p := s.Channels()[0].Places[tc.place]; p.RestReason != "" {
+				t.Fatalf("a successful probe kept the reason: %+v", p)
+			}
+			idle(t, s)
+		})
+	}
+}

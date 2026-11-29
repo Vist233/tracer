@@ -71,7 +71,11 @@ letter case (`Model`, `max_Tokens`) is refused, so the gateway and the provider 
 
 Request headers the gateway uses: `Authorization`; `x-request-id` (yours, echoed back); `X-Session-Id` or
 `X-Opencode-Session` (conversation name). Other headers stay at the gateway, except those a channel profile names
-(`forward_headers`).
+(`forward_headers`). A channel with the built-in `opencode-go` profile needs `X-Opencode-Session` from the client
+(OpenCode sends it; plain SDKs do not, and get the provider's `400`).
+
+Answers are relayed from the provider as they are: the provider is a trust boundary
+([DEPLOY.md, security model](../DEPLOY.md#15-security-model)).
 
 Response headers: `x-request-id` (the gateway's id for the request: quote it when reporting a problem),
 `x-client-request-id` (yours), `Retry-After` on `429` and `503`.
@@ -122,7 +126,7 @@ OpenAI format; `code` values are stable:
 | 404 | `model_not_found`, `not_found` | unknown model (or not granted to this key), unknown path | see `GET /v1/models` |
 | 405 | `method_not_allowed` | wrong HTTP method | |
 | 408 | `request_timeout` | the body did not arrive in time | |
-| 413 | `request_too_large` | body or context beyond the limit | shorten the prompt |
+| 413 | `request_too_large` | body or context beyond the limit; the connection is closed, so a client still writing may see a reset instead | shorten the prompt |
 | 429 | `rate_limited` | this key's requests, tokens per minute or concurrency limit | retry after `Retry-After` |
 | 500 | `internal_error` | a gateway bug (quote `x-request-id`) | |
 | 502 | `upstream_error` | every provider failed | retry later |
@@ -184,7 +188,7 @@ Only `name` is required; without `limits` only the money limits the key. Answer 
 |---|---|---|
 | `POST /admin/keys` | `{"account_id":1,"name":"ci","models":[],"channels":[],"limits":{"rpm":60},"expires_at":null}` | another key for an account; shown once |
 | `GET /admin/keys` | `?account_id=ID` | keys (prefix only, never the key) |
-| `POST /admin/keys/{id}/revoke` | | stops the key within one key reload (seconds) |
+| `POST /admin/keys/{id}/revoke` | | stops the key within one key reload (`timeouts.key_reload`, 5 s) |
 
 `limits`: `rpm`, `tpm`, `concurrency` (0 or absent: no limit) and `models` (the same per model, on top). A typo
 (`"rmp"`) is refused, never read as "no limit". `models`: the public models the key may use (empty: all).
@@ -196,7 +200,7 @@ Only `name` is required; without `limits` only the money limits the key. Answer 
 |---|---|---|
 | `POST /admin/prices` | `{"model":"deepseek-flash","input":280000,"cached":28000,"output":1100000,"max_output":8192}` | a price from now on, per million tokens |
 | `GET /admin/prices` | | current prices |
-| `GET /admin/channels` | | each channel: models, requests in flight, resting until when |
+| `GET /admin/channels` | | each channel: models, requests in flight, resting until when and why (`rest_reason`: auth, money, rate, plan, overload, cut, config) |
 | `GET /admin/audit` | `?limit=100` | recorded changes, newest first |
 
 ## Ops endpoints

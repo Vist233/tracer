@@ -335,11 +335,12 @@ func TestAdminChannelsAndRestingPlacesWithTheDatabase(t *testing.T) {
 		ID     string
 		Models map[string]string
 		Places []struct {
-			Model     string
-			Requests  uint64
-			Inflight  int64
-			RestUntil *time.Time `json:"rest_until"`
-			Resting   bool
+			Model      string
+			Requests   uint64
+			Inflight   int64
+			RestUntil  *time.Time `json:"rest_until"`
+			RestReason string     `json:"rest_reason"`
+			Resting    bool
 		}
 	}
 	if code != 200 || json.Unmarshal([]byte(body), &chans) != nil || len(chans) != 1 || chans[0].ID != "fake" || chans[0].Models["qwen3.6"] != "qwen3.6" {
@@ -354,6 +355,9 @@ func TestAdminChannelsAndRestingPlacesWithTheDatabase(t *testing.T) {
 			resting++
 			if p.RestUntil == nil || time.Until(*p.RestUntil) < 30*time.Second {
 				t.Errorf("rest until %v", p.RestUntil)
+			}
+			if p.RestReason != "rate" { // a 429 (SEC-4)
+				t.Errorf("rest reason %q, want rate", p.RestReason)
 			}
 		}
 	}

@@ -574,3 +574,18 @@ func TestBUG29ALongSilenceIsEnough(t *testing.T) {
 	}
 	idleBook(t, b)
 }
+
+// SEC-4: a rest keeps the reason of its longest failure until a successful probe ends it.
+func TestARestKeepsItsReasonUntilAProbeSucceeds(t *testing.T) {
+	b := &Channel{}
+	reason := func() string { return b.Stats()[0].RestReason }
+	take(t, b, t0).Fail(Rest{Channel: true, Until: t0.Add(10 * time.Minute), Reason: "auth"})
+	if r := reason(); r != "auth" {
+		t.Fatalf("reason %q, want auth", r)
+	}
+	probe := take(t, b, t0.Add(10*time.Minute))
+	probe.Success(0)
+	if r := reason(); r != "" {
+		t.Fatalf("a successful probe kept the reason %q", r)
+	}
+}

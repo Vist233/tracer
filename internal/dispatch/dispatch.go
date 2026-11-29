@@ -442,7 +442,7 @@ func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.R
 	case v.Kind.Retryable(), v.Kind == provider.Cut:
 		channelWide := v.Scope == provider.ScopeChannel
 		until = v.RestUntil(now, lease.Fails(channelWide), s.rnd(), alone)
-		rest := capacity.Rest{Channel: channelWide, Until: until, At: now, Broken: v.Kind == provider.Cut}
+		rest := capacity.Rest{Channel: channelWide, Until: until, At: now, Broken: v.Kind == provider.Cut, Reason: v.Kind.String()}
 		if (v.Kind == provider.Overload || v.Kind == provider.Cut) && v.RetryAt.IsZero() {
 			rest.After, rest.Over = overloadStrikes, overloadOver
 			if v.Kind == provider.Overload {

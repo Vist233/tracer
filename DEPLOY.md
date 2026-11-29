@@ -249,6 +249,12 @@ alert on:
 | `tracer_request_log_write_errors_total` | the request log | any increase |
 | `tracer_channel_tokens_total{kind="cached"}` / `{kind="prompt"}` | each channel's prompt-cache hit rate | falls: conversations are moving between providers |
 | `tracer_session_requests_total{placed="moved"}` | answers served away from their conversation's channel | a large share: a channel rests often |
+| `tracer_attempts_total{verdict="auth"}` or `{verdict="money"}` | a provider refused the channel's key or account | any increase: fix the key or top up at the provider |
+
+When clients get `503 overloaded`, `tracerctl channels` (`GET /admin/channels`) shows which places rest and why:
+`rest_reason` is `auth` or `money` (the channel's key or account at the provider: fix it, the place is probed
+every ten minutes), `rate` or `plan` (the provider's limits), `overload` or `cut` (the provider is struggling),
+`config` (a model mapping the provider refuses). Clients are never told about the channel's key.
 
 Logs: one JSON line per request in `/var/log/tracer` (no prompts, no answers; kept 14 days, compressed daily).
 `session` (a 16-digit hash, never text), `session_from` and `home` let you follow one conversation's cache hits
@@ -274,6 +280,7 @@ percentile, two 100 ms periods in a row). Clients should retry 503 after `Retry-
 - [ ] Backups of PostgreSQL scheduled and one restore tried.
 - [ ] Alerts on the metrics of section 11.
 - [ ] A rolling restart tried under light load: no failed request, leases back.
+- [ ] Every channel goes to a provider you trust (section 15).
 
 ## 14. Docker
 
@@ -282,3 +289,55 @@ builds it and tests money for exactly 100 requests across both gateways, kill -9
 stopped under load. Use it as the template for a container deployment: give each gateway its own `instance`,
 pass secrets as environment variables from your orchestrator's secret store, and mount the journal directory on
 a local volume.
+
+## 15. Security model
+
+What the gateway guarantees, and what it leaves to you.
+
+**Guaranteed by the gateway**
+
+- Client keys are stored as SHA-256 hashes; a key is shown once. A wrong key gets the same `401` in the same
+  time as a right one, and the key is checked before the body is read.
+- Headers to providers come from a whitelist; the client's key, cookies, IP and other headers are never
+  forwarded. The one exception is a header a channel profile names in `forward_headers` (below).
+- A field the gateway reads (`model`, `stream`, `max_tokens`, `messages`, ...) given twice, or once more with
+  other letter case (`Model`), is refused, so the gateway and the provider never read different requests.
+- The plaintext request log holds no prompt and no answer; the journal is encrypted (AES-256-GCM).
+- Admin and ops listeners must be on loopback; the configuration refuses anything else. Revoking a key takes
+  effect within `timeouts.key_reload` (5 s by default); a new key works after the same delay.
+- Billing uses the usage the provider reports, never anything in the client's request.
+
+**The provider is a trust boundary**
+
+Each channel's provider key (`key_env`) is sent to that provider on every request; the provider can of course
+read it, and so can anything that controls the provider's servers. The gateway relays a provider's answer as it
+is: a provider that writes its own key into an answer reaches every client of that channel, and no filter in the
+middle could stop a provider that wants to (it would only change the spelling). Connect only providers you trust
+with the key and with your clients' prompts; prefer official APIs over resellers.
+
+Error messages are different: a provider's `4xx` message is passed to the client (it says what to fix), with the
+channel's key, base URL and host replaced by `[upstream]`. This catches an honest provider echoing the key; it
+is not a guarantee against one that encodes it. A provider's `401`, `403` or `402` (our key or our account) is
+never passed on: the client sees `502 upstream error`, the owner sees `rest_reason` (section 11).
+
+**`forward_headers`**
+
+A profile may pass named client headers to its provider as received: `x-` names that cannot carry a credential,
+visible ASCII, up to 256 bytes. The built-in `opencode-go` profile forwards `x-opencode-session`, which OpenCode
+Go requires: a client that does not send it (a plain OpenAI SDK, curl) gets the provider's `400 Request is
+missing x-opencode-session`. OpenCode itself sends it. The value is the client's; two clients choosing the same
+value share a routing hint at the provider, never each other's answers. The provider's host in that message
+reads `[upstream]` because hosts are always hidden (a private channel's address must not leak).
+
+**Ops listener**
+
+`/metrics` and `/debug/pprof/` (Go profiles: stacks and allocation sites, never memory contents; `cmdline` shows
+the command line, which holds no secret since secrets are in the environment) have no token. Anyone who can reach
+loopback on the host can read them, and a CPU profile costs CPU while it runs. Do not forward port 9090 off the
+host; on a shared host, firewall it per user.
+
+**Body limit**
+
+A body larger than `limits.max_body_bytes` is answered `413` at once and the connection is closed instead of
+reading the rest. A client that writes the whole body before reading the answer may report a reset connection
+instead of the 413.

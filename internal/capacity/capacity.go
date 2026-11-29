@@ -39,6 +39,7 @@ type place struct {
 	requests uint64
 	spent    int64     // micro-dollars
 	rest     time.Time // zero = not resting
+	reason   string    // the verdict that started the rest, for the owner (SEC-4)
 	probing  bool
 	fails    streak // rests in a row
 	strikes  streak // failures in a row, resting or not; a beginning answer ends them
@@ -189,6 +190,8 @@ type Rest struct {
 	// Broken: the answer broke after it had begun. The place is alive, so a beginning answer proves nothing;
 	// these count in a row until an answer is whole (BUG-28).
 	Broken bool
+	// Reason names the verdict (auth, money, rate, plan, overload, cut, ...), shown to the owner (SEC-4).
+	Reason string
 }
 
 // Fails is the number of rests in a row before this request was sent. Requests that were out together see the
@@ -224,7 +227,7 @@ func (h *hold) healthyLocked() {
 	p.strikes = streak{}
 	p.lives++
 	if h.probe {
-		p.rest, p.probing, p.fails = time.Time{}, false, streak{}
+		p.rest, p.reason, p.probing, p.fails = time.Time{}, "", false, streak{}
 		h.probe, h.fails = false, 0
 	}
 }
@@ -274,7 +277,7 @@ func (h *hold) end(ok bool, r Rest, microUSD int64) (rested bool) {
 		if h.probe || inRow || silent {
 			rested = true
 			if r.Until.After(p.rest) { // a rest is only ever lengthened
-				p.rest = r.Until
+				p.rest, p.reason = r.Until, r.Reason
 			}
 			p.fails.add(h.order, p.entered, r.At)
 		}
@@ -292,12 +295,13 @@ type Stat struct {
 	Requests      uint64
 	SpentMicroUSD int64
 	RestUntil     time.Time
+	RestReason    string // the verdict behind the longest rest so far; "" when not resting
 }
 
 func (p *place) stat(model string) Stat {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return Stat{Model: model, Inflight: p.inflight, Requests: p.requests, SpentMicroUSD: p.spent, RestUntil: p.rest}
+	return Stat{Model: model, Inflight: p.inflight, Requests: p.requests, SpentMicroUSD: p.spent, RestUntil: p.rest, RestReason: p.reason}
 }
 
 // Stats returns a snapshot, the whole channel first.

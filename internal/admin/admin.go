@@ -40,7 +40,10 @@ type Place struct {
 	Inflight  int64      `json:"inflight"`
 	Requests  uint64     `json:"requests"`
 	RestUntil *time.Time `json:"rest_until,omitempty"`
-	Resting   bool       `json:"resting"`
+	// RestReason is why the place rests: auth or money (fix the channel's key or account), rate or plan (the
+	// provider's limits), overload or cut (the provider is struggling), config (a mapping the provider refuses).
+	RestReason string `json:"rest_reason,omitempty"`
+	Resting    bool   `json:"resting"`
 }
 
 // Handler serves the admin API. token "" refuses everything. channels reads the running gateway's channels
