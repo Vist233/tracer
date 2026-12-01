@@ -11,6 +11,7 @@ mut() { # name perl-expression [test-name-regexp]
   if [ -n "${TRACER_MUTATION_FILTER:-}" ] && ! printf '%s' "$1" | grep -qE "$TRACER_MUTATION_FILTER"; then return; fi
   perl -0pe "$2" $f >"$out/m.go"
   if cmp -s $f "$out/m.go"; then echo "NOT APPLIED  $1"; failed=1; return; fi
+  if [ -n "${TRACER_MUTATION_APPLY_ONLY:-}" ]; then return; fi # make check: every damage still applies, no tests
   printf '{"Replace":{"%s":"%s"}}' "$PWD/$f" "$PWD/$out/m.go" >"$out/o.json"
   if go test -short -count=1 -run "${3:-.}" -overlay "$out/o.json" "./$(dirname $f)" >"$out/m.log" 2>&1; then
     echo "SURVIVED     $1"; failed=1
@@ -29,7 +30,7 @@ mut 'the probe is kept when the model rests' 's/(p\.requests--\n)\tif h\.probe \
 mut 'a row counts whatever its length in time (BUG-27)' 's/ && r\.At\.Sub\(row\.first\) >= r\.Over//'
 mut 'two probes' 's/case p\.probing:/case false:/'
 mut 'a rest may get shorter' 's/if r\.Until\.After\(p\.rest\) \{/if true {/'
-mut 'any success ends a rest' 's/if h\.probe \{\n\t\tp\.rest, p\.probing/if true {\n\t\tp.rest, p.probing/'
+mut 'any success ends a rest' 's/if h\.probe \{\n\t\tp\.rest, p\.reason/if true {\n\t\tp.rest, p.reason/'
 mut 'an answer proves nothing until its end (BUG-26)' 's/(func \(l \*Lease\) Answered\(\) \{\n)/$1\treturn\n/'
 mut 'a lease ends twice' 's/if !l\.done\.CompareAndSwap\(false, true\) \{/l.done.Store(true)\n\tif false {/'
 mut 'a long silence proves nothing (BUG-29)' 's/silent := r\.Silent > 0/silent := false \&\& r.Silent > 0/'

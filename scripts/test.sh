@@ -45,6 +45,7 @@ step unit-race   'TRACER_PG_URL="" TRACER_REDIS_URL="" go test -race -short ./..
 step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/tracer"
 step interleave  'go test -count=1 -run EveryInterleavingOfMoney ./internal/budget' # depth 6, 1.5 million histories, about 30 s
 step formal      'scripts/formal.sh' # TLA+ models: today's rules pass, the old rules fail (skipped without java)
+step mutations-apply "TRACER_MUTATION_APPLY_ONLY=1 scripts/mutate.sh" # a code change must not silently retire a mutation
 step e2e         'scripts/e2e.sh'
 # The stores: the own container tracer-postgres (make stores), or an explicit TRACER_PG_URL.
 pg_url="${TRACER_PG_URL:-}"
