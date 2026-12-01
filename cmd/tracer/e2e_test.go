@@ -234,7 +234,7 @@ func e2eAsk(t *testing.T, stream bool, tokens int) (a e2eAnswer) {
 func logLine(t *testing.T, id string) map[string]any {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		files, _ := filepath.Glob(filepath.Join(os.Getenv("TRACER_E2E_LOGS"), "*.jsonl"))
+		files, _ := filepath.Glob(filepath.Join(os.Getenv("TRACER_E2E_LOGS"), "requests-*.jsonl"))
 		for _, f := range files {
 			b, _ := os.ReadFile(f)
 			for _, l := range strings.Split(string(b), "\n") {

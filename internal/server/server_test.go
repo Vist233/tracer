@@ -475,6 +475,9 @@ func TestBudgetUnderChaos(t *testing.T) {
 	cfg.Limits.MaxBodyBytes = 64 << 10
 	cfg.Limits.BodyBudgetBytes = 256 << 10 // a handful of large bodies at once
 	cfg.Limits.MaxOpenRequests = 50
+	// The CPU guard is tested on its own (overload_test.go). Here it would shed every request with 503 before its
+	// body is read when the test machine is busy (two of four -cpu 1 runs on Colab, 2026-12-01: no 413, peak 0).
+	cfg.Limits.MaxSchedDelay = 0
 	h := start(t, cfg, handlerFunc(func(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext) {
 		select { // hold the body a little so requests overlap
 		case <-time.After(time.Duration(len(rc.Body)%7) * time.Millisecond):
