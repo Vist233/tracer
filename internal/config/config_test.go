@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -46,46 +47,71 @@ func TestSecretNeverSerialized(t *testing.T) {
 	}
 }
 
+// invalidConfigs is one bad value per setting where a bad value exists; TestEverySettingHasAnInvalidCase
+// ties it to the settings list, so a new setting cannot arrive without its check (R10, BUG-94, BUG-97).
+// noInvalidValue lists settings for which every value of the right JSON type is valid, with why.
+var noInvalidValue = map[string]string{
+	"/journal/dir":     "any path; opening it is the journal's start-up error, and empty turns the journal off",
+	"/request_log/dir": "any path; opening it is the request log's start-up error, and empty turns the log off",
+}
+
+var invalidConfigs = []struct {
+	name, json, wantField string
+}{
+	{"unknown field", `{"limits":{"max_body":1}}`, "unknown field"},
+	{"removed setting", `{"timeouts":{"drain":"1s"}}`, "unknown field"},
+	{"bad duration", `{"test_timeouts":{"drain":"soon"}}`, `invalid duration "soon"`},
+	{"test timeouts in public", `{"test_timeouts":{"drain":"1s"}}`, "test_timeouts"},
+	{"admin exposed", `{"listen":{"admin":"0.0.0.0:8081"}}`, "listen.admin"},
+	{"ops exposed", `{"listen":{"ops":":9090"}}`, "listen.ops"},
+	{"no port", `{"listen":{"public":"localhost"}}`, "listen.public"},
+	{"idle gap over cloudflare", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"idle_gap":"100s"}}`, "timeouts.idle_gap"},
+	{"negative timeout", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"client_write":"-1s"}}`, "timeouts.client_write"},
+	{"negative key reload", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"key_reload":"-1s"}}`, "timeouts.key_reload"},
+	{"tiny key reload", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"key_reload":"100ms"}}`, "timeouts.key_reload"},
+	{"budget below one body", `{"limits":{"max_context_tokens":1000,"body_budget_bytes":999}}`, "limits.body_budget_bytes"},
+	{"bad cidr", `{"trusted_proxies":["1.2.3.4"]}`, "trusted_proxies[0]"},
+	{"trailing data", `{} {}`, "unexpected data"},
+	{"trailing brace", `{}}`, "unexpected data"},   // BUG-80
+	{"trailing bracket", `{}]`, "unexpected data"}, // BUG-80
+	{"trailing word", `{} x`, "unexpected data"},
+	{"bad url", `{"channels":[{"id":"a","base_url":"ftp://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
+	{"credentials in url", `{"channels":[{"id":"a","base_url":"http://u:p@x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
+	{"missing secret", `{"channels":[{"id":"a","base_url":"http://x","key_env":"NOPE","profile":"openai","models":{"m":"u"}}]}`, "channels[0].key_env"},
+	{"no profile", `{"channels":[{"id":"a","base_url":"http://x","models":{"m":"u"}}]}`, "channels[0].profile"},
+	{"no models", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai"}]}`, "channels[0].models"},
+	{"empty upstream model", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":""}}]}`, "channels[0].models"},
+	{"bad id", `{"channels":[{"id":"A b","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].id"},
+	{"duplicate id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}},{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "used twice"},
+	{"bad access", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"x"}]}`, "channels[0].access"},
+	{"a key behind an open address", `{"listen":{"public":":8080"},"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"key_env":"K"}]}`, "channels[0].key_env: a channel with a key"},
+	{"plan channel in public", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"granted"}]}`, "channels[0].access"},
+	{"route to nowhere", `{"routing":{"m":["z"]}}`, "unknown channel"},
+	{"empty route", `{"routing":{"m":[]}}`, "at least one"},
+	{"route twice", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"m":["a","a"]}}`, "listed twice"},
+	{"route without model id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"other":["a"]}}`, "no model id"},
+	{"negative prefill rate", `{"timeouts":{"prefill_tokens_per_second":-1}}`, "prefill_tokens_per_second"},
+	{"negative upstream header wait", `{"timeouts":{"upstream_header":"-1s"}}`, "timeouts.upstream_header"},
+	{"negative first token wait", `{"timeouts":{"first_token":"-1s"}}`, "timeouts.first_token"},
+	{"keep-alive after the idle cut", `{"timeouts":{"keep_alive_after":"200s"}}`, "timeouts.keep_alive_after"},
+	{"no open requests", `{"limits":{"max_open_requests":0}}`, "limits.max_open_requests"},
+	{"negative scheduler delay", `{"limits":{"max_sched_delay":"-1s"}}`, "limits.max_sched_delay"},
+	{"queue wait too long", `{"queue":{"max_wait":"11m"}}`, "queue"},
+	{"queue per key zero", `{"queue":{"max_wait":"1s","per_key":0}}`, "queue"},
+	{"queue per model below per key", `{"queue":{"max_wait":"1s","per_key":8,"per_model":2}}`, "queue"},
+	{"journal keep days negative", `{"journal":{"dir":"/j","keep_days":-1}}`, "journal.keep_days"},
+	{"journal queue zero", `{"journal":{"dir":"/j","queue_bytes":0}}`, "journal.queue_bytes"},
+	{"journal sync zero", `{"journal":{"dir":"/j","sync_every":"0s"}}`, "journal.sync_every"},
+	{"journal key file missing", `{"journal":{"dir":"/j","key_file":"/nonexistent/key"}}`, "journal.key_file"},
+	{"store variable empty", `{"store":{"postgres_env":"NOPE","instance":"a"}}`, "store.postgres_env"},
+	{"store without instance", `{"store":{"postgres_env":"NOPE"}}`, "store.instance"},
+	{"admin token variable empty", `{"store":{"postgres_env":"NOPE","instance":"a","admin_token_env":"NOPE2"}}`, "store.admin_token_env"},
+	{"redis without postgres", `{"store":{"redis_env":"NOPE"}}`, "store.redis_env"},
+}
+
 func TestInvalidConfigs(t *testing.T) {
-	cases := []struct {
-		name, json, wantField string
-	}{
-		{"unknown field", `{"limits":{"max_body":1}}`, "unknown field"},
-		{"removed setting", `{"timeouts":{"drain":"1s"}}`, "unknown field"},
-		{"bad duration", `{"test_timeouts":{"drain":"soon"}}`, `invalid duration "soon"`},
-		{"test timeouts in public", `{"test_timeouts":{"drain":"1s"}}`, "test_timeouts"},
-		{"admin exposed", `{"listen":{"admin":"0.0.0.0:8081"}}`, "listen.admin"},
-		{"ops exposed", `{"listen":{"ops":":9090"}}`, "listen.ops"},
-		{"no port", `{"listen":{"public":"localhost"}}`, "listen.public"},
-		{"idle gap over cloudflare", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"idle_gap":"100s"}}`, "timeouts.idle_gap"},
-		{"negative timeout", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"client_write":"-1s"}}`, "timeouts.client_write"},
-		{"negative key reload", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"key_reload":"-1s"}}`, "timeouts.key_reload"},
-		{"tiny key reload", `{"listen":{"public":"127.0.0.1:1"},"test_timeouts":{"key_reload":"100ms"}}`, "timeouts.key_reload"},
-		{"budget below one body", `{"limits":{"max_context_tokens":1000,"body_budget_bytes":999}}`, "limits.body_budget_bytes"},
-		{"bad cidr", `{"trusted_proxies":["1.2.3.4"]}`, "trusted_proxies[0]"},
-		{"trailing data", `{} {}`, "unexpected data"},
-		{"trailing brace", `{}}`, "unexpected data"},   // BUG-80
-		{"trailing bracket", `{}]`, "unexpected data"}, // BUG-80
-		{"trailing word", `{} x`, "unexpected data"},
-		{"bad url", `{"channels":[{"id":"a","base_url":"ftp://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
-		{"credentials in url", `{"channels":[{"id":"a","base_url":"http://u:p@x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].base_url"},
-		{"missing secret", `{"channels":[{"id":"a","base_url":"http://x","key_env":"NOPE","profile":"openai","models":{"m":"u"}}]}`, "channels[0].key_env"},
-		{"no profile", `{"channels":[{"id":"a","base_url":"http://x","models":{"m":"u"}}]}`, "channels[0].profile"},
-		{"no models", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai"}]}`, "channels[0].models"},
-		{"empty upstream model", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":""}}]}`, "channels[0].models"},
-		{"bad id", `{"channels":[{"id":"A b","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "channels[0].id"},
-		{"duplicate id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}},{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}]}`, "used twice"},
-		{"bad access", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"x"}]}`, "channels[0].access"},
-		{"a key behind an open address", `{"listen":{"public":":8080"},"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"key_env":"K"}]}`, "channels[0].key_env: a channel with a key"},
-		{"plan channel in public", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"},"access":"granted"}]}`, "channels[0].access"},
-		{"route to nowhere", `{"routing":{"m":["z"]}}`, "unknown channel"},
-		{"empty route", `{"routing":{"m":[]}}`, "at least one"},
-		{"route twice", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"m":["a","a"]}}`, "listed twice"},
-		{"route without model id", `{"channels":[{"id":"a","base_url":"http://x","profile":"openai","models":{"m":"u"}}],"routing":{"other":["a"]}}`, "no model id"},
-		{"negative prefill rate", `{"timeouts":{"prefill_tokens_per_second":-1}}`, "prefill_tokens_per_second"},
-	}
 	dir := t.TempDir()
-	for _, tc := range cases {
+	for _, tc := range invalidConfigs {
 		t.Run(tc.name, func(t *testing.T) {
 			p := filepath.Join(dir, "c.json")
 			if err := os.WriteFile(p, []byte(tc.json), 0o600); err != nil {
@@ -160,19 +186,26 @@ func TestLaunchGateAllowsPublicWithStore(t *testing.T) {
 // The settings an owner can write. A new one needs a decision, so this list must
 // be changed on purpose.
 func TestSettingsAreFew(t *testing.T) {
+	if n := len(settingPaths()); n != 33 { // 15, store (4: D-58, D-62), journal (6), queue (3: D-60), max_sched_delay (BUG-87), timeouts (4: BUG-97, prefill)
+		t.Fatalf("%d settings, the list has 33: %v", n, settingPaths())
+	}
+}
+
+// settingPaths lists every setting an owner can write, as slash paths (/limits/max_body_bytes).
+func settingPaths() []string {
 	cfg := Default()
 	cfg.Channels = []Channel{{ID: "a", BaseURL: "http://x", APIKeyEnv: "K", Profile: json.RawMessage(`"p"`), Models: map[string]string{"m": "u"}, Access: AccessAll}}
 	cfg.Routing = map[string][]string{"m": {"a"}}
 	b, _ := json.Marshal(cfg)
 	var v map[string]any
 	_ = json.Unmarshal(b, &v)
-	n := 0
+	var paths []string
 	var walk func(v any, path string)
 	walk = func(v any, path string) {
 		switch x := v.(type) {
 		case map[string]any:
 			if path == "/routing" || strings.HasSuffix(path, "/models") {
-				n++
+				paths = append(paths, path)
 				return
 			}
 			for k, e := range x {
@@ -183,12 +216,28 @@ func TestSettingsAreFew(t *testing.T) {
 				walk(e, path)
 			}
 		default:
-			n++
+			paths = append(paths, path)
 		}
 	}
 	walk(v, "")
-	if n != 33 { // 15, store (4: D-58, D-62), journal (6), queue (3: D-60), max_sched_delay (BUG-87), timeouts (4: BUG-97, prefill)
-		t.Fatalf("%d settings, the list has 33: %s", n, b)
+	sort.Strings(paths)
+	return paths
+}
+
+func TestEverySettingHasAnInvalidCase(t *testing.T) {
+	var missing []string
+	for _, p := range settingPaths() {
+		leaf := p[strings.LastIndex(p, "/")+1:]
+		found := noInvalidValue[p] != ""
+		for _, c := range invalidConfigs {
+			found = found || strings.Contains(c.wantField, leaf) || strings.Contains(c.json, `"`+leaf+`"`)
+		}
+		if !found {
+			missing = append(missing, p)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("settings with no invalid case in invalidConfigs (R10): %v; add a bad value, or a reason to noInvalidValue", missing)
 	}
 }
 
