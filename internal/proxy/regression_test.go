@@ -197,8 +197,13 @@ func TestOversizedUpstreamEventIsNamed(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		sse(w, 0, evContent("a"), evContent(strings.Repeat("x", protocol.MaxEventBytes)))
 	}, nil)
-	events := readEvents(t, h.post(streamReq))
+	resp := h.post(streamReq)
+	status := resp.StatusCode
+	events := readEvents(t, resp)
 	h.result()
+	if len(events) == 0 {
+		t.Fatalf("status %d and no events at all (failed twice on a busy Colab machine, 2026-12-01)", status)
+	}
 	if !strings.Contains(events[len(events)-1], "larger than 1 MB") {
 		t.Fatalf("last event %q", events[len(events)-1])
 	}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -550,9 +551,12 @@ func TestBudgetUnderChaos(t *testing.T) {
 	if maxSeen.Load() > cfg.Limits.BodyBudgetBytes || minSeen.Load() < 0 {
 		t.Fatalf("budget left its bounds: max %d (limit %d), min %d", maxSeen.Load(), cfg.Limits.BodyBudgetBytes, minSeen.Load())
 	}
+	var seen []int
+	codes.Range(func(k, _ any) bool { seen = append(seen, k.(int)); return true })
+	sort.Ints(seen)
 	for _, c := range []int{200, 413, 503} {
 		if _, ok := codes.Load(c); !ok {
-			t.Errorf("never saw status %d: the test did not exercise that path", c)
+			t.Errorf("never saw status %d: the test did not exercise that path (saw %v)", c, seen)
 		}
 	}
 	t.Logf("peak body bytes %d of %d", maxSeen.Load(), cfg.Limits.BodyBudgetBytes)
