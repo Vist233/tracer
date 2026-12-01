@@ -1,3 +1,5 @@
 #!/bin/sh
-# Before a push: the short test process. Installed with: make hooks
+# Before a push: identity, trailer and secret checks on the pushed commits, then the short test
+# process. Installed with: make hooks
+sh scripts/push-guard.sh || exit 1
 exec make check

@@ -32,6 +32,11 @@ var timeNowAllowed = map[string]string{
 	"internal/proxy/nonstream.go":   "write deadline on the socket",
 }
 
+// providerNameAllowed lists files outside internal/provider that may spell a provider's name, with why.
+var providerNameAllowed = map[string]string{
+	"internal/dispatch/dispatch.go": "X-Opencode-Session is the OpenCode client's conversation header, read from clients",
+}
+
 type finding struct {
 	pos  string
 	rule string
@@ -81,6 +86,11 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 				(strings.HasPrefix(s, "sk-") || strings.Contains(s, `"sk-`) || strings.Contains(s, "`sk-")) {
 				add(v, "the key format outside internal/auth")
 			}
+			if s, ok := unquote(v); ok && !strings.HasPrefix(rel, "internal/provider/") && providerNameAllowed[rel] == "" {
+				if name := providerIn(s); name != "" {
+					add(v, "provider name "+strconv.Quote(name)+" in Go: put the difference in internal/provider/profiles/"+name+".json")
+				}
+			}
 		case *ast.FuncDecl:
 			// A statement that changes money or leases must run inside the closure passed to s.locked or
 			// s.audited: two statements locking in different orders deadlock (BUG-38, R12).
@@ -104,6 +114,30 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 		return true
 	})
 	return out
+}
+
+// profileStems are the provider names taken from the profile files (the part before the first "-").
+// A provider difference written as a Go branch on such a name escapes the profile's tests and the
+// owner's config (skill rule: provider differences are profile JSON).
+var profileStems = func() map[string]string {
+	out := map[string]string{}
+	files, _ := filepath.Glob("../provider/profiles/*.json")
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".json")
+		stem, _, _ := strings.Cut(name, "-")
+		out[stem] = name
+	}
+	return out
+}()
+
+func providerIn(s string) string {
+	low := strings.NewReplacer(" ", "", "-", "", "_", "").Replace(strings.ToLower(s))
+	for stem, name := range profileStems {
+		if strings.Contains(low, stem) {
+			return name
+		}
+	}
+	return ""
 }
 
 func unquote(v *ast.BasicLit) (string, bool) {
@@ -261,14 +295,15 @@ func f() {
 	slog.Info("x", "key", up.APIKey)
 	_ = protocol.CodeClientTimeout
 	_ = "sk-abc"
+	if p.Name == "Command Code" {}
 }`
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "x.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := check(fset, "internal/proxy/x.go", f); len(got) != 9 {
-		t.Fatalf("%d of 9 violations found: %v", len(got), got)
+	if got := check(fset, "internal/proxy/x.go", f); len(got) != 10 {
+		t.Fatalf("%d of 10 violations found: %v", len(got), got)
 	}
 	store := `package store
 import "github.com/jackc/pgx/v5"
@@ -277,6 +312,13 @@ func (s *Store) good() { s.locked(ctx, nil, func(tx pgx.Tx) error { _, err := tx
 	f, _ = parser.ParseFile(fset, "y.go", store, 0)
 	if got := check(fset, "internal/store/y.go", f); len(got) != 1 || !strings.Contains(got[0].rule, "money statement") {
 		t.Fatalf("store rules: %v", got)
+	}
+	if len(profileStems) < 3 {
+		t.Fatalf("profile names not found: %v", profileStems)
+	}
+	f, _ = parser.ParseFile(fset, "p.go", "package provider\nvar _ = \"opencode\"\n", 0)
+	if got := check(fset, "internal/provider/p.go", f); len(got) != 0 {
+		t.Fatalf("the provider package may name providers: %v", got)
 	}
 	f, _ = parser.ParseFile(fset, "z.go", `package admin
 import "github.com/jackc/pgx/v5/pgconn"`, 0)
