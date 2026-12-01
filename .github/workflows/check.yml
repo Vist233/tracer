@@ -4,6 +4,8 @@ name: check
 on:
   push:
   pull_request:
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -24,10 +26,22 @@ jobs:
       TRACER_REDIS_URL: redis://127.0.0.1:16379/0
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # red on base needs the commit before the change
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - run: make tools # staticcheck and govulncheck, pinned; a check step skipped in CI fails
       - run: make check
+      - name: red on base
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          NO_TEST: ${{ contains(github.event.pull_request.labels.*.name, 'no-test') && '1' || '' }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "red on base: no earlier commit to compare with (new branch or tag)"; exit 0
+          fi
+          scripts/red-on-base.sh "$BASE" HEAD
       - if: always()
         uses: actions/upload-artifact@v4
         with:

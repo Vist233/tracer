@@ -18,6 +18,10 @@ step() { # name command...
   printf '%-26s %-5s %5ss  %s\n' "$name" "$r" "$(($(date +%s) - s))" "$(note "$name")" | tee -a "$out/summary.txt"
   if [ $r = FAIL ]; then grep -E -m 3 -- '--- FAIL|DATA RACE|panic:|FAIL|rror' "$out/$name.log" | sed 's/^/    /'; fi
 }
+skipped() { # reason: a step that could not run. Locally a note; in CI (CI is set) a failure, because a skip looks green.
+  echo "$1" | tee -a "$out/summary.txt"
+  if [ -n "${CI:-}" ] && [ "$mode" = check ]; then echo "    a skipped step fails in CI"; failed=1; fi
+}
 note() { # one fact from the log, where there is one
   grep -hE -o 'DATA RACE|complete [0-9]+, refused [0-9]+, reported cuts [0-9]+|ok [0-9]+, refused [0-9]+, left [0-9]+|race reports: [0-9]+|heap \+[0-9.]+ KB per stream|[0-9]+ histories|flaky provider: ok [0-9]+ of [0-9]+|NOT APPLIED.*|SURVIVED.*' "$out/$1.log" 2>/dev/null | sort -u | tr '\n' ';' | cut -c1-100
 }
@@ -39,7 +43,7 @@ step static      'go test -count=1 ./internal/archtest'
 if [ -x bin/tools/staticcheck ]; then
   step staticcheck 'bin/tools/staticcheck ./... && (cd tools/mockllm && GOWORK=off ../../bin/tools/staticcheck ./...) && (cd tools/loadgen && GOWORK=off ../../bin/tools/staticcheck ./...) && (cd tools/storebench && GOWORK=off ../../bin/tools/staticcheck ./...)'
 else
-  echo "staticcheck not installed: skipped (make tools)" | tee -a "$out/summary.txt"
+  skipped "staticcheck not installed: skipped (make tools)"
 fi
 step unit-race   'TRACER_PG_URL="" TRACER_REDIS_URL="" go test -race -short ./... && (cd tools/mockllm && go test -race -short ./...) && (cd tools/loadgen && go test -race -short ./...)'
 step user-races  "go test -race -short -count=1 -v -run '$users' ./internal/... ./cmd/tracer"
@@ -62,12 +66,12 @@ slow=''; [ "$mode" = release ] && slow=1 # kill -9 with real processes, about 80
 # containers (an explicit TRACER_PG_URL elsewhere, e.g. Colab, is not ours to stop) (BUG-65).
 own=''
 if [ "$mode" = release ] && [ "$pg_url" = 'postgres://postgres@127.0.0.1:15432/tracer?sslmode=disable' ] && { [ -z "$redis_url" ] || [ "$redis_url" = 'redis://127.0.0.1:16379/0' ]; }; then own=1; fi
-[ -n "$pg_url" ] && [ -z "$redis_url" ] && echo "tracer-redis is not running: redis tests skipped (make stores)" | tee -a "$out/summary.txt"
+[ -n "$pg_url" ] && [ -z "$redis_url" ] && skipped "tracer-redis is not running: redis tests skipped (make stores)"
 [ "$mode" = release ] && [ -z "$own" ] && echo "stores are not the own containers: outage tests skipped" | tee -a "$out/summary.txt"
 if [ -n "$pg_url" ]; then
   step stores    "TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' go test -race -count=1 -v ./internal/store ./internal/admin && TRACER_PG_URL='$pg_url' TRACER_REDIS_URL='$redis_url' TRACER_SLOW='$slow' TRACER_DOCKER='$own' go test -race -count=1 -timeout 600s -v -run 'WithTheDatabase|ShareRedis' ./cmd/tracer"
 else
-  echo "tracer-postgres is not running: store tests skipped (make stores)" | tee -a "$out/summary.txt"
+  skipped "tracer-postgres is not running: store tests skipped (make stores)"
 fi
 
 if [ "$mode" = check ]; then

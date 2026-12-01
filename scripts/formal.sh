@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 ver=v1.7.4
 sum=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 jar=bin/tools/tla2tools-$ver.jar
-if ! command -v java >/dev/null 2>&1; then echo "formal: skipped, no java"; exit 0; fi
+if ! command -v java >/dev/null 2>&1; then echo "formal: skipped, no java"; [ -z "${CI:-}" ] || exit 1; exit 0; fi # in CI a skip fails
 mkdir -p bin/tools bin/test/formal
 if [ ! -f "$jar" ]; then
   curl -fsSL -o "$jar.part" "https://github.com/tlaplus/tlaplus/releases/download/$ver/tla2tools.jar"
