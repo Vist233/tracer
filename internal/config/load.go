@@ -3,9 +3,8 @@ package config
 import (
 	"bytes"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"io"
+	"github.com/Vist233/tracer/internal/jsonscan"
 	"os"
 	"strings"
 )
@@ -50,17 +49,7 @@ func Load(path string, getenv func(string) string) (Config, error) {
 
 // Decode overlays JSON onto cfg, rejecting unknown fields and trailing data.
 func Decode(b []byte, cfg *Config) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
-		return err
-	}
-	// More is false before a stray } or ]: it answers "another item in this array or object?", not
-	// "anything left?" (BUG-80). Only the end of the input may follow.
-	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("unexpected data after the config object")
-	}
-	return nil
+	return jsonscan.DecodeStrict(bytes.NewReader(b), cfg)
 }
 
 // Derive fills values computed from others when they are zero (idempotent).

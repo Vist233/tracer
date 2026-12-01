@@ -18,7 +18,7 @@ var allowed = map[string][]string{
 	// leaves
 	"clock":     nil,
 	"jsonscan":  nil,
-	"config":    nil,
+	"config":    {"jsonscan"},
 	"protocol":  {"jsonscan"},
 	"provider":  {"protocol", "jsonscan"},
 	"capacity":  nil,
@@ -26,7 +26,7 @@ var allowed = map[string][]string{
 	"telemetry": nil,
 	"archtest":  nil,
 	// the shared record wraps protocol's parsed request
-	"reqctx":   {"protocol"},
+	"reqctx":   {"protocol", "jsonscan"},
 	"pipeline": {"reqctx", "protocol", "telemetry", "clock"},
 	"server":   {"reqctx", "protocol", "telemetry", "clock", "config"},
 	// request-path stages: never each other
@@ -40,7 +40,7 @@ var allowed = map[string][]string{
 	"observe": {"reqctx", "protocol", "telemetry", "clock"},
 	"journal": {"telemetry"},
 	"store":   {"budget"},
-	"admin":   {"store", "auth", "reqctx"},
+	"admin":   {"store", "auth", "reqctx", "jsonscan"},
 }
 
 var stageDeps = []string{"reqctx", "protocol", "telemetry", "clock"}

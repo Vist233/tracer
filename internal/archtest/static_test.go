@@ -65,6 +65,10 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 				add(v, name+" in production code leaks its timer until it fires")
 			case "http.Get", "http.Post", "http.Head":
 				add(v, name+" uses the default client: no timeouts, environment proxy")
+			case "json.NewDecoder":
+				if rel != "internal/jsonscan/strict.go" {
+					add(v, "json.NewDecoder outside jsonscan: use jsonscan.DecodeStrict, which refuses unknown fields and trailing data (BUG-80, BUG-89)")
+				}
 			case "fmt.Println", "fmt.Printf", "fmt.Print":
 				if internal {
 					add(v, name+" in a library package")
@@ -296,14 +300,15 @@ func f() {
 	_ = protocol.CodeClientTimeout
 	_ = "sk-abc"
 	if p.Name == "Command Code" {}
+	_ = json.NewDecoder(r)
 }`
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "x.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := check(fset, "internal/proxy/x.go", f); len(got) != 10 {
-		t.Fatalf("%d of 10 violations found: %v", len(got), got)
+	if got := check(fset, "internal/proxy/x.go", f); len(got) != 11 {
+		t.Fatalf("%d of 11 violations found: %v", len(got), got)
 	}
 	store := `package store
 import "github.com/jackc/pgx/v5"

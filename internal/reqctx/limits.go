@@ -2,9 +2,8 @@ package reqctx
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
+	"github.com/Vist233/tracer/internal/jsonscan"
 )
 
 // Limits are what one key may use (D-59): requests and tokens per minute, requests open at once. Zero means no
@@ -24,13 +23,8 @@ func ParseLimits(b []byte) (Limits, error) {
 	if len(bytes.TrimSpace(b)) == 0 {
 		return l, nil
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&l); err != nil {
+	if err := jsonscan.DecodeStrict(bytes.NewReader(b), &l); err != nil {
 		return Limits{}, fmt.Errorf("limits: %w", err)
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return Limits{}, fmt.Errorf("limits: unexpected data after JSON value")
 	}
 	if err := l.check(true); err != nil {
 		return Limits{}, err

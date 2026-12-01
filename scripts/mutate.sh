@@ -99,4 +99,7 @@ mut 'money is read only in a 402 (OP-6)' 's/case status == http\.StatusPaymentRe
 mut 'one word is enough for money (OP-6)' 's/"insufficient credit", "insufficient balance"/"insufficient", "balance"/' '^TestOP6AMoneyRefusalAsA400IsMoney$'
 f=internal/dispatch/dispatch.go
 mut 'an empty account ends the request (OP-6)' 's/\tif f\.Started \|\| !v\.Kind\.Retryable\(\) \{\n\t\treturn false, until, err/\tif true {\n\t\treturn false, until, err/' '^TestOP6AnEmptyAccountRestsAndTheRequestMovesOn$'
+f=internal/jsonscan/strict.go
+mut 'trailing data after owner JSON is accepted (BUG-80, BUG-89)' 's/\tif _, err := d\.Token\(\); err != io\.EOF \{\n\t\treturn ErrTrailing\n\t\}\n//' '^TestDecodeStrictRefusesUnknownFieldsAndTrailingData$'
+mut 'unknown fields in owner JSON are accepted' 's/\td\.DisallowUnknownFields\(\)\n//' '^TestDecodeStrictRefusesUnknownFieldsAndTrailingData$'
 exit $failed

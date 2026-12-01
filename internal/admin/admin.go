@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/Vist233/tracer/internal/jsonscan"
 	"math"
 	"net/http"
 	"strconv"
@@ -106,14 +106,8 @@ func failStore(w http.ResponseWriter, err error) {
 }
 
 func read(w http.ResponseWriter, r *http.Request, v any) bool {
-	d := json.NewDecoder(r.Body)
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
+	if err := jsonscan.DecodeStrict(r.Body, v); err != nil {
 		fail(w, http.StatusBadRequest, "bad JSON: "+err.Error())
-		return false
-	}
-	if _, err := d.Token(); err != io.EOF {
-		fail(w, http.StatusBadRequest, "bad JSON: unexpected data after JSON object")
 		return false
 	}
 	return true

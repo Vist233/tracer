@@ -5,7 +5,6 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 
@@ -104,13 +103,8 @@ func Parse(raw json.RawMessage) (*Profile, error) {
 
 func parse(b []byte, depth int) (*Profile, error) {
 	var p Profile
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&p); err != nil {
+	if err := jsonscan.DecodeStrict(bytes.NewReader(b), &p); err != nil {
 		return nil, fmt.Errorf("profile: %w", err)
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return nil, fmt.Errorf("profile: unexpected data after profile object")
 	}
 	if p.ID == "" {
 		return nil, fmt.Errorf("profile: id is required")
