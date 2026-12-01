@@ -70,6 +70,24 @@ func TestCancelledProbeLetsTheNextOneProbe(t *testing.T) {
 	}
 }
 
+// A probe the place judged bad keeps the rest, frees the probe for the next request, and ends failures in a
+// row; only an answered probe ends the rest (formal/Failover.tla).
+func TestAJudgedProbeKeepsTheRestAndFreesTheProbe(t *testing.T) {
+	b := &Channel{}
+	take(t, b, t0).Fail(Rest{Channel: true, Until: t0.Add(time.Minute), Reason: "money"})
+	j := take(t, b, t0.Add(time.Minute))
+	j.Judged()
+	j.Judged() // only the first ending counts
+	if st := b.Stats()[0]; st.RestReason != "money" || st.Inflight != 0 {
+		t.Fatalf("after a judged probe: %+v, want the money rest kept and nothing in flight", st)
+	}
+	p := take(t, b, t0.Add(time.Minute)) // the next request probes at once
+	p.Success(0)
+	if ok, _ := b.Ready("m", t0.Add(time.Minute)); !ok {
+		t.Fatal("an answered probe did not end the rest")
+	}
+}
+
 func TestRestsNeverGetShorter(t *testing.T) {
 	// Both orders, one after the other: which goroutine runs first is the scheduler's choice, and on Linux it
 	// chose the order that hides a shortened rest every time (the mutant survived the release run, 2026-11-27).
@@ -342,7 +360,7 @@ func TestEveryInterleaving(t *testing.T) {
 		epoch     int
 	}
 	var histories int
-	// A history is a list of moves: r*8+m (request r: 0 send, 1 answered, 2 success, 3 fail, 4 cancel), 100 reload, 101 the rest passes.
+	// A history is a list of moves: r*8+m (request r: 0 send, 1 answered, 2 success, 3 fail, 4 cancel, 5 judged), 100 reload, 101 the rest passes.
 	replay := func(h []int) (next []int) {
 		b := &Channel{}
 		now := t0
@@ -425,6 +443,12 @@ func TestEveryInterleaving(t *testing.T) {
 			case 4:
 				r.l.Cancel()
 				r.state = 3
+			case 5: // judged: alive, but a probe judged bad ends no rest
+				r.l.Judged()
+				r.state = 3
+				if r.epoch == epoch && !rest.IsZero() && !b.Stats()[0].RestUntil.Equal(rest) {
+					fatal("a judged request changed the rest to %v, want %v", b.Stats()[0].RestUntil, rest)
+				}
 			}
 			if r.state == 3 {
 				r.l = nil
@@ -459,7 +483,7 @@ func TestEveryInterleaving(t *testing.T) {
 					next = append(next, i*8)
 				}
 			case 1:
-				next = append(next, i*8+1, i*8+2, i*8+3, i*8+4)
+				next = append(next, i*8+1, i*8+2, i*8+3, i*8+4, i*8+5)
 			case 2:
 				next = append(next, i*8+2, i*8+3, i*8+4)
 			}

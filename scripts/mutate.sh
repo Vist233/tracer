@@ -105,4 +105,8 @@ mut 'unknown fields in owner JSON are accepted' 's/\td\.DisallowUnknownFields\(\
 f=internal/provider/profile.go
 mut 'a clamp raises the token cap (BUG-81)' 's/k\.value = min\(k\.value, r\.Clamp\[1\]\)/k.value = r.Clamp[1]/' '^FuzzTranslate$'
 mut 'only max_tokens is capped (BUG-58)' 's/\[\]string\{"max_tokens", "max_completion_tokens"\}/[]string{"max_tokens"}/' '^FuzzTranslate$'
+f=internal/capacity/capacity.go
+mut 'a judged probe holds the probe forever' 's/(p\.lives\+\+\n)\tif h\.probe \{\n\t\tp\.probing = false\n\t\}\n\}\n\n\/\/ Fail/$1}\n\n\/\/ Fail/' '^TestAJudgedProbeKeepsTheRestAndFreesTheProbe$'
+f=internal/dispatch/dispatch.go
+mut 'a client error on a probe ends a money rest (Failover.tla)' 's/lease\.Judged\(\) \/\/ the place is alive/lease.Success(0) \/\/ the place is alive/' '^TestAClientErrorOnAProbeDoesNotEndAMoneyRest$'
 exit $failed

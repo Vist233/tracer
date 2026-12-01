@@ -449,7 +449,7 @@ func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.R
 	v := ch.Profile.Classify(provider.Failure{Status: f.Status, Header: f.Header, Body: f.Body, Started: f.Started}, now)
 	switch {
 	case v.Kind == provider.Client:
-		lease.Success(0) // the place is well: it judged the request
+		lease.Judged() // the place is alive and judged the request; a probe it judged ends no rest
 	case v.Kind.Retryable(), v.Kind == provider.Cut:
 		channelWide := v.Scope == provider.ScopeChannel
 		until = v.RestUntil(now, lease.Fails(channelWide), s.rnd(), alone)

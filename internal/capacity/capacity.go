@@ -7,7 +7,7 @@
 //
 // Invariants:
 //   - a lease is given back exactly once, however the request ends;
-//   - a rest is only ever lengthened by failures; only a successful probe ends it;
+//   - a rest is only ever lengthened by failures; only a probe that is answered ends it (not one judged bad);
 //   - when a rest is over, exactly one request goes through as a probe until the place begins to answer;
 //   - requests that were out together are one observation: their failures count once;
 //   - a request that waited long without any sign of life from the place is enough evidence alone (BUG-29).
@@ -234,6 +234,29 @@ func (h *hold) healthyLocked() {
 
 // Success gives the lease back: the place answered.
 func (l *Lease) Success(microUSD int64) { l.end(true, Rest{}, microUSD) }
+
+// Judged gives the lease back when the place refused the request itself (a client error). The place is alive,
+// so failures in a row end, but it has not served: a probe ends no rest. A provider may judge a bad request
+// before it checks the account, so a 400 to a probe says nothing about money (formal/Failover.tla, ClientFirst).
+func (l *Lease) Judged() {
+	if !l.done.CompareAndSwap(false, true) {
+		return
+	}
+	l.channel.judged()
+	l.model.judged()
+}
+
+func (h *hold) judged() {
+	p := h.p
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inflight--
+	p.strikes = streak{}
+	p.lives++
+	if h.probe {
+		p.probing = false
+	}
+}
 
 // Fail gives the lease back after a refusal or a break; it reports whether something rests now.
 func (l *Lease) Fail(r Rest) bool { return l.end(false, r, 0) }

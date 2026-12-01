@@ -426,3 +426,33 @@ func TestOP6AnEmptyAccountRestsAndTheRequestMovesOn(t *testing.T) {
 	}
 	idle(t, s)
 }
+
+// formal/Failover.tla, ClientFirst: a provider that judges a bad request before it checks money answers a
+// probe of an empty account with an ordinary 400. That says the request was bad, not that the account can
+// pay, so the money rest must stay; ending it sends the next good request to the empty account again.
+func TestAClientErrorOnAProbeDoesNotEndAMoneyRest(t *testing.T) {
+	clk := clock.NewFake(t0)
+	var sent []string
+	s := stage(t, func(_ context.Context, _ http.ResponseWriter, _ *reqctx.RequestContext, up *proxy.Upstream, _ protocol.Pieces) (proxy.Failure, error) {
+		sent = append(sent, up.Name)
+		if up.Name != "a" {
+			return proxy.Failure{}, nil
+		}
+		if len(sent) == 1 {
+			return proxy.Failure{Status: http.StatusPaymentRequired, Body: []byte(`{"error":{"message":"insufficient credits"}}`)}, errUp
+		}
+		return proxy.Failure{Status: http.StatusBadRequest, Body: []byte(`{"error":{"message":"temperature must be at most 2"}}`)}, errUp
+	}, clk, "a", "b")
+	run := func() {
+		rc := request(t, body)
+		_ = s.Run(context.Background(), httptest.NewRecorder(), rc)
+		rc.Finish()
+	}
+	run() // a refuses for money and rests; b answers
+	clk.Advance(s.Channels()[0].Places[0].RestUntil.Sub(clk.Now()) + time.Second)
+	run() // the probe: a judges the request bad
+	if p := s.Channels()[0].Places[0]; p.RestReason != "money" {
+		t.Fatalf("after a client error on the probe: %+v, want the money rest kept", p)
+	}
+	idle(t, s)
+}

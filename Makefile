@@ -2,7 +2,7 @@
 # instead of pretending to pass.
 GO ?= go
 
-.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress stress-money stress-cache stress-refusal docker-test docker-stress live live-load load deploy-test
+.PHONY: tools stores check release quick hooks test fmt-check vet unit race linux bench corpus fuzz full it e2e stress stress-money stress-cache stress-refusal formal docker-test docker-stress live live-load load deploy-test
 
 ## check: the short process, before every push (about 3 minutes): everything once, both kinds of race, short fuzz
 check:
@@ -15,6 +15,10 @@ release:
 ## quick: seconds; what the pre-commit hook runs
 quick: fmt-check vet
 	$(GO) test ./internal/archtest
+
+## formal: check the TLA+ models in formal/ with TLC (needs Java)
+formal:
+	sh scripts/formal.sh
 
 ## hooks: run quick before commits and check before pushes
 hooks:
