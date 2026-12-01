@@ -22,6 +22,13 @@ var goroutineOwners = map[string]string{
 	"internal/journal/journal.go":      "journal writer, stopped by Close",
 }
 
+// removeOwners lists every file that may delete files, with how it knows a name is its own. Deleting by a
+// loose name pattern removed or overwrote the wrong files (BUG-91, BUG-95); a new entry is a decision.
+var removeOwners = map[string]string{
+	"internal/telemetry/requestlog.go": "request log days: dayOf checks the whole date; part and claim files it made",
+	"internal/journal/journal.go":      "journal segments: the hour suffix is parsed as a time before removal",
+}
+
 // timeNowAllowed lists files that may call time.Now directly: real socket deadlines must use real
 // time, and the composition root creates the real clock.
 var timeNowAllowed = map[string]string{
@@ -65,6 +72,10 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 				add(v, name+" in production code leaks its timer until it fires")
 			case "http.Get", "http.Post", "http.Head":
 				add(v, name+" uses the default client: no timeouts, environment proxy")
+			case "os.Remove", "os.RemoveAll":
+				if internal && removeOwners[rel] == "" {
+					add(v, name+" outside a registered owner: deletion belongs to the package that made the file and parses its name (BUG-91, BUG-95)")
+				}
 			case "json.NewDecoder":
 				if rel != "internal/jsonscan/strict.go" {
 					add(v, "json.NewDecoder outside jsonscan: use jsonscan.DecodeStrict, which refuses unknown fields and trailing data (BUG-80, BUG-89)")
@@ -100,6 +111,17 @@ func check(fset *token.FileSet, rel string, f *ast.File) []finding {
 			// s.audited: two statements locking in different orders deadlock (BUG-38, R12).
 			if strings.HasPrefix(rel, "internal/store/") && v.Body != nil && hasUnlockedMoneySQL(v.Body, moneyIdents) {
 				add(v, "a money statement outside s.locked or s.audited")
+			}
+		case *ast.AssignStmt:
+			// Upstream error text reaches the client only through sanitize (BUG-14: three paths had skipped it).
+			if strings.HasPrefix(rel, "internal/proxy/") {
+				for i, l := range v.Lhs {
+					if sel, ok := l.(*ast.SelectorExpr); ok && sel.Sel.Name == "Message" && i < len(v.Rhs) {
+						if c, ok := v.Rhs[i].(*ast.CallExpr); !ok || !isIdent(c.Fun, "sanitize") {
+							add(v, "an error message set without sanitize in internal/proxy (BUG-14)")
+						}
+					}
+				}
 			}
 		case *ast.ImportSpec:
 			// The database drivers are the store's business (D-58: information hiding).
@@ -234,6 +256,11 @@ func hasUnlockedMoneySQL(body *ast.BlockStmt, moneyIdents map[string]bool) bool 
 	return found
 }
 
+func isIdent(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
+}
+
 func callName(c *ast.CallExpr) string {
 	if s, ok := c.Fun.(*ast.SelectorExpr); ok {
 		return exprName(s)
@@ -301,14 +328,17 @@ func f() {
 	_ = "sk-abc"
 	if p.Name == "Command Code" {}
 	_ = json.NewDecoder(r)
+	os.Remove("x")
+	chunk.Err.Message = up.Body
+	chunk.Err.Message = sanitize(up.Body, u)
 }`
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "x.go", src, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := check(fset, "internal/proxy/x.go", f); len(got) != 11 {
-		t.Fatalf("%d of 11 violations found: %v", len(got), got)
+	if got := check(fset, "internal/proxy/x.go", f); len(got) != 13 {
+		t.Fatalf("%d of 13 violations found: %v", len(got), got)
 	}
 	store := `package store
 import "github.com/jackc/pgx/v5"
