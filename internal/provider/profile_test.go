@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -106,11 +107,25 @@ func FuzzTranslate(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
+	f.Add([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"max_tokens":0,"max_completion_tokens":9999999999}`))
+	f.Add([]byte(`{"model":"m","messages":[{"role":"user","content":"x"}],"max_completion_tokens":5000}`))
+	profiles := []*Profile{p, builtin(f, "openai"), builtin(f, "commandcode"), builtin(f, "opencode-go")}
 	f.Fuzz(func(t *testing.T, body []byte) {
 		c, perr := protocol.ParseChat(body)
 		if perr != nil || !json.Valid(body) {
 			return
 		}
+		// The budget reserved for CapTokens; every token field sent upstream must exist within it
+		// (BUG-54, BUG-57, BUG-58, BUG-81: a rule, a second field or a clamp let the upstream exceed it).
+		for _, capTokens := range []int64{5, int64(1 + len(body)%300)} {
+			for _, q := range profiles {
+				c.CapTokens = capTokens
+				if out, err := q.Translate(c, "up/model"); err == nil {
+					capped(t, q.ID, out.Bytes(), capTokens)
+				}
+			}
+		}
+		c.CapTokens = 0
 		out, perr := p.Translate(c, "up/model")
 		if perr != nil {
 			return
@@ -124,6 +139,30 @@ func FuzzTranslate(f *testing.F) {
 			t.Fatal("d was not dropped")
 		}
 	})
+}
+
+// capped fails unless the request carries a token cap and every token field is a whole number in 1..cap.
+func capped(t *testing.T, id string, b []byte, capTokens int64) {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("%s: %v: %s", id, err, b)
+	}
+	seen := 0
+	for _, k := range []string{"max_tokens", "max_completion_tokens", "max_output_tokens"} {
+		raw, ok := m[k]
+		if !ok {
+			continue
+		}
+		seen++
+		n, err := strconv.ParseInt(string(raw), 10, 64)
+		if err != nil || n < 1 || n > capTokens {
+			t.Fatalf("%s: %s = %s with a cap of %d: %s", id, k, raw, capTokens, b)
+		}
+	}
+	if seen == 0 {
+		t.Fatalf("%s: no token cap sent with a cap of %d: %s", id, capTokens, b)
+	}
 }
 
 func BenchmarkCommandCodeTranslate8K(b *testing.B) {

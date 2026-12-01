@@ -102,4 +102,7 @@ mut 'an empty account ends the request (OP-6)' 's/\tif f\.Started \|\| !v\.Kind\
 f=internal/jsonscan/strict.go
 mut 'trailing data after owner JSON is accepted (BUG-80, BUG-89)' 's/\tif _, err := d\.Token\(\); err != io\.EOF \{\n\t\treturn ErrTrailing\n\t\}\n//' '^TestDecodeStrictRefusesUnknownFieldsAndTrailingData$'
 mut 'unknown fields in owner JSON are accepted' 's/\td\.DisallowUnknownFields\(\)\n//' '^TestDecodeStrictRefusesUnknownFieldsAndTrailingData$'
+f=internal/provider/profile.go
+mut 'a clamp raises the token cap (BUG-81)' 's/k\.value = min\(k\.value, r\.Clamp\[1\]\)/k.value = r.Clamp[1]/' '^FuzzTranslate$'
+mut 'only max_tokens is capped (BUG-58)' 's/\[\]string\{"max_tokens", "max_completion_tokens"\}/[]string{"max_tokens"}/' '^FuzzTranslate$'
 exit $failed
