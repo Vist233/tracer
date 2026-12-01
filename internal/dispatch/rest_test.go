@@ -456,3 +456,24 @@ func TestAClientErrorOnAProbeDoesNotEndAMoneyRest(t *testing.T) {
 	}
 	idle(t, s)
 }
+
+// A failed attempt carries the provider's words for the failure log, and its status; a success carries none.
+func TestAFailedAttemptKeepsTheProvidersWords(t *testing.T) {
+	clk := clock.NewFake(t0)
+	s := stage(t, func(_ context.Context, _ http.ResponseWriter, _ *reqctx.RequestContext, up *proxy.Upstream, _ protocol.Pieces) (proxy.Failure, error) {
+		if up.Name == "a" {
+			return proxy.Failure{Status: http.StatusInternalServerError, Body: []byte(`{"error":{"message":"zorblax"}}`)}, errUp
+		}
+		return proxy.Failure{}, nil
+	}, clk, "a", "b")
+	rc := request(t, body)
+	if err := s.Run(context.Background(), httptest.NewRecorder(), rc); err != nil {
+		t.Fatal(err)
+	}
+	rc.Finish()
+	at := rc.Decision.Attempts
+	if len(at) != 2 || at[0].Said != `{"error":{"message":"zorblax"}}` || at[0].Status != 500 || at[1].Said != "" || at[1].Status != 0 {
+		t.Fatalf("attempts %+v", at)
+	}
+	idle(t, s)
+}

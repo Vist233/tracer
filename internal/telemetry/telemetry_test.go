@@ -154,9 +154,9 @@ func TestGzipNeverOverwritesOrAppends(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "requests-2026-11-01.jsonl")
 	os.WriteFile(name, []byte("morning\n"), 0o640)
-	gzipFile(name, dir, "2026-11-01", "a")
+	gzipFile(name, dir, "requests-2026-11-01", "a")
 	os.WriteFile(name, []byte("evening\n"), 0o640) // e.g. written after a restart
-	gzipFile(name, dir, "2026-11-01", "b")
+	gzipFile(name, dir, "requests-2026-11-01", "b")
 	if got := readGz(t, filepath.Join(dir, "requests-2026-11-01.jsonl.gz")); got != "morning\n" {
 		t.Fatalf("first: %q", got)
 	}
@@ -299,11 +299,11 @@ func TestConcurrentLabelCreation(t *testing.T) {
 // BUG-95: dayOf took any 10 bytes after "requests-" without validating YYYY-MM-DD, so prune and compressOld
 // deleted or renamed non-date files like requests-0000-backup.jsonl.
 func TestBUG95DayOfValidatesDate(t *testing.T) {
-	if got := dayOf("requests-2026-11-27.jsonl"); got != "2026-11-27" {
+	if got := dayOf("requests", "requests-2026-11-27.jsonl"); got != "2026-11-27" {
 		t.Fatalf("valid date: got %q", got)
 	}
 	for _, bad := range []string{"requests-0000-backup.jsonl", "requests-2026-13-99.jsonl", "requests-short.jsonl", "other-2026-11-27.jsonl"} {
-		if got := dayOf(bad); got != "" {
+		if got := dayOf("requests", bad); got != "" {
 			t.Errorf("dayOf(%q) = %q, want empty", bad, got)
 		}
 	}
@@ -321,5 +321,38 @@ func TestBUG95DayOfValidatesDate(t *testing.T) {
 	l.Close()
 	if _, err := os.Stat(keep); err != nil {
 		t.Fatalf("non-date file was pruned or renamed: %v", err)
+	}
+}
+
+// The failure log keeps three days of the provider's words beside the request log, and each log prunes only its
+// own files (owner, 2026-12-01).
+func TestFailureLogKeepsThreeDaysAndOnlyItsOwnFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"failures-2026-11-20.jsonl.gz", "failures-2026-11-23.jsonl.gz", "requests-2026-11-20.jsonl.gz"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var day atomic.Int64
+	day.Store(time.Date(2026, 11, 24, 23, 59, 0, 0, time.UTC).Unix())
+	now := func() time.Time { return time.Unix(day.Load(), 0) }
+	l, err := NewFailureLog(dir, 16, now, NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write([]byte(`{"said":"insufficient credits"}`))
+	waitLines(t, l, 1)
+	day.Add(120) // past midnight: the day turns and old files are pruned
+	l.Write([]byte(`{"said":"x"}`))
+	l.Close()
+	exists := func(n string) bool { _, err := os.Stat(filepath.Join(dir, n)); return err == nil }
+	if exists("failures-2026-11-20.jsonl.gz") {
+		t.Error("a failure file older than three days was kept")
+	}
+	if !exists("failures-2026-11-23.jsonl.gz") || !exists("requests-2026-11-20.jsonl.gz") {
+		t.Error("the failure log deleted a file inside its window, or a request log file")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "failures-2026-11-24.jsonl")); string(b) != "{\"said\":\"insufficient credits\"}\n" {
+		t.Fatalf("failure file: %q", b)
 	}
 }

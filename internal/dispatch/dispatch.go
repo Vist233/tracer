@@ -424,8 +424,12 @@ func (s *Stage) Run(ctx context.Context, w http.ResponseWriter, rc *reqctx.Reque
 // attempt sends once and gives the lease back. again reports whether another place may be tried.
 func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.RequestContext, ch *channel, lease *capacity.Lease, body protocol.Pieces, alone bool) (again bool, until time.Time, err error) {
 	start := s.clock.Now()
+	var failed proxy.Failure
 	note := func(verdict string) {
-		a := reqctx.Attempt{Channel: ch.ID, Verdict: verdict, MS: float64(s.clock.Since(start).Microseconds()) / 1000}
+		a := reqctx.Attempt{Channel: ch.ID, Verdict: verdict, MS: float64(s.clock.Since(start).Microseconds()) / 1000, Status: failed.Status}
+		if len(failed.Body) > 0 {
+			a.Said = ch.up.Scrub(failed.Body) // the provider's own words, for the failure log (OP-6)
+		}
 		if !until.IsZero() {
 			a.RestS = math.Round(until.Sub(s.clock.Now()).Seconds()*10) / 10
 		}
@@ -446,6 +450,7 @@ func (s *Stage) attempt(ctx context.Context, w http.ResponseWriter, rc *reqctx.R
 		return false, until, err
 	}
 	now := s.clock.Now()
+	failed = f
 	v := ch.Profile.Classify(provider.Failure{Status: f.Status, Header: f.Header, Body: f.Body, Started: f.Started}, now)
 	switch {
 	case v.Kind == provider.Client:

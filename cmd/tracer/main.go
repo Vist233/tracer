@@ -91,6 +91,11 @@ func runWithPolicy(ctx context.Context, cfg config.Config, policy route.Policy, 
 		return fmt.Errorf("request log: %w", err)
 	}
 	defer reqlog.Close()
+	faillog, err := telemetry.NewFailureLog(cfg.RequestLog.Dir, cfg.RequestLog.QueueSize, time.Now, reg)
+	if err != nil {
+		return fmt.Errorf("failure log: %w", err)
+	}
+	defer faillog.Close()
 
 	t := cfg.Timeouts
 	sender := &proxy.Sender{
@@ -153,6 +158,7 @@ func runWithPolicy(ctx context.Context, cfg config.Config, policy route.Policy, 
 		return err
 	}
 	rec := observe.New(reg, reqlog, clk, pl.Names())
+	rec.UseFailures(faillog)
 	var onStart func(*reqctx.RequestContext)
 	switch jc := cfg.Journal; {
 	case jc.Dir != "" && jc.Key == nil:

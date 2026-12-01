@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -248,5 +249,43 @@ func TestOP6ATopUpBringsTheChannelBack(t *testing.T) {
 	}
 	if got := second.Load() - before; got != 0 {
 		t.Fatalf("after the top-up the second channel still answered %d of 5: the first channel did not come back", got)
+	}
+}
+
+// The provider's words for a failure are kept in the failure log (3 days) so an unknown refusal can be read and
+// taught to the profile (OP-6), scrubbed of the upstream's address, and never in the request log or the answer.
+func TestTheProvidersWordsGoToTheFailureLogOnly(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprintf(w, `{"error":{"message":"zorblax quota spent on %s"}}`, r.Host)
+	}))
+	t.Cleanup(up.Close)
+	dir := t.TempDir()
+	g := start(t, up.URL, func(c *config.Config) { c.RequestLog.Dir = dir })
+	status, body := post(t, g, streamBody())
+	if status == http.StatusOK || strings.Contains(body, "zorblax") {
+		t.Fatalf("%d %q: want an error without the provider's words", status, body)
+	}
+	host := strings.TrimPrefix(up.URL, "http://")
+	var failures string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		files, _ := filepath.Glob(filepath.Join(dir, "failures-*.jsonl"))
+		for _, f := range files {
+			b, _ := os.ReadFile(f)
+			failures += string(b)
+		}
+		if failures != "" {
+			break
+		}
+	}
+	if !strings.Contains(failures, "zorblax quota spent on [upstream]") || strings.Contains(failures, host) || !strings.Contains(failures, `"status":500`) {
+		t.Fatalf("failure log %q: want the provider's words with its address scrubbed", failures)
+	}
+	requests, _ := filepath.Glob(filepath.Join(dir, "requests-*.jsonl"))
+	for _, f := range requests {
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), "zorblax") {
+			t.Fatalf("the request log holds the provider's words: %s", b)
+		}
 	}
 }

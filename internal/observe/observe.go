@@ -22,6 +22,7 @@ import (
 type Recorder struct {
 	clock      clock.Clock
 	log        *telemetry.RequestLog
+	failures   *telemetry.RequestLog
 	stageNames []string
 
 	requests telemetry.CounterVec
@@ -45,6 +46,20 @@ type Journal interface{ Write(rec []byte) bool }
 // UseJournal sends full records to j: Body writes the request part when the body is released, Done the answer
 // part. Both carry the request id; a reader joins them.
 func (r *Recorder) UseJournal(j Journal) { r.journal = j }
+
+// UseFailures writes every upstream failure with the provider's words to l (the failure log).
+func (r *Recorder) UseFailures(l *telemetry.RequestLog) { r.failures = l }
+
+// failureLine is one upstream failure: what the provider said, so a refusal the gateway did not understand
+// can be read and taught to the profile (OP-6). Kept telemetry.FailureKeepDays.
+type failureLine struct {
+	Time    string `json:"time"`
+	ID      string `json:"id"`
+	Channel string `json:"channel"`
+	Status  int    `json:"status"`
+	Verdict string `json:"verdict"`
+	Said    string `json:"said"`
+}
 
 type journalRequest struct {
 	Type      string `json:"type"` // "request"
@@ -160,6 +175,17 @@ func (r *Recorder) Done(rc *reqctx.RequestContext) {
 	}
 	if r.log != nil {
 		r.log.Write(line)
+	}
+	if r.failures != nil {
+		for _, a := range rc.Decision.Attempts {
+			if a.Said == "" {
+				continue
+			}
+			b, err := json.Marshal(failureLine{Time: r.clock.Now().UTC().Format(time.RFC3339Nano), ID: rc.ID, Channel: a.Channel, Status: a.Status, Verdict: a.Verdict, Said: a.Said})
+			if err == nil {
+				r.failures.Write(b)
+			}
+		}
 	}
 	if r.journal != nil && rc.Capture > 0 {
 		rc.ReleaseBody() // a request that never reached the proxy still writes its request part (OnBody)

@@ -281,6 +281,10 @@ whose words are not recognised can be taught with an `errors` rule in its profil
 Logs: one JSON line per request in `/var/log/tracer` (no prompts, no answers; kept 14 days, compressed daily).
 `session` (a 16-digit hash, never text), `session_from` and `home` let you follow one conversation's cache hits
 turn by turn.
+Upstream failures go to `failures-DAY.jsonl` in the same directory, one line per failed attempt: `time`, `id`
+(the request log's id), `channel`, `status`, `verdict` and `said`, the provider's own body (its address and key
+removed, at most 2 KB). Read it when a channel's verdicts look wrong (the alert above): the words to put in an
+`errors` rule are there. It is kept 3 days, because a provider's error text can quote part of a request.
 The journal in `/var/lib/tracer/journal` has everything, encrypted; read it with
 `tracerctl journal read -key-file /etc/tracer/journal.key SEGMENT...`. Segments older than `keep_days` are deleted.
 

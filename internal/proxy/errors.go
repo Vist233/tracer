@@ -113,6 +113,24 @@ func extractErrorMessage(body []byte) string {
 	return msg
 }
 
+// SaidLimit bounds a failure body kept for the owner: enough for any provider's error object.
+const SaidLimit = 2048
+
+// Scrub returns a failure body for the failure log: the upstream's address and key removed, at most
+// SaidLimit bytes.
+func (up *Upstream) Scrub(body []byte) string {
+	if len(body) > SaidLimit {
+		body = body[:SaidLimit]
+	}
+	msg := string(body)
+	for _, secret := range []string{up.APIKey, up.BaseURL, up.host, up.hostname} {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[upstream]")
+		}
+	}
+	return msg
+}
+
 // sanitize removes the upstream's address and key from a message and bounds its length.
 func sanitize(msg string, up *Upstream) string {
 	for _, secret := range []string{up.APIKey, up.BaseURL, up.host, up.hostname} {

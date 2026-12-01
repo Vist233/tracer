@@ -445,3 +445,18 @@ func TestPooledConnectionClosedByTheUpstream(t *testing.T) {
 		t.Fatalf("%d of 40 answered", good)
 	}
 }
+
+// Scrub keeps a failure body for the failure log without the upstream's key or address, and bounded.
+func TestScrubRemovesKeyAndAddressAndBounds(t *testing.T) {
+	up, err := NewUpstream("a", "https://api.example.test:8443", "sk-secret-key-0123456789", UpstreamOptions{}) // secret-scan: fake
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := up.Scrub([]byte("key sk-secret-key-0123456789 at https://api.example.test:8443/v1 on api.example.test:8443 and api.example.test")) // secret-scan: fake
+	if strings.Contains(got, "secret") || strings.Contains(got, "example") {
+		t.Fatalf("scrubbed: %q", got)
+	}
+	if long := up.Scrub([]byte(strings.Repeat("x", 3*SaidLimit))); len(long) != SaidLimit {
+		t.Fatalf("length %d, want %d", len(long), SaidLimit)
+	}
+}

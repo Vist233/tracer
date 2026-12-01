@@ -125,6 +125,10 @@ type Attempt struct {
 	Verdict string  `json:"verdict"`
 	RestS   float64 `json:"rest_s,omitempty"` // how long the place now rests
 	MS      float64 `json:"ms"`
+	Status  int     `json:"status,omitempty"` // the upstream's status on a failure
+	// Said is the upstream's failure body, scrubbed of its address and key and bounded. It goes only to the
+	// failure log (kept 3 days), never to the request log or the client.
+	Said string `json:"-"`
 }
 
 // Response tracks bytes already sent: once Status is set, an error can no longer change it.

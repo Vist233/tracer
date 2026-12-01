@@ -22,6 +22,7 @@ import (
 // when it is two days old (no process can still be writing it), and a file is claimed by renaming it
 // before it is compressed, so two processes never compress it twice (BUG-34).
 type RequestLog struct {
+	name      string // file prefix: requests-DAY.jsonl, failures-DAY.jsonl
 	dir       string
 	keepDays  int
 	now       func() time.Time
@@ -39,12 +40,26 @@ type RequestLog struct {
 // NewRequestLog starts the writer. dir "" returns a log that drops everything silently (counted as
 // written so tests and local runs need no disk).
 func NewRequestLog(dir string, queue, keepDays int, now func() time.Time, reg *Registry) (*RequestLog, error) {
+	return newLog(dir, "requests", "request_log", "Request log", queue, keepDays, now, reg)
+}
+
+// FailureKeepDays is how long upstream failure bodies are kept: long enough to read a refusal the
+// gateway did not understand (OP-6), short because they are the provider's text (owner, 2026-12-01).
+const FailureKeepDays = 3
+
+// NewFailureLog starts a log of upstream failures with the provider's own words (failures-DAY.jsonl),
+// in the same directory as the request log, kept FailureKeepDays.
+func NewFailureLog(dir string, queue int, now func() time.Time, reg *Registry) (*RequestLog, error) {
+	return newLog(dir, "failures", "failure_log", "Failure log", queue, FailureKeepDays, now, reg)
+}
+
+func newLog(dir, name, metric, title string, queue, keepDays int, now func() time.Time, reg *Registry) (*RequestLog, error) {
 	l := &RequestLog{
-		dir: dir, keepDays: keepDays, now: now,
+		name: name, dir: dir, keepDays: keepDays, now: now,
 		ch:        make(chan []byte, queue),
-		dropped:   reg.Counter("tracer_request_log_dropped_total", "Request log lines dropped because the queue was full."),
-		written:   reg.Counter("tracer_request_log_lines_total", "Request log lines written."),
-		writeErrs: reg.Counter("tracer_request_log_write_errors_total", "Request log lines lost to write errors."),
+		dropped:   reg.Counter("tracer_"+metric+"_dropped_total", title+" lines dropped because the queue was full."),
+		written:   reg.Counter("tracer_"+metric+"_lines_total", title+" lines written."),
+		writeErrs: reg.Counter("tracer_"+metric+"_write_errors_total", title+" lines lost to write errors."),
 		writeFile: (*os.File).Write,
 		done:      make(chan struct{}),
 	}
@@ -134,7 +149,7 @@ func (l *RequestLog) run() {
 				closeFile()
 				day = today
 				var err error
-				f, err = os.OpenFile(filepath.Join(l.dir, "requests-"+day+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+				f, err = os.OpenFile(filepath.Join(l.dir, l.name+"-"+day+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 				if err != nil {
 					l.writeErrs.Inc()
 					f = nil
@@ -165,10 +180,7 @@ func (l *RequestLog) prune() {
 	}
 	sort.Strings(names)
 	for _, n := range names {
-		if !strings.HasPrefix(n, "requests-") {
-			continue
-		}
-		if d := dayOf(n); d != "" && d < cutoff {
+		if d := dayOf(l.name, n); d != "" && d < cutoff {
 			os.Remove(filepath.Join(l.dir, n))
 		}
 	}
@@ -178,8 +190,8 @@ func (l *RequestLog) prune() {
 const maxBatch = 64 << 10
 
 // dayOf is the date in a log file name, "" if it has none (BUG-95).
-func dayOf(name string) string {
-	const p = "requests-"
+func dayOf(prefix, name string) string {
+	p := prefix + "-"
 	if !strings.HasPrefix(name, p) || len(name) < len(p)+10 {
 		return ""
 	}
@@ -204,7 +216,7 @@ func (l *RequestLog) compressOld(today string) {
 	seq := 0
 	for _, e := range entries {
 		n := e.Name()
-		d := dayOf(n)
+		d := dayOf(l.name, n)
 		if d == "" {
 			continue
 		}
@@ -223,14 +235,14 @@ func (l *RequestLog) compressOld(today string) {
 		seq++
 		// Claim it: a rename is atomic, so of two processes exactly one gets the file.
 		id := strconv.Itoa(os.Getpid()) + "-" + strconv.Itoa(seq)
-		claimed := filepath.Join(l.dir, "requests-"+d+".jsonl.claim."+id+"."+strconv.FormatInt(now.UnixNano(), 36))
+		claimed := filepath.Join(l.dir, l.name+"-"+d+".jsonl.claim."+id+"."+strconv.FormatInt(now.UnixNano(), 36))
 		if os.Rename(filepath.Join(l.dir, n), claimed) != nil {
 			continue
 		}
 		l.gzipWait.Add(1)
 		go func() {
 			defer l.gzipWait.Done()
-			gzipFile(claimed, l.dir, d, id+"-"+strconv.FormatInt(now.UnixNano(), 36))
+			gzipFile(claimed, l.dir, l.name+"-"+d, id+"-"+strconv.FormatInt(now.UnixNano(), 36))
 		}()
 	}
 }
@@ -254,13 +266,13 @@ func staleClaim(name string, e os.DirEntry, now time.Time) bool {
 // (pruned with its day), never half a gzip member inside a .gz, which would make everything after it
 // unreadable. A link never replaces a file, so an existing .gz is never touched: the day's first file is
 // requests-DAY.jsonl.gz, a later one requests-DAY-<id>.jsonl.gz.
-func gzipFile(name, dir, day, id string) {
-	part := filepath.Join(dir, "requests-"+day+".part."+id)
+func gzipFile(name, dir, day, id string) { // day is the prefixed day: requests-2026-12-01
+	part := filepath.Join(dir, day+".part."+id)
 	defer os.Remove(part)
 	if writeGzip(name, part) != nil {
 		return
 	}
-	for _, dst := range []string{"requests-" + day + ".jsonl.gz", "requests-" + day + "-" + id + ".jsonl.gz"} {
+	for _, dst := range []string{day + ".jsonl.gz", day + "-" + id + ".jsonl.gz"} {
 		if os.Link(part, filepath.Join(dir, dst)) == nil {
 			os.Remove(name)
 			return
