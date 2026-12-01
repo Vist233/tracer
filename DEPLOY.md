@@ -271,7 +271,9 @@ When clients get `503 overloaded`, `tracerctl channels` (`GET /admin/channels`) 
 the provider is empty: top it up; it rests 30 minutes, then 2, 8, 24 hours, 3 and 7 days while it stays empty), `rate` or `plan` (the provider's limits), `overload` or `cut` (the provider is struggling), `config` (a
 model mapping the provider refuses). Nothing is sent to a resting channel. When the rest ends, the next real request
 tries it; if it refuses again, that same request goes on to the next channel at once and the rest starts again, so
-clients see no error while another channel can answer. Clients are never told about the channel's key or account. An empty account is
+clients see no error while another channel can answer. Only an answer ends a rest: if that request is itself
+refused as invalid (a 400 about its own content), the client gets that error and the rest stays, so the next request
+tries again. Clients are never told about the channel's key or account. An empty account is
 recognised by its words whatever status carries it (Command Code answers `400` "insufficient credits"); a provider
 whose words are not recognised can be taught with an `errors` rule in its profile (`{"status": 400, "field":
 "message", "contains": "...", "kind": "money", "scope": "channel"}`).
